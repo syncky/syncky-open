@@ -58,6 +58,15 @@ export function createStore(sql) {
           ON CONFLICT(destination, device) DO UPDATE SET received_at = excluded.received_at`, message.delivery.destination, message.device, receivedAt);
         for (const s of message.samples) {
           const replacement = s.type === "characteristic" || s.type === "activity_summary";
+          if (!replacement) {
+            // A series can arrive whole or cut into a different number of parts. A complete stored cut is kept and other cuts
+            // are ignored; an incomplete one gives way, so two cuts are never counted together.
+            const cut = s.parts ?? 0, stored = "COALESCE(json_extract(payload_json, '$.parts'), 0)";
+            const others = sql.all(`SELECT ${stored} AS cut, COUNT(*) AS rows FROM samples WHERE device = ? AND uuid = ? AND ${stored} != ? GROUP BY 1`, message.device, s.uuid, cut);
+            const kept = others.find(other => other.cut === 0 || other.rows >= other.cut);
+            if (others.length) sql.run(`DELETE FROM samples WHERE device = ? AND uuid = ? AND ${stored} != ?`, message.device, s.uuid, kept ? kept.cut : cut);
+            if (kept) continue;
+          }
           sql.run(`INSERT INTO samples(device, uuid, part, type, start, end, received_at, payload_json, date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(device, uuid, part) DO ${replacement ? "UPDATE SET type = excluded.type, start = excluded.start, end = excluded.end, received_at = excluded.received_at, payload_json = excluded.payload_json, date = excluded.date" : "NOTHING"}`,
           message.device, s.uuid, s.part ?? -1, s.type, s.start ?? null, s.end ?? null, receivedAt, JSON.stringify(s), s.type === "activity_summary" ? s.date ?? null : null);

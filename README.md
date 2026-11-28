@@ -28,7 +28,7 @@ Use HTTPS for remote servers. The Home Assistant LAN recipe receives data only; 
 
 [![Download on the App Store](https://syncky.app/app-store-badge.svg)](https://apps.apple.com/app/id6827472070)
 
-Get [Syncky Health on the App Store](https://apps.apple.com/app/id6827472070) or visit [syncky.app](https://syncky.app). Agents that read web pages, such as Hermes (tested), can do the agent-side setup themselves from [syncky.app/agent](https://syncky.app/agent); you confirm on the iPhone.
+Get [Syncky Health on the App Store](https://apps.apple.com/app/id6827472070) or visit [syncky.app](https://syncky.app). Agents that read web pages can do the agent-side setup themselves from [syncky.app/agent](https://syncky.app/agent); you confirm on the iPhone. In Hermes, install the skill and start setup with its `/syncky` command, as the [Hermes guide](https://syncky.app/guides/hermes) shows.
 
 ## Install for an MCP client
 

@@ -331,7 +331,7 @@ test('pairing and polling guides distinguish outcomes, scope, owner intent and b
     assert.match(text, /after link or reply expiry.*joined phone returns its fingerprint and still requires owner confirmation/, name);
     assert.match(text, /Revoked, rejected, forgotten or unpaired bindings are excluded/, name);
     assert.match(text, /no expired-link lookup; the detached waiter remains bounded/, name);
-    assert.ok(text.includes('The link contains credentials and the requested Health type names; anyone who sees its full text can read them.'), name);
+    assert.match(text, /old inline links.*requested Health type names.*anyone.*full (?:text|link).*read (?:them|those names)/i, name);
     assert.ok(text.includes('Pairing grants stay with this agent and do not change the app-wide Health selection or write allowance.'), name);
     assert.doesNotMatch(text, /opens Health authorization for exactly|pair without a grant|neither scope nor credentials enter an HTTPS query or server request/, name);
   }
@@ -352,7 +352,7 @@ test('setup and reference pin recovery to the same relay despite a conflicting e
     for (const pattern of [/does not prove why/, /explicit owner intent/, /known service identity or known PID/, /Stop its supervisor/,
       /Retain the old private home and its history/, /fresh, unused absolute `--home`/, /\*\*same relay\*\*/,
       /syncky --home '<fresh-absolute-home>' --relay '<same-relay-url>' init --name 'My agent'/,
-      /first reply.*terminal QR.*HTTPS link.*pairing code.*expiry.*chat where the owner asked/, /Repoint the chosen receiver and MCP together/,
+      /first reply.*terminal QR.*HTTPS (?:pairing )?link.*pairing code.*expiry.*chat where the owner asked/, /Repoint the chosen receiver and MCP together/,
       /SYNCKY_AGENT_HOME/, /SYNCKY_RELAY_URL/, /does not inherit old trust or history/, /'<old-absolute-home>' inbox/]) assert.match(section, pattern, name);
     const commands = [...section.matchAll(/syncky --home '<fresh-absolute-home>'[^`\n]*/g)].map(([example]) => {
       const argv = example.match(/'[^']*'|\S+/g).slice(1).map(arg => arg.startsWith("'") ? arg.slice(1, -1) : arg);

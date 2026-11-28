@@ -1,7 +1,7 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
 import { createUploadCredentials, buildLink } from "../../src/crypto.js";
-import { fixture, native, messageRequest, sample, rows, secret, destination, authHeader, signed } from "../support/helpers.js";
+import { fixture, native, messageRequest, sample, rows, secret, device, destination, authHeader, signed } from "../support/helpers.js";
 
 it("denies uploads before initialization and rejects unsafe credential configurations", async (t) => {
   const f = await fixture(t, { initialized: false });
@@ -56,6 +56,29 @@ it("enforces exact UTF-8 HMAC bytes and skew through the handler", async (t) => 
     assert.equal((await f.send(request)).status, 401);
   }
   assert.equal((await f.send(new Request(original.url, { method: "POST", headers: original.headers, body: body + " " }))).status, 401);
+});
+
+it("stores separate deliveries in one sync and accepts retries and later tombstones", async (t) => {
+  const f = await fixture(t, { hmac: secret() });
+  const first = sample();
+  const second = sample({ value: 2 });
+  const third = sample({ value: 3 });
+  const phone = device();
+  const target = destination();
+  const request = async (extra) => {
+    const message = await native(f, { device: phone, ...extra }).json();
+    message.delivery.destination = target;
+    return messageRequest(f, message);
+  };
+  const initial = await request({ samples: [first, second] });
+  const next = await request({ samples: [third] });
+  assert.equal((await f.send(initial)).status, 200);
+  assert.equal((await f.send(next.clone())).status, 200);
+  assert.equal((await f.send(next)).status, 200);
+  assert.deepEqual(rows(f, "samples").map(row => row.uuid).sort(), [first.uuid, second.uuid, third.uuid].sort());
+
+  assert.equal((await f.send(await request({ deleted: [{ uuid: first.uuid, type: first.type }] }))).status, 200);
+  assert.deepEqual(rows(f, "samples").map(row => row.uuid).sort(), [second.uuid, third.uuid].sort());
 });
 
 it("checks native target consistency and payload structure", async (t) => {

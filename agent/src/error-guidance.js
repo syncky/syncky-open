@@ -9,7 +9,7 @@ export const V1_ACCESS_EXPIRED_NOTICE = 'No access reply arrived before the requ
 export const ERROR_GUIDANCE = Object.freeze({
   "inbox_seen_limit": "This sender exceeded the replay protection capacity. Retain local history and leave delivery unACKed; retry after older IDs leave the protected window.",
   "inbox_scan_limit": "No inbox cursor progress fit within the scan budget. Use a narrower date range and retain local history.",
-  "invalid_uri": "The pairing link is malformed. Ask the owner for a new link; keep its credentials private.",
+  "invalid_uri": "The pairing link is malformed. To replace it, run `pair` from the same agent home and show the new pairing details in the chat where the owner asked.",
   "insecure_relay": "The relay URL is insecure. Use HTTPS, except for an explicitly chosen loopback test relay.",
   "unsupported_version": "The pairing or transport version is unsupported. Retain local data and update the agent or phone.",
   "inner_invalid": "The inner message is not bounded UTF-8 JSON with a string type, or does not match its envelope marker. Correct the caller JSON.",

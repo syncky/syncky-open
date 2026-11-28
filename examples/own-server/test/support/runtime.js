@@ -77,6 +77,24 @@ export function client(runtime) {
   return b;
 }
 
+export async function independentDeliveries(runtime) {
+  const b = client(runtime);
+  await b.login();
+  const [first, second, third] = [b.sample(), b.sample(), b.sample()];
+  await b.empty({ samples: [first] });
+  await b.empty({ samples: [second], delivery: { index: 0, count: 2 }, more: true });
+  await b.empty({ samples: [third], delivery: { index: 1, count: 2 } });
+  await b.empty({ samples: [first, second] });
+  const uuids = (await runtime.all("SELECT uuid FROM samples")).map(row => row.uuid);
+  check(uuids.length === 3 && [first, second, third].every(sample => uuids.includes(sample.uuid)),
+    "independent deliveries preserve all three samples");
+  check((await runtime.all("SELECT device FROM upload_targets")).length === 1, "one phone and destination");
+  await b.empty({ deleted: [{ uuid: second.uuid, type: second.type }] });
+  const remaining = (await runtime.all("SELECT uuid FROM samples")).map(row => row.uuid);
+  check(remaining.length === 2 && remaining.includes(first.uuid) && remaining.includes(third.uuid),
+    "later delivery applies its tombstone without replacing the other samples");
+}
+
 export async function flow(runtime, manual = false) {
   const b = client(runtime);
   check(Boolean(await b.login()), "runtime first setup");
@@ -95,7 +113,8 @@ export async function flow(runtime, manual = false) {
   tokens = await b.access(registered, "read:steps write:dietary_water");
   const command = b.command();
   check((await b.tool(tokens.access_token, "syncky_write", command)).state === "queued", "runtime queued write");
-  await b.empty({ delivery: { test: true } });
+  const probe = (await b.upload({ delivery: { test: true } })).response;
+  check(probe.status === 200 && !probe.headers.has("x-syncky-signature") && ["", "archive"].includes(Object.keys(JSON.parse(await probe.text() || "{}")).join()), "runtime probe reply");
   await b.empty({}, { results: [] });
   const sent = await b.upload();
   const body = await sent.response.text();

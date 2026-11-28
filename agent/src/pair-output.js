@@ -8,13 +8,18 @@ const limits = Object.freeze({ hosted_defaults: Object.freeze({ pairing_link_ttl
 
 export function pairOutput(started, { json = false, noQr = false } = {}) {
   if (json) return JSON.stringify({ ...started, qr_text: noQr ? null : renderTerminalQr(started.uri), limits }) + '\n';
-  const details = started.code ? 'QR block, HTTPS link, pairing code and expiry' : 'QR block, HTTPS link and expiry';
-  return PAIRING_LIMITS_NOTICE + (started.qr_png ? 'QR PNG: ' + started.qr_png + '\n' : '')
-    + (started.qr_svg ? 'QR SVG: ' + started.qr_svg + '\n' : '')
-    + '\nPairing link (open on the iPhone with Syncky Health, single use):\n' + started.uri + '\n'
-    + (noQr ? '' : '\n```text\n' + renderTerminalQr(started.uri) + '```\n\n')
+  const details = [...(noQr ? [] : ['QR block']), 'HTTPS pairing link', ...(started.code ? ['pairing code'] : [])];
+  const instruction = `This single-use pairing link is for the owner and expires at ${started.expires_at}. `
+    + `Show the ${details.join(', ')} and expiry in this chat now, exactly as printed. `
+    + 'The QR and link are single-use and stop working at that expiry. Showing the pairing details in this chat is expected. '
+    + 'Do not write them to files or commits, or substitute image or file paths. Do not ask the owner to run pair.';
+  return instruction + '\n\n'
+    + (noQr ? '' : '```text\n' + renderTerminalQr(started.uri) + '```\n\n')
+    + 'Pairing link (open on the iPhone with Syncky Health, single use):\n' + started.uri + '\n'
     + (started.code ? 'Pairing code: ' + started.code + '\n' : '')
-    + 'Link expires_at: ' + started.expires_at + '\n'
-    + (noQr ? 'Run `pair --show-qr` for this home to display the QR block. ' : '')
-    + `Show the owner the ${details} in this chat. Leave out image paths.\n`;
+    + 'Link expires_at: ' + started.expires_at + '\n\n'
+    + PAIRING_LIMITS_NOTICE
+    + (started.qr_png ? 'QR PNG: ' + started.qr_png + '\n' : '')
+    + (started.qr_svg ? 'QR SVG: ' + started.qr_svg + '\n' : '')
+    + (noQr ? 'Run `syncky pair --show-qr` yourself for this home, omitting `--no-qr`, and show the QR block in this chat before replying.\n' : '');
 }

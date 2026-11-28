@@ -3,7 +3,7 @@ WORKDIR /app
 RUN mkdir -p /data && chown node:node /data
 COPY package.json ./
 COPY src/ ./src/
-COPY docker/server.js docker/sql.js ./docker/
+COPY docker/server.js docker/sql.js docker/archives.js ./docker/
 USER node
 EXPOSE 3000
 VOLUME /data

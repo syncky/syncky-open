@@ -6,11 +6,12 @@ import { Readable } from "node:stream";
 import { random } from "../../src/crypto.js";
 import { startServer } from "../../docker/server.js";
 
-export async function dockerRuntime(t) {
+export async function dockerRuntime(t, extra = {}) {
   t.mock?.method(globalThis, "fetch", () => { throw new Error("external_network_denied"); });
   const dir = await mkdtemp(join(tmpdir(), "own-server-http-"));
   const runtime = { origin: "https://receiver.example", password: random(), now: () => Math.floor(Date.now() / 1000) };
-  const options = { host: "127.0.0.1", port: 0, publicUrl: runtime.origin, adminPassword: runtime.password, databasePath: join(dir, "own-server.sqlite"), now: () => runtime.now() };
+  runtime.archiveDirectory = join(dir, "archives");
+  const options = { host: "127.0.0.1", port: 0, publicUrl: runtime.origin, adminPassword: runtime.password, databasePath: join(dir, "own-server.sqlite"), now: () => runtime.now(), ...extra };
   let active;
   runtime.restart = async () => { if (active) await active.close(); active = await startServer(options); runtime.active = active; };
   await runtime.restart();

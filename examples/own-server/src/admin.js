@@ -30,12 +30,17 @@ async function uploadSet(options, origin) {
   };
 }
 
+export const maxConsentReturn = 4_096;
+const consentReturn = (value) => typeof value === "string" && value.length <= maxConsentReturn && value.startsWith("/oauth/authorize?") && !/[\s\\]/.test(value) ? value : null;
+
+export function loginPage(request, title, intro = "", returnTo = null) {
+  const current = cookie(request, loginCookieName), csrf = /^[A-Za-z0-9_-]{43}$/.test(current) ? current : random();
+  return page(title, intro + form("/admin/login", csrf, `${returnTo ? input("return", returnTo) : ""}<label>Password<input type="password" name="password" autocomplete="current-password" required></label><button>Log in</button>`), { "Set-Cookie": setCookie(loginCookieName, csrf, 300) });
+}
+
 async function login(request, deps, origin) {
   const { store, adminPassword, now } = deps;
-  if (request.method === "GET") {
-    const csrf = random();
-    return page("Admin login", form("/admin/login", csrf, '<label>Password<input type="password" name="password" autocomplete="current-password" required></label><button>Log in</button>'), { "Set-Cookie": setCookie(loginCookieName, csrf, 300) });
-  }
+  if (request.method === "GET") return loginPage(request, "Admin login");
   sameOrigin(request, origin);
   if (new URL(request.url).search) fail(400, "invalid_request");
   const body = await data(request);
@@ -72,7 +77,9 @@ async function login(request, deps, origin) {
     store.sql.run("DELETE FROM admin_sessions WHERE session_hash IN (SELECT session_hash FROM admin_sessions ORDER BY expires_at DESC LIMIT -1 OFFSET 31)");
     store.sql.run("INSERT INTO admin_sessions(session_hash, csrf_hash, expires_at) VALUES (?, ?, ?)", sessionHash, csrfHash, now() + 1800);
   });
-  return adminPage(store, { csrf }, initialized ? prepared.link : null, { "Set-Cookie": setCookie(cookieName, token, 1800) });
+  const back = consentReturn(body.return), headers = { "Set-Cookie": setCookie(cookieName, token, 1800) };
+  if (back && !initialized) return new Response(null, { status: 303, headers: { ...headers, Location: origin + back, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
+  return adminPage(store, { csrf }, initialized ? prepared.link : null, headers);
 }
 
 function boolean(value) {
@@ -174,7 +181,10 @@ export async function admin(request, deps, origin) {
   if (path === "/admin/rotate-upload" || path === "/admin/erase") {
     const erase = path === "/admin/erase";
     if (body.confirm !== (erase ? "erase" : "rotate")) fail(400, "confirmation_required");
-    return adminPage(store, human, await rotate(store, origin, erase));
+    deps.archives?.invalidate();
+    const link = await rotate(store, origin, erase);
+    await deps.archives?.clear();
+    return adminPage(store, human, link);
   }
   fail(404, "not_found");
 }

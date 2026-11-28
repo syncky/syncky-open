@@ -1,6 +1,7 @@
 import catalog from "./write-catalog.json" with { type: "json" };
 import { random, digest, mac, equal } from "./crypto.js";
 import { fail, page, pagePolicy, escaped, input, method, parameters, session, mutation, redirectAllowed, adminConfigured } from "./security.js";
+import { loginPage, maxConsentReturn } from "./admin.js";
 
 export const purpose = "answer your personal health and fitness questions";
 
@@ -50,18 +51,21 @@ export async function consent(request, deps, origin) {
     let human;
     try { human = await session(request, store, now()); } catch (error) {
       if (error.status !== 401) throw error;
-      return page("Admin login required", '<p>Log in to your server, then return to this authorization request.</p><a href="/admin/login" target="_blank" rel="noreferrer">Admin login</a>');
+      const back = "/oauth/authorize" + new URL(request.url).search.replaceAll("\\", "%5C");
+      return back.length <= maxConsentReturn
+        ? loginPage(request, "Admin login required", "<p>Log in to your server to review this authorization request.</p>", back)
+        : loginPage(request, "Admin login required", "<p>Log in to your server, then reload this page to review this authorization request.</p>");
     }
     if (selected.length === 0) return page("No Health data yet", "<p>This server has no Health data to share yet. Send data from Syncky Health on your iPhone first, then connect this client again.</p>");
     const nonce = random(), state = nonce + "." + await mac(store.key("oauth"), nonce);
     const stateHash = await digest(state);
     store.sql.transaction(() => {
       store.sql.run("DELETE FROM consent_requests WHERE state_hash IN (SELECT state_hash FROM consent_requests WHERE session_hash = ? ORDER BY expires_at DESC, rowid DESC LIMIT -1 OFFSET 31)", human.session_hash);
-      store.sql.run("INSERT INTO consent_requests(state_hash, session_hash, request_json, expires_at) VALUES (?, ?, ?, ?)", stateHash, human.session_hash, JSON.stringify(params), now() + 300);
+      store.sql.run("INSERT INTO consent_requests(state_hash, session_hash, request_json, expires_at) VALUES (?, ?, ?, ?)", stateHash, human.session_hash, JSON.stringify({ ...params, shown: selected }), now() + 300);
     });
     return page("Share selected Health types", `<p>Client: ${escaped(client.name)}</p><p>Client ID: ${escaped(client.id)}</p><p>Callback host: ${escaped(new URL(params.redirect_uri).host)}</p><p>Client metadata is supplied by the client and does not verify its identity.</p>
       <p>Purpose: ${purpose}</p><p>Review this AI provider's training and privacy settings in its account settings or official help before sharing. Revocation stops future access; it cannot erase copies already disclosed to the provider.</p>
-      <form method="post" action="/oauth/authorize">${input("csrf", human.csrf)}${input("consent", state)}${selected.map(s => `<label><input type="checkbox" name="scope" value="${escaped(s)}">${s.startsWith("write:") ? "Write" : "Read"}: ${escaped(s.split(":")[1])}</label>`).join("")}<button name="decision" value="approve">Approve selected types</button><button name="decision" value="deny">Deny</button></form>`, { "Content-Security-Policy": pagePolicy(new URL(params.redirect_uri).origin) });
+      <form method="post" action="/oauth/authorize">${input("csrf", human.csrf)}${input("consent", state)}${selected.map(s => `<label><input type="checkbox" name="scope" value="${escaped(s)}">${s.startsWith("write:") ? "Write" : "Read"}: ${escaped(s.split(":")[1])}</label>`).join("")}<button name="decision" value="approve">Approve selected types</button>${selected.some(s => s.startsWith("read:")) ? '<button name="decision" value="approve_all">Approve all Read types</button>' : ""}<button name="decision" value="deny">Deny</button></form>`, { "Content-Security-Policy": pagePolicy(new URL(params.redirect_uri).origin) });
   }
   const { body, human } = await mutation(request, store, now(), origin);
   if (typeof body.consent !== "string" || body.consent.length > 128) fail(400, "invalid_request");
@@ -71,10 +75,12 @@ export async function consent(request, deps, origin) {
   const result = store.sql.transaction(() => {
     const row = store.sql.all("SELECT * FROM consent_requests WHERE state_hash = ?", stateHash)[0];
     if (!row || row.session_hash !== human.session_hash || row.expires_at <= now()) fail(400, "invalid_request");
-    const params = JSON.parse(row.request_json), { selected: requested } = validated(params, store, origin);
+    const { shown, ...params } = JSON.parse(row.request_json);
+    const requested = validated(params, store, origin).selected.filter(s => Array.isArray(shown) && shown.includes(s));
     if (body.decision === "deny") { store.sql.run("DELETE FROM consent_requests WHERE state_hash = ?", stateHash); return { params, denied: true }; }
-    if (body.decision !== "approve") fail(400, "invalid_request");
-    const selected = scopes(body.scope, store);
+    if (body.decision !== "approve" && body.decision !== "approve_all") fail(400, "invalid_request");
+    const selected = body.decision === "approve_all" ? requested.filter(s => s.startsWith("read:")) : scopes(body.scope, store);
+    if (selected.length === 0) fail(400, "invalid_scope");
     if (selected.some(s => !requested.includes(s))) fail(400, "invalid_scope");
     const id = random();
     const read = selected.filter(s => s.startsWith("read:")).map(s => s.slice(5)), write = selected.filter(s => s.startsWith("write:")).map(s => s.slice(6));

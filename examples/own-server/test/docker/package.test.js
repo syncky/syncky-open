@@ -63,11 +63,12 @@ it("all runtime imports stay local; only Worker entry dispatches; no egress, log
   for (const directory of ["src", "worker", "docker"]) for (const name of readdirSync(new URL("../../" + directory + "/", import.meta.url)).filter(f => f.endsWith(".js") && f !== "build.js")) {
     const source = read(directory + "/" + name);
     const withoutSetupLink = directory === "src" && name === "crypto.js" ? source.replace('\n  return `https://syncky.app/connect#${parts.join("&")}`;\n', "\n") : source;
-    assert.doesNotMatch(withoutSetupLink, /console\.|globalThis\.fetch|\b(?:await|return)\s+fetch\s*\(|https?:\/\/|setInterval|setTimeout|WebSocket|XMLHttpRequest|cloudflare:sockets|\.request\s*\(/);
+    const scannedForTimers = directory === "docker" && name === "server.js" ? withoutSetupLink.replace("const pruning = setInterval(() => { archives.prune(clock()).catch(() => {}); }, options.pruneIntervalMs ?? 3_600_000).unref();", "") : withoutSetupLink;
+    assert.doesNotMatch(scannedForTimers, /console\.|globalThis\.fetch|\b(?:await|return)\s+fetch\s*\(|https?:\/\/|setInterval|setTimeout|WebSocket|XMLHttpRequest|cloudflare:sockets|\.request\s*\(/);
     if (directory !== "worker" || name !== "index.js") assert.doesNotMatch(source, /\.fetch\s*\(|\.getByName\s*\(|\.jurisdiction\s*\(/);
     const scanned = directory === "src" && name === "security.js" ? withoutSetupLink.replace('service = "syncky.app";', 'service = "";') : withoutSetupLink;
     assert.doesNotMatch(scanned, /C\u00a7|docs\/(?:planning|plans)|syncky\.app/);
-    for (const [, specifier] of source.matchAll(/(?:from\s*|import\s*)["']([^"']+)["']/g)) assert.ok(specifier.startsWith(".") || directory === "docker" && ["node:http", "node:events", "node:stream", "node:stream/promises", "node:url", "node:sqlite"].includes(specifier) || directory === "worker" && specifier === "cloudflare:workers");
+    for (const [, specifier] of source.matchAll(/(?:from\s*|import\s*)["']([^"']+)["']/g)) assert.ok(specifier.startsWith(".") || directory === "docker" && ["node:http", "node:events", "node:stream", "node:stream/promises", "node:url", "node:sqlite", "node:crypto", "node:fs", "node:fs/promises", "node:path", "node:zlib"].includes(specifier) || directory === "worker" && specifier === "cloudflare:workers");
     if (directory === "docker" && name === "server.js") assert.match(source, /import \{ createServer \} from "node:http"/);
     if (directory !== "docker") assert.doesNotMatch(source, /node:|\bBuffer\b|\brequire\s*\(/);
   }

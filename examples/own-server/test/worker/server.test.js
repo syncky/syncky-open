@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import { reset, runInDurableObject } from "cloudflare:test";
 import worker from "../../worker/index.js";
 import { ownStub, workerRuntime } from "../support/worker-runtime.js";
-import { client, check } from "../support/runtime.js";
+import { client, check, independentDeliveries } from "../support/runtime.js";
 import { conformance, representativeVectors } from "../support/conformance.js";
 
 beforeEach(() => reset());
@@ -11,6 +11,9 @@ afterEach(() => vi.restoreAllMocks());
 it("Worker forwards signed native bytes unchanged to the Durable Object", async () => {
   const vectors = JSON.parse(env.WEBHOOK_VECTORS);
   await conformance(workerRuntime(), representativeVectors(name => vectors[name]));
+});
+it("Worker stores independent deliveries from one phone and destination", async () => {
+  await independentDeliveries(workerRuntime());
 });
 it("Worker dispatch uses one fixed object with default EU and explicit unrestricted option", async () => {
   for (const jurisdiction of [undefined, "eu", "", "invalid"]) {

@@ -42,7 +42,7 @@ The server screen also has these settings:
 
 ## 3. The request
 
-Every request is a `POST` to the URL you entered. Here are the headers of a native request with Bearer auth and signing on:
+Every data request is a `POST` to the URL you entered. The only other calls are the optional archive calls for long periods, described at the end of this section. Here are the headers of a native request with Bearer auth and signing on:
 
 <!-- vector: webhook-requests.json native_bearer_signed_every_kind request 0 headers -->
 ```http
@@ -93,7 +93,16 @@ Bodies are never compressed.
 
 ### Deliveries and batching
 
-A normal sync uses one **delivery** to your server. A large delivery is split into several requests. Each body is at most 1,000,000 bytes. Requests are sent one after another, and the first failure stops the delivery. During normal syncing, data that did not get a `2xx` is sent again next time.
+A normal sync may make several **deliveries** to your server. Each delivery can contain several requests, with bodies of at most 1,000,000 bytes. Native `delivery.index`, `delivery.count` and `more` describe one delivery. The Health Auto Export `session-id` also changes with each delivery. Accept every delivery for the server entry.
+
+Requests are sent in order. If one fails, the app can retry the entire unfinished delivery next time, including requests the server already accepted.
+
+- For native JSON, use the storage keys in section 15 to deduplicate samples and parts and to replace updated records.
+- For Health Auto Export JSON, metric name, time and source can help identify a retry. These fields are a heuristic and distinct readings can share them. Replace a workout by its `id`.
+- For CSV, use the sample UUID to handle repeated rows. Apply deletion rows when present.
+- For InfluxDB line protocol, write the same measurement, tags and timestamp so the receiver updates the same point.
+
+A deletion sent in a later delivery applies to an earlier sample when the server receives deletions. Formats without tombstones keep the sample.
 
 A chosen-period resend is a one-off upload using the saved format and normal packing, without changing incremental sync anchors. It can span several deliveries; `delivery.index`, `delivery.count` and `more` describe only one delivery call, not the whole period. Cancellation takes effect between batches after an in-flight delivery finishes; failure stops further batches and keeps normal backoff. Already accepted data stays delivered. A failed, cancelled or interrupted resend does not automatically retry the whole chosen period; normal incremental syncing continues separately.
 
@@ -120,7 +129,7 @@ Replace summaries by `(device, type, unit, start, end, stat)` on receipt. A repe
 
 Each summary is packed and signed with the body under the same byte limit. A request can have empty `samples` and nonempty `summaries`. Raw sample counts exclude summaries; accepted-summary counts are separate and include only successful requests. `delivery.index`, `delivery.count` and `more` still describe the requests in one delivery call, including summary-only requests, rather than remaining days. Normal sync and Check connection omit the array. HAE, CSV and Influx history use raw quantities only; daily summaries are native-only. Relay sync to an agent uses the same array shape for 15-minute interval sums of the types with `"interval_sums": true` in [types.json](types.json) ([protocol README](README.md)); direct deliveries keep raw samples for those types.
 
-Older receivers may ignore this additive field and continue handling raw samples, but then lose the older quantity coverage represented by summaries. Choose raw history for those receivers. There is no capability negotiation; the example server currently ignores summaries and keeps its existing raw store.
+Older receivers may ignore this additive field and continue handling raw samples, but then lose the older quantity coverage represented by summaries. Choose raw history for those receivers. There is no capability negotiation; the own server template stores summaries, and the minimal example server ignores them and keeps its raw store.
 
 ### Full-depth periods and local files
 
@@ -128,11 +137,67 @@ The direct-server and file pickers default to two calendar years and allow an ea
 
 Mixed native history keeps the last 90 calendar days raw, relative to confirmation time in the captured time zone. Older complete quantity days use summaries; partial boundary days and quantities crossing the summary-span boundary stay whole and raw without overlapping summary coverage. Workouts, sleep, other categories, characteristics, raw activity summaries and series retain their raw forms across the whole period. HAE, CSV and Influx always collect quantities raw. An empty readable day advances progress without inventing zero summaries; an empty query does not prove read permission.
 
-Server progress counts accepted raw objects, separate accepted summaries, attempted requests and actual body bytes. Unmappable Health data and invalid daily quantity values are skipped and counted as dropped; file exports count them as left out. These omissions and reported omissions for unsupported non-native kinds allow later days. Collection/query, delivery validation, conversion, packing and command-result failures stop the operation. Days and current-day batches are distinct. After failure/cancellation/relaunch, a user may manually restart at the last fully completed day after the existing one-hour end-based cool-down. Original end, time zone, cutoff and collection bounds remain fixed. An unfinished day may be delivered twice, including after a receiver accepted data just before interruption, so replacement/deduplication keys remain essential. There is no automatic history scheduler. Server background time is finite; keep Syncky open for a long period.
+Server progress counts accepted raw objects, separate accepted summaries, attempted requests and actual body bytes. Unmappable Health data and invalid daily quantity values are skipped and counted as dropped; file exports count them as left out. These omissions and reported omissions for unsupported non-native kinds allow later days. Collection/query, delivery validation, conversion, packing and command-result failures stop the operation. Days and current-day batches are distinct. After failure/cancellation/relaunch, a user may manually restart at the last fully completed day; there is no waiting time between resends. Original end, time zone, cutoff and collection bounds remain fixed. An unfinished day may be delivered twice, including after a receiver accepted data just before interruption, so replacement/deduplication keys remain essential. There is no automatic history scheduler. Server background time is finite; keep Syncky open for a long period.
 
 Local files use the same native summary semantics, or raw HAE/CSV. They preserve metric grouping and complete series, contain no device/delivery/deletions, and CSV contains one header with escaped/formula-protected CRLF rows. CSV rows may appear in day-stream order rather than global type order; compare parsed row multisets. Raw-object counts exclude native summary records and framed series parts are not extra logical raw objects. File counts describe rendered content, rather than receiver acceptance. Native/HAE content type is `application/json`; CSV is `text/csv; charset=utf-8`.
 
 Files are read and rendered one calendar day at a time into protected streams, then assembled and atomically made available for sharing only when complete. Large exports have no 16 MiB import-size restriction. The working set includes one raw day and complete routes/series, so a dense day or route can still be large. Keep the app in the foreground: leaving it cancels local export. Failure/cancellation discards the working output; Retry recreates the whole original period, since no completed prefix was shared. Working files are removed on every exit and at relaunch, and finished share copies are removed when sharing closes.
+
+### Archives for long periods
+
+A chosen period whose end date is at most 30 calendar days after its start date is sent as the plain requests above. A longer period is sent as one **archive**, and only to a server that says it accepts archives. A new server resend ends now; a restarted one keeps its original end. For a server that does not accept archives, a new period can start at most 30 calendar days back.
+
+**Saying you accept archives.** Answer the Check connection request (section 4) with `Content-Type: application/json` and this body:
+
+```json
+{"archive":{"max_bytes":2147483648,"free_bytes":52000000000}}
+```
+
+`max_bytes` is the largest packed archive you take. `free_bytes` is your current estimate of the largest packed archive your storage can take. The app uses the lower of the two. You can still refuse a create whose unpacked size needs more space. Any other reply, or an empty one, means no archives. The app asks each time the period sheet opens. This reply needs no signature. Do not send the block when your server has no auth and no signing.
+
+**The archive** is the same document as the app's local file export in the server's saved format (Syncky JSON, Health Auto Export JSON or CSV), compressed with gzip. A Syncky JSON archive has `samples` and optional `summaries` and no `device` or `delivery`; the create call names the device. A large workout route or heartbeat series appears as several records with `part` and `parts`, as in a local file. The number of parts can differ from the plain requests for the same series, so keep only one cut of a series. When a record arrives whose `parts` differs from what you stored for that `(device, uuid)`: if the stored series is complete, ignore the record; if it is incomplete, replace it. InfluxDB servers have no archive.
+
+**The calls.** Each path is your URL's path plus a suffix; a query string in your URL is kept. Every call carries `User-Agent` and `X-Syncky-Destination`, and the server's auth header if one is set. Check the auth before you read a part's body or disclose anything.
+
+| Call | Body | Your answer |
+| --- | --- | --- |
+| `POST <url>/archive` | JSON, see below | `201` and `{"id":"…","token":"…"}` |
+| `PUT <url>/archive/<id>/<part>` | the part's bytes | `204` |
+| `GET <url>/archive/<id>` | none | `200` and the status |
+| `POST <url>/archive/<id>/complete` | `{"v":1,"id":"…","sha256":"…"}` | `200` and `{"ok":true,"samples":N,"summaries":N}` |
+| `DELETE <url>/archive/<id>` | none | `204`; `409` while you are importing it. After complete, `204` removes only the status; stored records stay. |
+
+The create body:
+
+```json
+{"v":1,"device":"d_zsOZnTQUz_juWFVljuOOBQ","format":"native","bytes":20971520,"raw_bytes":188743680,"parts":3,"part_bytes":8388608}
+```
+
+- `bytes` is the packed size and `raw_bytes` the unpacked size. `parts` is `bytes` divided by `part_bytes`, rounded up. `part_bytes` is always 8,388,608; every part but the last has exactly that size. Parts are numbered from 0.
+- Choose `id` and `token` yourself: unguessable values of 43 base64url characters each. `token` is a secret for this one archive. The app sends it as `X-Syncky-Archive-Token` on every later call. Keep only its hash, compare in constant time, and answer `404` when it does not match.
+- With signing on, the two `POST` calls are signed like any request (section 6). Part uploads, the status call and `DELETE` are not signed. The signed complete call carries the SHA-256 of the whole packed archive: use nothing you stored before that check passes.
+- Each part comes with `X-Syncky-Content-SHA256`, the lowercase hex SHA-256 of its bytes. Hash what you received and refuse a mismatch with `422`. A repeated `PUT` replaces the stored part.
+- The status is `{"state":"uploading","parts":[{"part":0,"sha256":"…"}]}` with the parts you hold, or `{"state":"complete","parts":[],"samples":N,"summaries":N}`. On Retry, if the app has an upload id, it asks for the status and skips the parts that match. If the upload is unknown, it creates a new one and sends every part.
+- On complete: check that every part is there, check the SHA-256, unpack no more than `raw_bytes`, validate every record, then store them. The example checks every record in a first pass and stores them in batches in a second. Use the same storage keys as for plain requests, so a repeated archive adds nothing. Complete can take minutes; the app waits up to 15 minutes. A second complete that arrives while the first is running waits for it and gets the same answer. Answer a repeated complete with the same counts, and keep answering the status for 24 hours, so an app that lost the connection learns the result.
+- An archive never carries commands. The app does not read the complete reply as a commands message, and sends no results request for it.
+
+| Archive answer | Code | Meaning |
+| --- | --- | --- |
+| `413` | `archive_too_large` | `bytes` is over `max_bytes`, or `raw_bytes` is more than you allow |
+| `507` | `no_space` | not enough space now |
+| `429` | `too_many_archives` | too many unfinished uploads |
+| `404` | `unknown_archive` | no such id, or a wrong `X-Syncky-Archive-Token`, on any call including `DELETE` |
+| `409` | `archive_closed` | a part for an upload that is being imported or is complete, or a `DELETE` while it is being imported |
+| `409` | `incomplete` | complete before every part arrived; `missing` lists the part numbers |
+| `422` | `checksum_mismatch` | a part or the whole archive does not match its SHA-256 |
+| `422` | `invalid_archive` | the unpacked document is not valid, or its unpacked size differs from `raw_bytes` |
+| `415` | `unsupported_format` | you do not take this format as an archive |
+
+Drop an unfinished upload 24 hours after its last part, or after create when no part arrived. A new create for the same `X-Syncky-Destination` replaces that entry's unfinished upload, unless it is being imported. When the person stops, the app stops sending and sends `DELETE` if it has an upload id and has not seen the result. An import that is already running can still finish, and `DELETE` does not undo records already stored. Delete uploaded parts when you erase the stored data or change the credentials.
+
+The app prepares and uploads the archive while it is open. The person can stop at any step. Redirects are never followed.
+
+The [own server template](../examples/own-server/) accepts Syncky JSON archives in its Docker runtime.
 
 ## 4. Body formats
 
@@ -260,7 +325,7 @@ Deletions, characteristics and the other kinds are not sent in line protocol.
 
 ### The Check connection request
 
-**Check connection** sends the format's body with no data. Your server should answer it like any request: check the auth and the signature, store nothing, answer `2xx`. The app does not read the reply. This is the complete native request:
+**Check connection** sends the format's body with no data. Your server should answer it like any request: check the auth and the signature, store nothing, answer `2xx`. The app reads the reply only for the optional archive block (section 3, Archives for long periods); it is never read as commands. This is the complete native request:
 
 <!-- vector: webhook-exchanges.json test_native headers -->
 ```http
@@ -392,6 +457,10 @@ After a failure the app waits before it tries again. **Sync now** ignores the wa
 | Request body | 1,000,000 bytes at first; each `413` halves it, down to 65,536 bytes |
 | Request timeout | 30 s |
 | Reply the app reads | 65,536 bytes; a longer reply is ignored |
+| Plain requests for a chosen period | end date at most 30 calendar days after the start date; a longer period needs an archive |
+| Archive part | 8,388,608 bytes |
+| Archive complete call | the app waits up to 15 minutes |
+| Archive reply the app reads | 1,048,576 bytes; a longer reply is ignored |
 | Signature window | 300 s each way, for requests and for replies |
 | Backoff after a failure | 30 s, 2 min, 10 min, 1 h, then every hour |
 
@@ -438,7 +507,7 @@ To print a QR code in a terminal, pipe the link into a QR tool, for example with
 Your server can add records to Apple Health. The app reads a reply only when:
 
 - **Accept writes to Health** is on for the server and server writing is unlocked, including free access during launch;
-- the reply answers a **data** request with `2xx`. Replies to Check connection and to the results request are not read;
+- the reply answers a **data** request with `2xx`. Replies to Check connection, to the results request and to archive calls are not read as commands;
 - the reply is at most 65,536 bytes, has `Content-Type: application/json` and is exactly a commands message.
 
 Commands reach the iPhone only in the reply to a data request. When the iPhone has nothing new to send, it makes no data request, and your commands wait for the next one. An empty body means no commands. A reply the app cannot use is ignored; the delivery still counts as delivered, and the server's status keeps the reason (`reply_ignored:` and `too_large`, `not_json`, `not_commands`, `unsigned` or `bad_signature`).
@@ -565,7 +634,7 @@ This uses [`examples/minimal-server`](../examples/minimal-server/README.md) on a
    ./server.mjs write apple_exercise_time 30 min --at 2026-10-14T07:00:00Z
    ```
 
-5. Tap **Sync now**. The first delivery sends the history window, and the server answers it with the reply of section 10, signed over that request's delivery id. If the history was already sent, add new data first (see step 7).
+5. Tap **Sync now**. The first sync starts sending the history window, and the server answers with the reply of section 10, signed over that request's delivery id. If the history was already sent, add new data first (see step 7).
 6. The app rejects `c_2` and writes `c_1`, then sends the results. `./server.mjs status` now shows two results and no command waiting. The water entry is in the Health app.
 7. Run `./server.mjs delete c_1` and send new data, for example by logging a glass of water in the Health app. The next reply carries the delete of section 10, and the entry is gone.
 
@@ -581,7 +650,7 @@ The app sends:
 - when the app opens, at most once a minute;
 - when the user taps **Sync now**.
 
-Everything except **Sync now** needs **Sync** access, including free access during launch. iOS decides when a locked iPhone wakes up, so expect bursts, not a fixed schedule. The first delivery to a new server sends the history window, the last 30 days by default.
+Everything except **Sync now** needs **Sync** access, including free access during launch. iOS decides when a locked iPhone wakes up, so expect bursts, not a fixed schedule. Sync to a new server starts with the history window, the last 30 days by default. Several deliveries or sync runs may be needed to finish it.
 
 ## 13. Local network and remote access
 
@@ -624,6 +693,7 @@ actions:
 ```
 
 - `trigger.json` is the parsed body (section 4). Each sample has `type`, `value` and `unit`.
+- A webhook trigger takes no archives, so a resend can start at most 30 days back.
 - The webhook id is the only secret. A webhook trigger cannot check a token or the HMAC signature. Replace `syncky-health` with a long unpredictable webhook id in Home Assistant and the app URL. Do not publicly expose an unauthenticated Home Assistant webhook.
 - For remote access, the recommended setup is Tailscale Serve on the Home Assistant host. Enable HTTPS certificates in the tailnet's DNS settings, then run:
 
@@ -660,6 +730,7 @@ Template: format native, URL `https://n8n.example.net/webhook/syncky-health`, au
 2. Set Authentication to **Header Auth**. Create a credential with the name `X-Api-Key` and a long random value. Enter the same value in the app.
 3. Use the production URL (`/webhook/…`). The test URL (`/webhook-test/…`) works only while the editor listens.
 4. Read the body from the node's output: `body.samples`, `body.deleted` and `body.delivery.test`.
+5. A Webhook node takes no archives, so a resend can start at most 30 days back.
 
 For write-back, set the Webhook node to respond with a **Respond to Webhook** node. Respond with JSON: a commands message (section 10) with `Content-Type: application/json`. Over HTTPS the reply needs no signature. If the node answers with its default message instead, the app ignores it.
 
@@ -704,8 +775,10 @@ Not verified by Syncky: this format against a live Health Auto Export receiver, 
 - [ ] Accept `POST`, read `X-Syncky-Format` and parse the body by it.
 - [ ] Check the token in constant time. Check the HMAC over the raw body in constant time, within 300 s.
 - [ ] Answer the Check connection request with `2xx` and store nothing.
+- [ ] Accept multiple deliveries to the same server during a sync.
 - [ ] For native JSON, store samples by `(device, uuid)` and parts by `(device, uuid, part)`. Replace characteristics and activity summaries. Apply deletions.
 - [ ] Answer `2xx` within a few seconds. Never redirect. Answer `413` only when the body is really too large.
 - [ ] Optional: reply with commands (JSON, signed over plain HTTP), accept the results request, and keep each command until its result arrives.
+- [ ] Optional: accept archives for periods over 30 days: advertise them in the Check connection reply, check the per-archive token, verify every part and the whole archive, and drop unfinished uploads after 24 hours.
 - [ ] Optional: print a webhook setup link or a QR code with your URL, token and `hmac` secret; use `https://syncky.app/connect#…` (section 9).
 - [ ] Replay [`webhook-requests.json`](test-vectors/webhook-requests.json), [`webhook-signatures.json`](test-vectors/webhook-signatures.json) and [`webhook-exchanges.json`](test-vectors/webhook-exchanges.json) against your server.

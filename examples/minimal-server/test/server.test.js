@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync } from "node:fs";
+import { chmodSync, readFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 
@@ -116,6 +116,28 @@ describe("request handling", () => {
     assert.equal(JSON.parse(records[0]).device, JSON.parse(nativeRequest({}).body).device);
     assert.equal((await data(server.port, { samples: [STEP] })).status, 200);
     assert.equal(lines(join(dir, "samples.jsonl")).length, 1);
+  });
+
+  it("retains every delivery when one sync restarts its native indices and HAE session", async (t) => {
+    const { dir, server } = await signedServer(t);
+    const another = { ...STEP, uuid: "5E1D0000-0000-4000-8000-000000000002" };
+    for (const record of [STEP, another, STEP]) {
+      assert.equal((await data(server.port, { samples: [record] })).status, 200);
+    }
+    assert.deepEqual(lines(join(dir, "samples.jsonl")).map(line => JSON.parse(line).uuid), [STEP.uuid, another.uuid]);
+
+    for (const name of ["hae_header_auth_unsigned_split", "csv_unsigned_split", "influx_header_auth_unsigned_split"]) {
+      const vector = requestCase(name);
+      const dir = tempDir(t);
+      const endpoint = await start(t, { ...caseOptions(vector, dir), now: () => Number(vector.timestamp) });
+      for (const [index, request] of vector.requests.entries()) {
+        const headers = { ...request.headers };
+        if (vector.format === "hae") headers["session-id"] = `01a13940-fe30-7000-8000-${String(index).padStart(12, "0")}`;
+        assert.equal((await send(endpoint.port, { headers, body: request.body })).status, 200);
+      }
+      const stored = inbox(dir).map(file => readFileSync(join(dir, "inbox", file), "utf8")).sort();
+      assert.deepEqual(stored, vector.requests.map(request => request.body).sort());
+    }
   });
 
   it("stores duplicates once and applies deletions", async (t) => {

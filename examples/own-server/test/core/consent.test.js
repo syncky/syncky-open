@@ -1,6 +1,6 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
-import { browser, hidden, callback, setupParams } from "../support/browser.js";
+import { browser, hidden, callback, setupParams, setup, cookie, origin } from "../support/browser.js";
 import { secret, databasePath, native, sample } from "../support/helpers.js";
 import { openSqlite } from "../../docker/sql.js";
 import { createStore } from "../../src/store.js";
@@ -185,4 +185,133 @@ it("before sign-in, discovery and consent reveal nothing about which Health data
     assert.ok(auth.html.includes("Admin login required"));
     assert.ok(!auth.html.includes("No Health data yet") && !auth.html.includes("read:steps"));
   }
+});
+
+it("signing in from an anonymous authorization request returns to that request so the client can be approved", async (t) => {
+  const b = await browser(t);
+  const params = setupParams((await b.login()).link);
+  b.config.token = params.get("token");
+  b.config.hmac = params.get("hmac");
+  assert.equal((await b.send(native(b, { samples: [sample()] }))).status, 200);
+  const client = await b.register();
+  b.cookie = "";
+  b.csrf = "";
+  const anonymous = await b.authorize(client, {}, false);
+  assert.ok(anonymous.html.includes('action="/admin/login"') && !anonymous.html.includes('target="_blank"'));
+  b.cookie = cookie(anonymous.page);
+  b.csrf = hidden(anonymous.html, "csrf");
+  const signedIn = await b.post("/admin/login", { password: b.password, return: hidden(anonymous.html, "return").replaceAll("&amp;", "&") });
+  assert.equal(signedIn.status, 303);
+  const back = new URL(signedIn.headers.get("location"));
+  assert.equal(back.origin + back.pathname, origin + "/oauth/authorize");
+  assert.equal(back.searchParams.get("state"), anonymous.params.state);
+  b.cookie = cookie(signedIn);
+  const consentPage = await b.get(back.pathname + back.search);
+  const html = await consentPage.text();
+  b.csrf = hidden(html, "csrf");
+  const approved = await b.post("/oauth/authorize", { consent: hidden(html, "consent"), decision: "approve", scope: "read:steps" });
+  assert.equal(approved.status, 303);
+  const code = new URL(approved.headers.get("location")).searchParams.get("code");
+  assert.equal((await b.token(client, code, anonymous.verifier)).status, 200);
+});
+
+it("first sign-in keeps the one-time setup link on screen even when a return target is posted", async (t) => {
+  const b = await browser(t);
+  const page = await b.get("/admin/login");
+  b.cookie = cookie(page);
+  b.csrf = hidden(await page.text(), "csrf");
+  const response = await b.post("/admin/login", { password: b.password, return: "/oauth/authorize?response_type=code" });
+  assert.equal(response.status, 200);
+  assert.ok(setup(await response.text()));
+});
+
+async function signInFrom(b, auth) {
+  b.cookie = cookie(auth.page) ?? b.cookie;
+  b.csrf = hidden(auth.html, "csrf");
+  const returnTo = hidden(auth.html, "return")?.replaceAll("&amp;", "&");
+  return b.post("/admin/login", { password: b.password, ...(returnTo ? { return: returnTo } : {}) });
+}
+
+async function anonymousClient(t) {
+  const b = await browser(t);
+  const params = setupParams((await b.login()).link);
+  b.config.token = params.get("token");
+  b.config.hmac = params.get("hmac");
+  assert.equal((await b.send(native(b, { samples: [sample()] }))).status, 200);
+  const client = await b.register();
+  b.cookie = "";
+  b.csrf = "";
+  return { b, client };
+}
+
+it("a literal backslash in the client's state still returns to the authorization request", async (t) => {
+  const { b, client } = await anonymousClient(t);
+  const auth = await b.authorize(client, {}, false);
+  const raw = await b.get("/oauth/authorize?" + new URLSearchParams({ ...auth.params, state: "x" }).toString().replace("state=x", "state=left\\right"));
+  const signedIn = await signInFrom(b, { page: raw, html: await raw.text() });
+  assert.equal(signedIn.status, 303);
+  assert.equal(new URL(signedIn.headers.get("location")).searchParams.get("state"), "left\\right");
+});
+
+it("an authorization request too long to carry through sign-in still lets the admin sign in", async (t) => {
+  const { b, client } = await anonymousClient(t);
+  const auth = await b.authorize(client, { state: "s".repeat(1000), scope: Array.from({ length: 120 }, (_, i) => `read:type_${String(i).padStart(50, "x")}`).join(" ") }, false);
+  assert.equal(auth.page.status, 200);
+  assert.equal(hidden(auth.html, "return"), undefined);
+  assert.ok(auth.html.includes("reload this page"));
+  assert.equal((await signInFrom(b, auth)).status, 200);
+});
+
+it("opening the admin login in another tab does not invalidate the sign-in form on the authorization page", async (t) => {
+  const { b, client } = await anonymousClient(t);
+  const auth = await b.authorize(client, {}, false);
+  b.cookie = cookie(auth.page);
+  const other = await b.get("/admin/login");
+  b.cookie = cookie(other) ?? b.cookie;
+  b.csrf = hidden(auth.html, "csrf");
+  const signedIn = await b.post("/admin/login", { password: b.password, return: hidden(auth.html, "return").replaceAll("&amp;", "&") });
+  assert.equal(signedIn.status, 303);
+});
+
+it("sign-in ignores a return target outside the authorization endpoint", async (t) => {
+  const b = await browser(t);
+  await b.login();
+  b.cookie = "";
+  for (const target of ["https://evil.example/oauth/authorize?x=1", "//evil.example/oauth/authorize?x=1", "/admin/erase?x=1"]) {
+    const page = await b.get("/admin/login");
+    b.cookie = cookie(page);
+    b.csrf = hidden(await page.text(), "csrf");
+    const response = await b.post("/admin/login", { password: b.password, return: target });
+    assert.equal(response.status, 200);
+    assert.ok(!(await response.text()).includes("Continue the authorization request"));
+  }
+});
+
+it("Approve all grants every uploaded Read type in one press and never grants a write the admin did not tick", async (t) => {
+  const { b, client } = await anonymousClient(t);
+  await b.login();
+  assert.equal((await b.send(native(b, { samples: [sample({ type: "heart_rate", unit: "count/min" })] }))).status, 200);
+  const all = await b.authorize(client, { scope: undefined }, false);
+  assert.ok(all.html.includes('value="approve_all"'));
+  const response = await b.post("/oauth/authorize", { consent: hidden(all.html, "consent"), decision: "approve_all" });
+  assert.equal(response.status, 303);
+  const code = new URL(response.headers.get("location")).searchParams.get("code");
+  assert.equal((await b.token(client, code, all.verifier)).status, 200);
+  assert.deepEqual(JSON.parse(b.sql.all("SELECT read_types_json FROM grants WHERE revoked_at IS NULL")[0].read_types_json).sort(), ["heart_rate", "steps"]);
+
+  assert.equal((await b.post("/admin/settings", { writes_enabled: "true" })).status, 200);
+  const mixed = await b.authorize(client, { scope: "read:steps write:dietary_water" }, false);
+  assert.equal((await b.post("/oauth/authorize", { consent: hidden(mixed.html, "consent"), decision: "approve_all" })).status, 303);
+  const grant = b.sql.all("SELECT read_types_json, write_types_json FROM grants WHERE revoked_at IS NULL")[0];
+  assert.deepEqual([JSON.parse(grant.read_types_json), JSON.parse(grant.write_types_json)], [["steps"], []]);
+});
+
+it("Approve all grants only the Read types shown on the screen, not a type uploaded while the screen was open", async (t) => {
+  const { b, client } = await anonymousClient(t);
+  await b.login();
+  const auth = await b.authorize(client, { scope: undefined }, false);
+  assert.ok(!auth.html.includes('value="read:heart_rate"'));
+  assert.equal((await b.send(native(b, { samples: [sample({ type: "heart_rate", unit: "count/min" })] }))).status, 200);
+  assert.equal((await b.post("/oauth/authorize", { consent: hidden(auth.html, "consent"), decision: "approve_all" })).status, 303);
+  assert.deepEqual(JSON.parse(b.sql.all("SELECT read_types_json FROM grants WHERE revoked_at IS NULL")[0].read_types_json), ["steps"]);
 });

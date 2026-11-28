@@ -63,16 +63,20 @@ export function validateNative(m, headers) {
   if (!object(m) || m.v !== 1 || m.type !== "sync" || !matches(deviceId, m.device) || !Array.isArray(m.samples) || !Array.isArray(m.deleted) || !Array.isArray(m.acks) || m.acks.length || typeof m.more !== "boolean") throw badRequest("not_sync");
   const d = m.delivery;
   if (!object(d) || d.id !== headers.get("x-syncky-delivery") || d.destination !== headers.get("x-syncky-destination") || !Number.isSafeInteger(d.index) || !Number.isSafeInteger(d.count) || d.index < 0 || d.count < 1 || d.index >= d.count || m.more !== (d.index < d.count - 1) || !instant(d.sent_at) || (Object.hasOwn(d, "test") && d.test !== true) || (Object.hasOwn(d, "resend") && d.resend !== true) || d.test && d.resend) throw badRequest("invalid_delivery");
-  for (const s of m.samples) {
+  validateRecords(m);
+  if (d.test && (m.samples.length || m.deleted.length || (m.summaries?.length ?? 0))) throw badRequest("invalid_probe");
+  return m;
+}
+
+export function validateRecords(m) {
+  for (const s of m.samples ?? []) {
     if (!object(s) || !matches(recordId, s.uuid) || !matches(typeName, s.type)) throw badRequest("invalid_sample");
     if (s.type !== "characteristic" && s.type !== "activity_summary" && !interval(s)) throw badRequest("invalid_sample");
     if (Object.hasOwn(s, "part") && (!Number.isSafeInteger(s.part) || !Number.isSafeInteger(s.parts) || s.part < 0 || s.parts < 1 || s.part >= s.parts)) throw badRequest("invalid_sample");
   }
-  for (const d of m.deleted) if (!object(d) || !matches(recordId, d.uuid) || !matches(typeName, d.type)) throw badRequest("invalid_deletion");
+  for (const d of m.deleted ?? []) if (!object(d) || !matches(recordId, d.uuid) || !matches(typeName, d.type)) throw badRequest("invalid_deletion");
   if (Object.hasOwn(m, "summaries") && !Array.isArray(m.summaries)) throw badRequest("invalid_summary");
   for (const s of m.summaries ?? []) if (!object(s) || !matches(typeName, s.type) || typeof s.unit !== "string" || !s.unit || s.unit.length > 128 || !interval(s) || Date.parse(s.start) === Date.parse(s.end) || !["sum", "avg"].includes(s.stat) || typeof s.value !== "number" || !Number.isFinite(s.value)) throw badRequest("invalid_summary");
-  if (d.test && (m.samples.length || m.deleted.length || (m.summaries?.length ?? 0))) throw badRequest("invalid_probe");
-  return m;
 }
 
 const reasons = new Set(["type_not_allowed", "type_not_in_scope", "value_out_of_range", "healthkit_denied", "invalid"]);

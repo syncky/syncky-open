@@ -19,9 +19,50 @@ const limits = { hosted_defaults: { pairing_link_ttl_s: 600, unjoined_hub_ttl_s:
   pairing_link_deadline: 'expires_at', unjoined_hub_clock: 'registration', max_pairing_scope_blob_bytes: 12000,
   max_pairing_scope_blob_base64url_chars: 16000, max_pairing_request_body_bytes: 16384,
   max_control_envelope_bytes: 4096, max_access_envelope_bytes: 131072 };
-const chatReminder = 'Show the owner the QR block, HTTPS link, pairing code and expiry in this chat. Leave out image paths.\n';
+function assertOwnerBlock(stdout, uri, code, expiry, noQr = false) {
+  const [instruction, separator, ...lines] = stdout.split('\n');
+  for (const rule of [/single-use.*owner/i, /expir(?:e|es|y)/i,
+    /\b(?:never|do not)\b[^.]*\b(?:substitute|include)\b[^.]*\bpaths\b/i]) {
+    assert.ok(rule.test(instruction), 'missing relay instruction');
+  }
+  assert.ok(instruction.includes(expiry));
 
-test('plain pair uses the configured home and ends with copy-ready details for the owner', async t => {
+  const sentences = instruction.split(/(?<=[.!?])\s+/);
+  const ownerReply = sentences.find(sentence => /\b(?:show|paste|include)\b.*\bin this chat\b/i.test(sentence));
+  assert.ok(ownerReply, 'the instruction must tell the agent to show the details in the owner chat');
+  assert.match(ownerReply, /\b(?:unchanged|verbatim|as printed)\b/i);
+  assert.equal(/\bQR\b/i.test(ownerReply), !noQr);
+  assert.equal(/\bpairing code\b/i.test(ownerReply), Boolean(code));
+  const ownerCommands = sentences.filter(sentence => /\b(?:ask|tell|instruct)\s+the owner to (?:run|execute) `?pair\b/i.test(sentence));
+  assert.equal(ownerCommands.length, 1, 'the instruction must address the owner running pair once');
+  assert.match(ownerCommands[0], /^(?:do not|never)\s+(?:ask|tell|instruct)\b/i);
+  const noWriting = /\b(?:keep\b.*out of|(?:never|do not)\s+(?:write|save|store|copy|put))\b/i;
+  for (const destination of [/\bfiles\b/i, /\bcommits\b/i]) {
+    assert.ok(sentences.some(sentence => noWriting.test(sentence) && destination.test(sentence)),
+      `the instruction must prohibit writing pairing details to ${destination.source}`);
+  }
+
+  assert.equal(separator, '', 'the owner block must follow one instruction line');
+  if (!noQr) {
+    const expected = ['```text', ...renderTerminalQr(uri).slice(0, -1).split('\n'), '```', ''];
+    assert.ok(lines.splice(0, expected.length).join('\n') === expected.join('\n'), 'the exact fenced QR must start the owner block');
+  }
+  assert.ok(/^Pairing link\b.*:$/i.test(lines.shift()), 'the link label must follow the QR');
+  assert.ok(lines.shift() === uri, 'the pairing link must follow its label');
+  if (code) assert.ok(lines.shift() === 'Pairing code: ' + code, 'the code must follow the link');
+  assert.ok(lines.shift() === 'Link expires_at: ' + expiry, 'the expiry must end the owner block');
+  assert.equal(lines.shift(), '', 'the limits must follow the owner block');
+  const tail = lines.join('\n');
+  assert.ok(tail.startsWith(limitsNotice), 'the limits must start immediately after the owner block');
+  const afterLimits = tail.slice(limitsNotice.length);
+  if (noQr) {
+    assert.match(afterLimits, /^[^\n]+\n$/, 'only the redisplay hint should follow the limits');
+    assert.match(afterLimits, /\brun `syncky pair --show-qr`.*\byourself\b.*\bthis home\b/i, 'the agent must redisplay the QR for the same home');
+    assert.match(afterLimits, /\bshow the QR block\b.*\bin this chat\b.*\bbefore replying\b/i, 'the agent must show the QR in chat before replying');
+  } else assert.equal(afterLimits, '', 'plain pair must finish after the limits');
+}
+
+test('plain pair uses the configured home and opens with copy-ready details for the owner', async t => {
   const tmp = tempHome(), relay = await startRelayDouble({ invite: 'output-fixture' });
   t.after(async () => { await relay.stop(); tmp.cleanup(); });
   const home = join(tmp.root, 'configured home');
@@ -35,8 +76,7 @@ test('plain pair uses the configured home and ends with copy-ready details for t
   assert.equal(result.code, 0);
   const { uri, pair_secret, expires_at } = readPairingFile(home);
   assert.ok(uri.startsWith('https://'), 'the owner needs a tappable HTTPS link');
-  assert.ok(result.stdout.endsWith(`\n${uri}\n\n\`\`\`text\n${renderTerminalQr(uri)}\`\`\`\n\nPairing code: ${pairCode(pair_secret)}\nLink expires_at: ${expires_at}\n${chatReminder}`),
-    'plain pair must print all pairing details followed by the chat reminder');
+  assertOwnerBlock(result.stdout, uri, pairCode(pair_secret), expires_at);
   assert.ok(!result.stdout.includes(home) && !result.stdout.includes('Private QR'), 'default pairing must not substitute file paths');
 
   relay.failNext('createPairing', 401);
@@ -52,8 +92,8 @@ test('every pair presentation labels hosted defaults without inventing a new reg
   const tmp = tempHome(), home = tmp.home;
   fs.mkdirSync(home, { mode: 0o700 });
   createHomeState(home, identity);
-  saveSecrets(home, { private_key: keys.agent.sk, public_key: keys.agent.pk,
-    token: `sk_${identity.hub_id}_${'T'.repeat(40)}`, webhook_secret: `whsec_${'W'.repeat(43)}` });
+  const token = `sk_${identity.hub_id}_${'T'.repeat(40)}`, webhookSecret = `whsec_${'W'.repeat(43)}`;
+  saveSecrets(home, { private_key: keys.agent.sk, public_key: keys.agent.pk, token, webhook_secret: webhookSecret });
   saveConfig(home, { relay_url: 'https://relay.example', name: 'Lab' });
   const lock = acquireHomeLock(home, 'receiver'); t.after(() => { lock.release(); tmp.cleanup(); });
   let instant = Date.parse('2026-11-13T00:00:00Z'), count = 0;
@@ -67,6 +107,9 @@ test('every pair presentation labels hosted defaults without inventing a new reg
       ...(noQr ? ['--no-qr'] : []), ...(json ? ['--json'] : [])], { fetch, now: () => new Date(instant),
       sleep: async ms => { instant += ms; }, spawn: () => assert.fail('must not spawn a detached waiter') });
     assert.equal(result.code, wait ? 4 : 0);
+    for (const secret of [keys.agent.sk, token, webhookSecret]) {
+      assert.ok(!(result.stdout + result.stderr).includes(secret), 'pair exposed a private home credential');
+    }
     if (wait) assert.equal(JSON.parse(result.stderr).error, 'timeout');
     const pairing = readPairingFile(home), parsed = parsePairUri(pairing.uri);
     assert.equal(parsed.ok, true);
@@ -78,11 +121,7 @@ test('every pair presentation labels hosted defaults without inventing a new reg
       assert.equal(output.qr_text, noQr ? null : renderTerminalQr(pairing.uri));
       assert.deepEqual(Object.keys(output).sort(), ['pairing_id', 'uri', 'expires_at', 'version', 'limits', 'qr_text', ...(v1 ? [] : ['code'])].sort());
     } else {
-      assert.ok(result.stdout.includes('\n' + pairing.uri + '\n'), 'private URI changed');
-      const qr = noQr ? '' : '\n```text\n' + renderTerminalQr(pairing.uri) + '```\n\n';
-      const reminder = (noQr ? 'Run `pair --show-qr` for this home to display the QR block. ' : '')
-        + (v1 ? 'Show the owner the QR block, HTTPS link and expiry in this chat. Leave out image paths.\n' : chatReminder);
-      assert.ok(result.stdout === `${limitsNotice}\nPairing link (open on the iPhone with Syncky Health, single use):\n${pairing.uri}\n${qr}${v1 ? '' : 'Pairing code: ' + pairCode(pairing.pair_secret) + '\n'}Link expires_at: ${expires}\n${reminder}`, 'pair presentation changed');
+      assertOwnerBlock(result.stdout, pairing.uri, v1 ? null : pairCode(pairing.pair_secret), expires, noQr);
     }
     for (const secret of [pairing.uri, parsed.value.pairingToken, parsed.value.pairSecret].filter(Boolean)) {
       assert.ok(!result.stderr.includes(secret), 'credential leaked into logs');
@@ -139,12 +178,7 @@ test('pair output follows flag > environment > saved config, leaving config inta
       const parsed = parsePairUri(uri, { allowInsecureRelay: true }); assert.equal(parsed.ok, true);
       assert.equal(parsed.value.relayBase, origin);
       if (json) assert.ok(JSON.parse(result.stdout).uri === uri, 'JSON differs from persisted link');
-      else {
-        assert.ok(result.stdout.includes('\n' + uri + '\n'), 'printed link differs from persisted link');
-        const qr = renderTerminalQr(uri);
-        assert.ok(qr.length > 0, 'expected QR is empty');
-        assert.ok(result.stdout === `${limitsNotice}\nPairing link (open on the iPhone with Syncky Health, single use):\n${uri}\n\n\`\`\`text\n${qr}\`\`\`\n\nPairing code: ${pairCode(pairing.pair_secret)}\nLink expires_at: ${pairing.expires_at}\n${chatReminder}`, 'QR differs from printed link');
-      }
+      else assertOwnerBlock(result.stdout, uri, pairCode(pairing.pair_secret), pairing.expires_at);
       assert.equal(fs.readFileSync(path, 'utf8'), before);
       for (const credential of [uri, parsed.value.pairingToken, parsed.value.pairSecret]) assert.ok(!result.stderr.includes(credential), 'credential leaked into logs');
       const status = await runCli(['--home', tmp.home, 'status', '--json']);

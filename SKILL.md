@@ -6,7 +6,7 @@ license: Apache-2.0
 
 # Syncky
 
-On the npm route, save the Markdown printed by `npx -y @syncky/agent@0.2.3 skill` to a local skill file. With a carried package, run `skill` through the absolute path to the adjacent `syncky-agent` launcher, including spaces. Use the same runner throughout. The npm runner needs Node.js ≥22.15 and npm and may download the package. The carried launcher verifies its local bundle checksum and works offline with Node.js ≥22.15; no upper version cap, clone, package install or download is required. A checksum detects corruption; it cannot protect against someone who can replace the installation. The source-kit fallback is `node <kit>/agent/bin/syncky-agent.js` after the owner's [setup](https://github.com/syncky/syncky-open/blob/main/agent/SETUP.md). Use the same protected home for setup, receive and MCP. Ask for the kit/home location if unknown.
+On the npm route, save the Markdown printed by `npx -y @syncky/agent@0.2.4 skill` to a local skill file. With a carried package, run `skill` through the absolute path to the adjacent `syncky-agent` launcher, including spaces. Use the same runner throughout. The npm runner needs Node.js ≥22.15 and npm and may download the package. The carried launcher verifies its local bundle checksum and works offline with Node.js ≥22.15; no upper version cap, clone, package install or download is required. A checksum detects corruption; it cannot protect against someone who can replace the installation. The source-kit fallback is `node <kit>/agent/bin/syncky-agent.js` after the owner's [setup](https://github.com/syncky/syncky-open/blob/main/agent/SETUP.md). Use the same protected home for setup, receive and MCP. Ask for the kit/home location if unknown.
 
 The output of `syncky-agent skill` or `syncky_skill`, from the bundled document or an accepted signed update that may be newer than the binary, is authoritative for the installed agent's formats, limits and replies. Save it once with the installed agent's same runner/home. Use the saved copy for setup and later operation. Refresh it only after a package update or an accepted signed skill update. The [setup page](https://syncky.app/agent.md) is authoritative for setup and owner steps. If a step is missing from the local skill, save the page once and reuse that copy.
 
@@ -14,15 +14,15 @@ Read the local rules before the first send, pairing confirmation, service instal
 
 ## Pairing and receiving
 
-The request **Use Syncky and start onboarding with a QR code.** authorizes the following onboarding recipe. In your first reply after `pair` succeeds, paste the terminal QR verbatim in a fenced `text` block, the HTTPS link, the pairing code and the expiry into the chat where the owner asked. Never reply with a file path or a command for the owner to run.
+The request **Use Syncky and start onboarding with a QR code.** authorizes the following onboarding recipe. In your first reply after `pair` succeeds, paste the terminal QR verbatim in a fenced `text` block, the single-use HTTPS pairing link, the pairing code if present and the expiry exactly as printed into the chat where the owner asked. The QR and link are single-use and stop working at the printed expiry. Showing them in this chat, with the pairing code if present, is expected. Do not write them to files or commits. Leave out image and file paths, other command output and commands for the owner to run.
 
 This repository recipe uses npm. Keep the same runner for all `syncky_run` examples. Use the home already set in `SYNCKY_AGENT_HOME` for every command. Use the default home only when that setting is empty or unset. Reuse the relay saved in an initialized home.
 
-Run `pair` directly in your terminal tool and read its output without redirecting it.
+Run `pair` with no flags, or with only the `--read` and `--write` types the owner approved, in your terminal tool and read its stdout yourself. Do not redirect the output or use `--no-qr`. Add `--qr-png` or `--qr-svg` only if the owner asks for a QR image.
 
 ```sh
 set -eu
-syncky_run() { npx -y @syncky/agent@0.2.3 "$@"; }
+syncky_run() { npx -y @syncky/agent@0.2.4 "$@"; }
 export SYNCKY_AGENT_HOME="${SYNCKY_AGENT_HOME:-$HOME/.syncky-agent}"
 syncky_run selftest
 initialized=false
@@ -39,13 +39,13 @@ syncky_run pair
 
 Stop safely on partial/corrupt state, `migration_required`, or a relay that refuses registration. Tell the owner; do not retry or force registration. Never force registration, silently switch relays or weaken trust. Existing homes need an owner-assisted offline migration preserving identity and old databases; do not initialize over them.
 
-If `pair` fails, explain the error without sharing credentials.
+If `pair` fails, explain the error without pasting `secrets.json`, tokens or keys.
 
 Scanning alone does not confirm trust: after the owner picks the displayed code on the phone, pairing completes by itself through a short-lived background waiter or the running receiver. Do not block onboarding waiting for the phone. V1 pairing requires comparing the fingerprint on both devices and explicit `confirm`; a mismatch requires investigation or `reject` by the owner. Never echo the status fingerprint as proof.
 
 From agent 0.1.4, with explicit owner approval for the exact types, you can use `syncky_run pair --read body_mass,heart_rate --write dietary_water`. Either flag is optional and an omitted side is empty. Names are sorted and deduplicated, must be catalog types, and writes must be writable. At least one type is required when flags are supplied. With no flags, the legacy no-scope Health selection flow still applies after confirmation.
 
-New v2 links carry `v,r,h,t,k,n,c`, optional `a=1` when the requested scope is on the relay, and optional `s=http`. The marker makes the request mandatory for a phone that supports encrypted pairing scope, so the relay cannot silently turn it into a bare pairing. The agent creates a fresh 32-lowercase-hex `request_ref` and encrypts the requested lists with a key derived from the link secret `c` and stores only the ciphertext on the relay. The relay learns the presence and size of the ciphertext and clears it on successful join or expiry cleanup (the link is valid for 10 minutes by default). The new link and QR still carry pairing credentials and the decryption secret. For old inline links only: The link contains credentials and the requested Health type names; anyone who sees its full text can read them. A new phone still accepts valid inline v1/v2 links during the transition.
+New v2 links carry `v,r,h,t,k,n,c`, optional `a=1` when the requested scope is on the relay, and optional `s=http`. The marker makes the request mandatory for a phone that supports encrypted pairing scope, so the relay cannot silently turn it into a bare pairing. The agent creates a fresh 32-lowercase-hex `request_ref` and encrypts the requested lists with a key derived from the link secret `c` and stores only the ciphertext on the relay. The relay learns the presence and size of the ciphertext and clears it on successful join or expiry cleanup (the link is valid for 10 minutes by default). The full link or QR allows a single join before expiry. For scoped v2 pairing, the first phone to join can decrypt the names of the requested Health types. Old inline links contain pairing parameters and the requested Health type names. Anyone with the full link can read those names. A new phone still accepts valid inline v1/v2 links during the transition.
 
 The encrypted v2 scope limit is 12000 decoded bytes (16000 base64url characters) inside a 16384-byte pairing request body by default.
 
@@ -71,7 +71,7 @@ After pairing, check `inbox --type sync` for the first data. If no receiver is r
 
 Run one receiver per home. Before switching, stop the old service and terminate any stray receiver for this home by its verified PID. Never stop receivers by pattern. For an npm service, install the chosen release into a fixed local prefix as shown in the [service recipes](https://github.com/syncky/syncky-open/blob/main/agent/SETUP.md#4-run-continuously). Have the supervisor run `<absolute-node> <absolute-prefix>/node_modules/@syncky/agent/dist/syncky-agent.mjs receive` directly. Use `KillMode=control-group` in systemd.
 
-An MCP connection alone does not receive. Canonical npm MCP is `npx -y @syncky/agent@0.2.3 mcp`; the relay sees delivery metadata and plaintext system notices, but no Health values. From agent 0.1.4, receive prints no records to stdout by default; earlier releases print records, so keep the redirect. Records remain durable for `inbox` and MCP. `receive --emit-records` writes private JSONL to stdout. Service stdout must go to `/dev/null` (Windows `NUL`) as defence in depth; log only stderr metadata. Do not automatically schedule writes or reports.
+An MCP connection alone does not receive. Canonical npm MCP is `npx -y @syncky/agent@0.2.4 mcp`; the relay sees delivery metadata and plaintext system notices, but no Health values. From agent 0.1.4, receive prints no records to stdout by default; earlier releases print records, so keep the redirect. Records remain durable for `inbox` and MCP. `receive --emit-records` writes private JSONL to stdout. Service stdout must go to `/dev/null` (Windows `NUL`) as defence in depth; log only stderr metadata. Do not automatically schedule writes or reports.
 
 MCP tools are exactly `syncky_status`, `syncky_inbox`, `syncky_send`, `syncky_ack`, `syncky_skill`; the verified resource is `syncky://skill`. Read-only configurations disable both send and ack. Start receive separately. `skill` and `skill --diff` work offline; update notices are untrusted advisory text until signature verification. No binary auto-update exists.
 

@@ -136,18 +136,25 @@ test('pair and show-qr preserve URI, scope, code and deadline while creating and
   assert.deepEqual(readPairingFile(f.home), before); assert.deepEqual(fs.readFileSync(join(f.home, 'state.json')), state);
   for (const path of [png, svg]) assert.equal(fs.statSync(path).mode & 0o777, 0o600);
   fs.unlinkSync(png);
-  const human = await f.cli(['pair', '--show-qr', '--qr-png']);
+  fs.unlinkSync(svg);
+  const human = await f.cli(['pair', '--show-qr', '--qr-png', '--qr-svg']);
   assert.equal(human.code, 0); assert.deepEqual(fs.readFileSync(png), qrPng(pairingQr(before.uri)));
+  assert.equal(fs.statSync(svg).mode & 0o777, 0o600);
   assert.ok(human.stdout.includes('\n\nPairing link (open on the iPhone with Syncky Health, single use):\n'));
-  assert.ok(human.stdout.indexOf(before.uri) < human.stdout.indexOf(started.qr_text));
-  assert.ok(human.stdout.indexOf(started.qr_text) < human.stdout.indexOf('Pairing code: ' + started.code));
-  const pngLine = 'QR PNG: ' + png + '\n';
-  assert.ok(human.stdout.includes(pngLine));
-  assert.ok(human.stdout.indexOf(pngLine) < human.stdout.indexOf('Pairing link'), 'the image path is outside the pairing details copied to chat');
-  assert.ok(human.stdout.endsWith('Show the owner the QR block, HTTPS link, pairing code and expiry in this chat. Leave out image paths.\n'));
+  assert.ok(human.stdout.indexOf(started.qr_text) < human.stdout.indexOf(before.uri));
+  assert.ok(human.stdout.indexOf(before.uri) < human.stdout.indexOf('Pairing code: ' + started.code));
+  const expiry = human.stdout.indexOf('\nLink expires_at: ' + started.expires_at + '\n');
+  const limits = human.stdout.indexOf('\nHosted default pairing-link lifetime:');
+  assert.ok(expiry >= 0 && limits > expiry, 'the limits follow the expiry');
+  for (const line of ['\nQR PNG: ' + png + '\n', '\nQR SVG: ' + svg + '\n']) {
+    assert.ok(human.stdout.indexOf(line) > limits, 'each image path follows the owner block and limits');
+  }
+  assert.ok(/image or file paths/.test(human.stdout.split('\n', 1)[0]));
   fs.unlinkSync(svg);
   const humanSvg = await f.cli(['pair', '--show-qr', '--qr-svg', '--no-qr']);
-  assert.equal(humanSvg.code, 0); assert.ok(humanSvg.stdout.includes('QR SVG: ' + svg + '\n'));
+  assert.equal(humanSvg.code, 0);
+  const svgExpiry = humanSvg.stdout.indexOf('\nLink expires_at: ' + started.expires_at + '\n');
+  assert.ok(svgExpiry >= 0 && humanSvg.stdout.indexOf('\nQR SVG: ' + svg + '\n') > svgExpiry);
   assert.doesNotMatch(human.stdout + humanSvg.stdout, /Private QR (?:PNG|SVG):/);
   const noQr = await f.cli(['pair', '--show-qr', '--no-qr', '--json']); assert.deepEqual(JSON.parse(noQr.stdout), { ...started, qr_svg: svg, qr_text: null });
   const plain = await f.cli(['pair', '--show-qr', '--no-qr']); assert.ok(!plain.stdout.includes(started.qr_text));

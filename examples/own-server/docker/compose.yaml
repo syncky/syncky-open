@@ -6,6 +6,7 @@ services:
     environment:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Choose an admin password}
       PUBLIC_URL: ${PUBLIC_URL:?Set your canonical HTTPS origin}
+      ARCHIVE_MAX_BYTES: ${ARCHIVE_MAX_BYTES:-2147483648}
     ports:
       - "127.0.0.1:3000:3000"
     volumes:

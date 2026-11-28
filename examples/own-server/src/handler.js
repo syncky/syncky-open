@@ -6,6 +6,7 @@ import { consent } from "./consent.js";
 import { mcp } from "./mcp.js";
 import { commandReply } from "./commands.js";
 import { SafeError, checkOrigin } from "./security.js";
+import { archive } from "./archive.js";
 
 const json = (status, value, headers = {}) => Response.json(value, { status, headers: { "Cache-Control": "no-store", ...headers } });
 const error = (status, code) => json(status, { ok: false, code, ...(code === "unsupported_format" ? { hint: "Use native JSON" } : {}) });
@@ -29,6 +30,7 @@ export async function handle(request, dependencies) {
       const authorization = await authorizeMcp(request, store, now(), origin);
       return authorization.response ?? await mcp(request, deps, origin, authorization);
     }
+    if (path === "/server/archive" || path.startsWith("/server/archive/")) return await archive(request, deps);
     if (path !== "/server") return error(404, "not_found");
     if (request.method !== "POST") return json(405, { ok: false, code: "method_not_allowed" }, { Allow: "POST" });
     const credentials = store.credentials();
@@ -51,7 +53,11 @@ export async function handle(request, dependencies) {
       return empty();
     }
     validateNative(message, request.headers);
-    if (message.delivery.test) return empty();
+    if (message.delivery.test) {
+      if (!deps.archives) return empty();
+      await deps.archives.prune(now());
+      return json(200, { archive: await deps.archives.capability() });
+    }
     store.ingest(message, now());
     return await commandReply(store, message, credentials, now());
   } catch (failure) {

@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { dockerRuntime } from "../support/docker-runtime.js";
-import { lostReply, authorization, client, check } from "../support/runtime.js";
+import { lostReply, authorization, client, check, independentDeliveries } from "../support/runtime.js";
 import { startServer } from "../../docker/server.js";
 import { conformance, representativeVectors } from "../support/conformance.js";
 import { boundedReads, guardPayloadReads } from "../support/review.js";
@@ -21,6 +21,10 @@ it("Node query and export bound payload allocation before serialization", async 
 it("Node HTTP accepts a signed native upload and rejects a bad signature", async t => {
   await conformance(await dockerRuntime(t), representativeVectors(name =>
     JSON.parse(readFileSync(new URL("../../../../protocol/test-vectors/webhook-" + name + ".json", import.meta.url))).cases));
+});
+
+it("Docker listener stores independent deliveries from one phone and destination", async t => {
+  await independentDeliveries(await dockerRuntime(t));
 });
 
 it("Node completes the confidential-client flow and reports failures without emitting secrets", () => {

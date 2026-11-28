@@ -30,6 +30,8 @@ Use this directory as the build context. Set `ADMIN_PASSWORD` privately through 
 
 The pinned base is `node:22.15.0-bookworm-slim`. The non-root Node user stores `own-server.sqlite` in the named volume at `/data`; a bind mount must be writable by UID 1000. `DATABASE_PATH` and `PORT` override `/data/own-server.sqlite` and `3000` when running the Node entry directly. Encrypt the host disk and protect backups. Stop the server or use a consistent SQLite backup method; do not copy only the database while ignoring its WAL/SHM sidecars. `/health` returns only a constant health check, not storage readiness or Health values.
 
+The Docker runtime accepts archives for periods longer than 30 days ([server contract](../../protocol/server.md), "Archives for long periods"). It writes the compressed parts, unencrypted, to an `archives` directory next to the database until the upload completes, so protect the volume and its backups. The volume needs free space of several times the archive size; the server keeps 1 GiB in reserve and reports what it can take. `ARCHIVE_MAX_BYTES` sets the largest packed archive (default 2 GiB). An unfinished upload is removed once it has had no new part for 24 hours, or seven days after it was created; the server checks every hour, at startup, on Check connection and on archive calls. **Rotate** and **Erase** remove the uploaded parts. The server gives a part up to 11 minutes to arrive; a reverse proxy in front of it needs a request and response timeout long enough for an 8 MiB part and for the complete call, which can take several minutes. The Worker runtime does not accept archives; a resend to it can start at most 30 days back.
+
 ## Connect your iPhone
 
 1. Open `/admin/login` on your deployment's HTTPS origin and enter the admin password. The first successful deployment-local login generates distinct upload, HMAC and OAuth/session material. The private native setup link (`https://syncky.app/connect#…`) is shown once. The fragment carries the upload credentials. Save it privately or open it on your iPhone; never send it to an online QR service, logs or support.
@@ -43,7 +45,8 @@ The [server contract](../../protocol/server.md) and [public vectors](../../proto
 | Request example | Server behavior |
 | --- | --- |
 | Native data: `X-Syncky-Format: native`, JSON `samples`, `deleted` and optional `summaries` | Commit the whole batch before success; deduplicate samples and replace summaries without adding them to raw coverage. |
-| Check connection: native JSON with `delivery.test: true` | Empty `200`, no stored Health data and no commands. |
+| Check connection: native JSON with `delivery.test: true` | `200`, no stored Health data and no commands. The Docker runtime answers with its archive limits; the Worker runtime answers with an empty body. |
+| Archive calls under `/server/archive` (Docker runtime only) | Accept a period longer than 30 days as one gzip-compressed Syncky JSON file in 8 MiB parts; verify each part and the whole archive, then store it with the same keys as plain uploads. No commands. |
 | Results: `X-Syncky-Kind: results`, no format header | Empty `200`; record the latest command's applied/rejected result and never return commands. |
 
 ## Authorize an AI client
