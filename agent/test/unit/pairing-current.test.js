@@ -65,7 +65,7 @@ test('scoped pairing retries identical E2 bytes, encrypts the complete catalog a
   const { types, characteristics } = loadJson('types.json');
   const catalog = [...types, ...characteristics, { name: 'workout' }];
   const scope = { read: catalog.map(t => t.name), write: catalog.filter(t => t.write).map(t => t.name) };
-  const first = await service.startPairing(scope), firstParsed = parsePairUri(first.uri).value;
+  const first = await service.startPairing({ ...scope, v2: true }), firstParsed = parsePairUri(first.uri).value;
   const blob = JSON.parse(bodies[0]).pairing_scope_blob;
   assert.ok(bodies[0] === bodies[1], 'E2 retry changed its body');
   assert.equal(firstParsed.requestedScope, undefined);
@@ -75,17 +75,17 @@ test('scoped pairing retries identical E2 bytes, encrypts the complete catalog a
   assert.ok(opened.read.length === scope.read.length && opened.write.length === scope.write.length, 'scope lost catalog types');
   assert.ok(JSON.stringify(opened) === JSON.stringify(readPairingFile(home).requested_scope), 'scope did not round trip');
   assert.ok(service.showPairing().uri === first.uri, 'saved marked link changed');
-  const second = await service.startPairing(scope), secondParsed = parsePairUri(second.uri).value;
+  const second = await service.startPairing({ ...scope, v2: true }), secondParsed = parsePairUri(second.uri).value;
   assert.ok(firstParsed.pairSecret !== secondParsed.pairSecret, 'pairing reused its secret');
   await assert.rejects(openPairingScope(blob, secondParsed), { code: 'pairing_scope_auth_failed' });
-  await assert.rejects(service.startPairing(scope), {
+  await assert.rejects(service.startPairing({ ...scope, v2: true }), {
     code: 'pairing_scope_relay_unsupported',
     message: 'This relay does not support encrypted pairing requests. Try again later or contact Syncky support.',
   });
   assert.equal(readPairingFile(home).pairing_id, second.pairing_id);
   assert.ok(!fs.readFileSync(join(home, 'state.json'), 'utf8').includes(blob), 'blob persisted in state');
   assert.ok(!fs.readFileSync(join(home, 'pairing.json'), 'utf8').includes(blob), 'blob persisted with the link');
-  const bare = await service.startPairing();
+  const bare = await service.startPairing({ v2: true });
   assert.deepEqual(Object.keys(JSON.parse(bodies.at(-1))), []);
   assert.equal(parsePairUri(bare.uri).value.scopeOnRelay, undefined);
 });
@@ -95,13 +95,13 @@ test('saved links that lack the marker for a scoped v2 pairing cannot be redispl
   const relay = { baseUrl: 'https://relay.test', createPairing: async () => ({ pairing_id: `p_${'B'.repeat(22)}`,
     pairing_token: `pt_${'T'.repeat(43)}`, expires_at: new Date(now().getTime() + 600000).toISOString() }) };
   const pairing = createPairingService({ home, relay, publicKey: keys.agent.pk, agentName: 'Test', now });
-  const started = await pairing.startPairing(), doc = readPairingFile(home);
+  const started = await pairing.startPairing({ v2: true }), doc = readPairingFile(home);
   const scope = { request_ref: 'a'.repeat(32), read: ['steps'], write: [] };
   const inline = buildPairUri({ ...parsePairUri(started.uri).value, requestedScope: scope });
   for (const uri of [inline, started.uri]) {
     fs.writeFileSync(join(home, 'pairing.json'), JSON.stringify({ ...doc, uri, requested_scope: scope }), { mode: 0o600 });
     assert.throws(() => pairing.showPairing({ qrSvg: true }), { code: 'pairing_previous_access_format',
-      message: 'This saved pairing link uses the previous access format. Run syncky pair to create a new link.' });
+      message: 'This saved pairing link uses the previous access format. Run `pair` with the same runner to create a new link.' });
     assert.ok(readPairingFile(home).uri === uri, 'cached legacy link changed');
     assert.ok(!fs.existsSync(join(home, 'pairing-qr')), 'legacy link generated a QR file');
   }

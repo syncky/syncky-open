@@ -4,7 +4,8 @@ import { isDeepStrictEqual } from "node:util";
 import { createAuthSenderContext, deriveKeyPair, hkdfSha256, hpkeOpenAuth, publicKeyOf } from "./crypto.js";
 import { b64uDecode, b64uEncode, toHex, utf8 } from "./encoding.js";
 import { fingerprint } from "./fingerprint.js";
-import { pairCode, pairProof } from "./pair-code.js";
+import { pairCode, pairProof, publicPairCode } from "./pair-code.js";
+import { buildShortPairUri, isShortName, isShortPairUri, linkFingerprint } from "./pair-link.js";
 import { buildPairUri, parsePairUri } from "./pair-uri.js";
 import { loadJson, loadVectors } from "./protocol-files.js";
 import { openPairingScope, sealPairingScope } from './pairing-scope-blob.js';
@@ -145,7 +146,7 @@ function fingerprintCases({ cases }) {
 const pairValue = (v) => ({
   relayBase: v.relay_base,
   hubId: v.hub_id,
-  pairingToken: v.pairing_token,
+  ...(v.pairing_id === undefined ? { pairingToken: v.pairing_token } : { pairingId: v.pairing_id }),
   agentPublicKey: v.agent_public_key,
   agentName: v.agent_name,
   ...(v.pair_secret !== undefined && { pairSecret: v.pair_secret }),
@@ -153,10 +154,16 @@ const pairValue = (v) => ({
   ...(v.requested_scope !== undefined && { requestedScope: v.requested_scope }),
 });
 
-function pairUriCases({ cases }) {
+export function pairUriCases({ cases }) {
   return cases.map((c) => ({
     name: c.name,
     fn: () => {
+      if (c.emulation === "0.2") {
+        const version = new URLSearchParams(new URL(c.uri).hash.slice(1)).get("v");
+        expectEqual(isShortPairUri(c.uri), true, "short URI for 0.2 compatibility");
+        expectEqual(version !== null && !["1", "2"].includes(version) ? "unsupported_version" : null, c.expect.error, "0.2 version check");
+        return;
+      }
       if (c.input) {
         const value = pairValue(c.input);
         expectEqual(buildPairUri({ ...value, urlScheme: c.input.url_scheme }), c.uri, "uri");
@@ -166,17 +173,37 @@ function pairUriCases({ cases }) {
         return;
       }
       const result = parsePairUri(c.uri, { allowInsecureRelay: c.allow_insecure });
-      const expected = c.expect.ok ? { ok: true, value: pairValue(c.expect) } : { ok: false, code: c.expect.error };
+      const { short, site, fingerprint } = c.expect;
+      const expected = c.expect.ok
+        ? { ok: true, value: short ? { short, site, fingerprint } : pairValue(c.expect) }
+        : { ok: false, code: c.expect.error };
       if (!c.expect.ok && c.expect.param !== undefined) expected.param = c.expect.param;
       expectEqual(result, expected, "parse result");
     },
   }));
 }
 
+export function pairLinkCases({ cases }) {
+  return cases.map(c => ({ name: c.name, fn() {
+    const { agent_public_key: agentPublicKey, hub_id: hubId, pairing_id: pairingId, salt, site } = c;
+    const agentName = Array.isArray(c.agent_name) ? String.fromCharCode(...c.agent_name) : c.agent_name;
+    expectEqual(isShortName(agentName), c.fingerprint !== undefined, "short name");
+    if (c.fingerprint === undefined) return;
+    const fp = linkFingerprint({ agentPublicKey, hubId, pairingId, salt, agentName });
+    expectEqual(fp, c.fingerprint, "link fingerprint");
+    expectEqual(buildShortPairUri(site, fp), c.uri, "short URI");
+    expectEqual(isShortPairUri(c.uri), true, "short URI recognition");
+  } }));
+}
+
 function pairCodeCases({ cases }) {
   return cases.map((c) => ({
     name: c.name,
     fn: () => {
+      if (c.version === 3) {
+        expectEqual(publicPairCode(c.hub_id, c.pairing_id, c.agent_public_key), { shown: c.shown, choices: c.choices }, "public code");
+        return;
+      }
       expectEqual(pairCode(c.pair_secret), c.code, "code");
       expectEqual(pairProof(c.pair_secret, c.agent_public_key, c.device_public_key), c.proof, "proof");
     },
@@ -209,6 +236,7 @@ const BUILDERS = {
   "envelope-shape.json": shapeCases,
   "fingerprints.json": fingerprintCases,
   "pair-uris.json": pairUriCases,
+  "pair-links.json": pairLinkCases,
   "pair-codes.json": pairCodeCases,
   "pairing-scope.json": pairingScopeCases,
 };
@@ -227,6 +255,10 @@ export async function runSelftest({ dir } = {}) {
       cases = [{ name: "load", fn: () => { throw err; } }];
     }
     for (const c of cases) {
+      if (c.skip) {
+        (result.skipped ??= []).push(c.name);
+        continue;
+      }
       result.cases += 1;
       try {
         await c.fn();

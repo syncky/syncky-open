@@ -20,6 +20,7 @@ const FILE_DEFS = {
   "test-vectors/scope-filter.json": ["test-vectors.schema.json", "scope_filter_file"],
   "test-vectors/fingerprints.json": ["test-vectors.schema.json", "fingerprints_file"],
   "test-vectors/pair-uris.json": ["test-vectors.schema.json", "pair_uris_file"],
+  "test-vectors/pair-links.json": ["test-vectors.schema.json", "pair_links_file"],
   "test-vectors/pair-codes.json": ["test-vectors.schema.json", "pair_codes_file"],
   "test-vectors/pairing-scope.json": ["test-vectors.schema.json", "pairing_scope_file"],
   "test-vectors/app-attest-client-data.json": ["test-vectors.schema.json", "app_attest_client_data_file"],

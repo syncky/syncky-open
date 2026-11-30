@@ -3,16 +3,17 @@ import assert from "node:assert/strict";
 
 import { buildPairUri, parsePairUri } from "../../src/pair-uri.js";
 import { loadVectors } from "../../src/protocol-files.js";
+import { pairUriCases } from "../../src/selftest.js";
 import { accessEnvelopeSizes, normalizeScopeNames } from '../../src/access-scope.js';
 
-const { cases } = loadVectors("pair-uris");
-const parseCases = cases.filter((c) => c.expect);
+const cases = loadVectors("pair-uris").cases;
+const parseCases = cases.filter((c) => c.expect && !c.emulation);
 const buildCases = cases.filter((c) => c.input);
 
 const fromVector = (v) => ({
   relayBase: v.relay_base,
   hubId: v.hub_id,
-  pairingToken: v.pairing_token,
+  ...(v.pairing_id === undefined ? { pairingToken: v.pairing_token } : { pairingId: v.pairing_id }),
   agentPublicKey: v.agent_public_key,
   agentName: v.agent_name,
   ...(v.pair_secret !== undefined && { pairSecret: v.pair_secret }),
@@ -22,6 +23,8 @@ const fromVector = (v) => ({
 });
 
 describe("pair-uris.json parse cases", () => {
+  for (const { name, fn } of pairUriCases({ cases: cases.filter(c => c.emulation) })) it(name, fn);
+
   it("has parse and build cases for every error code", () => {
     assert.ok(buildCases.length > 0);
     const codes = new Set(parseCases.filter((c) => !c.expect.ok).map((c) => c.expect.error));
@@ -36,7 +39,10 @@ describe("pair-uris.json parse cases", () => {
         assert.deepEqual(accessEnvelopeSizes({ request_ref: fields.get('request_ref'), read: JSON.parse(fields.get('read')),
           write: JSON.parse(fields.get('write')) }), c.envelope_bytes);
       }
-      if (c.expect.ok) {
+      if (c.expect.short) {
+        const { short, site, fingerprint } = c.expect;
+        assert.deepEqual(result, { ok: true, value: { short, site, fingerprint } });
+      } else if (c.expect.ok) {
         assert.deepEqual(result, { ok: true, value: fromVector(c.expect) });
         const rebuilt = buildPairUri({ ...result.value, urlScheme: c.uri.startsWith("https://") ? null : c.uri.split(":")[0] });
         assert.deepEqual(parsePairUri(rebuilt, { allowInsecureRelay: true }), result);

@@ -49,6 +49,22 @@ function harness(script = [], extra = {}) {
 
 const errorBody = (code, details) => ({ error: code, message: `relay says ${code}`, ...(details ? { details } : {}) });
 
+it('E22 makes one authenticated request and succeeds only on 201', async () => {
+  const fields = { pairingId: 'pairing fixture', agentName: 'Lab', salt: 'fixture salt', fingerprint: 'fixture fingerprint' };
+  for (const status of [201, 200, 404, 409, 429, 503, 0]) {
+    const { client, requests, delays } = harness([status ? jsonResponse(status) : new Error('fixture network error')]);
+    assert.equal(await client.createPairLink(fields), status === 201);
+    assert.equal(requests.length, 1);
+    assert.deepEqual(delays, []);
+    const [req] = requests;
+    assert.equal(req.method, 'POST');
+    assert.equal(new URL(req.url).pathname, '/v1/pair-links');
+    assert.ok(req.headers.Authorization === `Bearer ${TOKEN}`);
+    assert.deepEqual(JSON.parse(req.body), { pairing_id: fields.pairingId, agent_name: fields.agentName,
+      salt: fields.salt, fingerprint: fields.fingerprint });
+  }
+});
+
 it('heartbeat accepts old 204 and returns optional advisory JSON without logging it', async () => {
   const hint = { skill_update: { skill_version: 2, url: 'https://syncky.app/agent-skill.json', whats_new: 'PRIVATE_HINT' }, protocol_incompatible: { minimum_protocol_version: 2 } };
   const events = [];

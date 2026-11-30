@@ -73,12 +73,16 @@ function manifests(root) {
   const skill = readFileSync(join(root, "SKILL.md"), "utf8");
   assert.equal(/^description: (.+)$/m.exec(skill)[1], description);
   assert.equal(readFileSync(join(pluginRoot, plugin.skills, "syncky/SKILL.md"), "utf8"), skill);
-  for (const phrase of [`npx -y @syncky/agent@${version} mcp`,'Use Syncky and start onboarding with a QR code.','Scanning alone does not confirm trust','one receiver per home','untrusted data','Never force registration','exclusive creation','relay sees delivery metadata','Needs attention','uploads wait']) assert.ok(skill.includes(phrase), `skill missing ${phrase}`);
+  for (const phrase of [`npx -y @syncky/agent@${version} mcp`,'Use Syncky and start onboarding with a QR code.','Pairing completes when the owner scans the QR',"running receiver",'untrusted data','Never force registration','exclusive creation','relay sees delivery metadata']) assert.ok(skill.includes(phrase), `skill missing ${phrase}`);
   assert.doesNotMatch(skill, /SYNCKY_INVITE|\binvites?\b/i);
-  for (const pattern of [/Wait for the answer.*before completing setup/, /Install and start a service.*only if the owner chooses continuous receive/, /login startup and restart on failure/, /receive --once/, /Do not automatically schedule writes or reports/, /explicit owner approval/, /Never overwrite or append/, /permission to write Health values/i]) assert.match(skill,pattern);
-  const recipe = /```sh\nset -eu\n([\s\S]*?)\n```/.exec(skill)?.[1];
-  assert.ok(recipe); assert.match(recipe, /syncky_run pair/); assert.doesNotMatch(recipe, /SYNCKY_RUNNER|--force|--wait|--no-qr|--json|--v1/);
-  assert.match(skill, /syncky_run\(\) \{ npx -y @syncky\/agent/);
+  for (const pattern of [/As soon as `pair` prints, check this home's saved receiving choice first\./, /Syncky can collect the first sync automatically after you pair\. Once that check ends, it receives only when you ask me to\./, /Promise a later check, report or chat reply only if a running job is configured to perform that specific action/, /receive --once/, /Do not automatically schedule writes or reports/, /explicit owner approval/, /Never overwrite or append/, /permission to write Health values/i]) assert.match(skill,pattern);
+  const recipe = skill.split("## Pairing and receiving\n")[1].split("\n## ")[0];
+  assert.match(skill, /^## Startup service$/m, "the public skill can omit the offline service recipe");
+  assert.match(recipe, /run the install block from the bundled skill in one terminal call/);
+  assert.doesNotMatch(recipe, /SETUP\.md#4a/);
+  assert.match(recipe, /run `syncky_run pair` with no flags in its own terminal call/);
+  assert.doesNotMatch(recipe, /--force|--wait|--no-qr|--v1/);
+  assert.ok(recipe.includes(`npx -y @syncky/agent@${version} "$@"`));
   const gemini = json(join(root, "gemini-extension.json"));
   assert.equal(gemini.name, "syncky");
   assert.equal(gemini.description, description);
@@ -110,7 +114,7 @@ function manifests(root) {
 
 describe("public installation manifests", () => {
   it("opens both READMEs with user-facing copy and preserves privacy and installation links", () => {
-    const lede = "Syncky Health sends the Apple Health data you choose from your iPhone to your own AI agent, such as Claude Code, OpenClaw, Hermes or Codex (local MCP server or shell skill), or your own server. The AI agent route is end-to-end encrypted. Your agent and your server can both write entries back into Health once you allow writing on the iPhone, so the connection is two-way: read and write. Free during launch, writes included, with no subscription; plans are coming later ([pricing](https://syncky.app/pricing)). No Syncky account required.";
+    const lede = "Syncky Health sends the Apple Health data you choose from your iPhone to your own AI agent, such as Claude Code, OpenClaw, Hermes or Codex (local MCP server or shell skill), or your own server. The AI agent route is end-to-end encrypted. Your agent and your server can both write entries back into Health once you allow writing on the iPhone, so the connection is two-way: read and write. Free during launch, writes included, no subscription. No Syncky account required.";
     const readme = readFileSync(join(PUBLIC, "README.md"), "utf8");
     const paragraphs = readme.split("\n\n").filter(block => !block.startsWith("[!["));
     const agentReadme = readFileSync(join(SOURCE, "agent/README.md"), "utf8");
@@ -135,6 +139,10 @@ describe("public installation manifests", () => {
     assert.equal(plugin.version, version);
     assert.deepEqual(json(join(root, "mcp.json")), { $schema: "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json", mcpServers: { syncky: { type: "stdio", ...config } } });
     assert.match(readFileSync(join(root, "skills/syncky/SKILL.md"), "utf8"), /^---\nname: syncky\ndescription: .{1,1024}\n/);
+    const receiving = readFileSync(join(root, "README.md"), "utf8").split("\n").find(line => line.startsWith("- **Background process.**")) ?? "";
+    assert.match(receiving, /Before showing you the pairing QR, the skill normally sets up or reuses a startup service\./, "the plugin README can imply a startup service needs an owner request or waits for a phone");
+    assert.match(receiving, /On WSL, or if the service cannot be set up or verified, it tries to start or reuse a background job\./, "the plugin README can promise startup receiving on WSL or after service setup fails");
+    assert.match(receiving, /You can ask your agent to turn the service off or to receive only on request\./, "the plugin README can omit either receiving opt-out");
   });
 
   it("keeps published plugin text installable by Hermes at the community tier", () => {
@@ -193,49 +201,57 @@ describe("public installation manifests", () => {
     }
   });
 
-  it("pins a tag-only, repository-guarded OIDC workflow with all local gates before publication", () => {
+  it("pins a repository-guarded OIDC workflow: tags publish latest, the next branch publishes only to next", () => {
     const workflow = readFileSync(join(PUBLIC, ".github/workflows/release.yml"), "utf8");
-    assert.match(workflow, /on:\n  push:\n    tags: \['v\*'\]/);
-    assert.match(workflow, /if: github.repository == 'syncky\/syncky-open'/);
+    assert.match(workflow, /^on:\n  push:\n    tags: \['v\*'\]\n    branches: \['next'\]\n\n/m, "the workflow can publish from a ref other than a version tag or next");
     assert.match(workflow, /permissions:\n  contents: read/);
-    assert.match(workflow, /permissions:\n      contents: write\n      id-token: write/);
     assert.match(workflow, /runs-on: ubuntu-24\.04/);
     const refs = [...workflow.matchAll(/uses: ([^\s]+)@([^\s]+)/g)];
-    assert.deepEqual(refs.map((m) => m[1]), ["actions/checkout", "actions/setup-node", "actions/upload-artifact", "actions/checkout", "actions/setup-node", "actions/checkout", "actions/setup-node", "actions/download-artifact"]);
+    assert.deepEqual(refs.map((m) => m[1]), ["actions/checkout", "actions/setup-node", "actions/upload-artifact", "actions/checkout", "actions/setup-node",
+      "actions/checkout", "actions/setup-node", "actions/download-artifact", "actions/checkout", "actions/setup-node", "actions/download-artifact"]);
     for (const ref of refs) assert.match(ref[2], /^[a-f0-9]{40}$/);
     assert.match(workflow, /persist-credentials: false/);
     assert.match(workflow, /node-version: '22\.18\.0'/);
-    assert.match(workflow, /npm install --global npm@11\.5\.2/);
+    const pinNpm = "npm install --global npm@11.21.3 --ignore-scripts --no-audit --no-fund";
     const install = 'node release.mjs install-publisher "$RUNNER_TEMP/mcp-publisher"';
     const validate = 'mcp-publisher validate "$RUNNER_TEMP/syncky-release/server.json"';
     const release = 'node release.mjs publish "$RUNNER_TEMP/syncky-release"';
     const registry = 'node release.mjs registry "$RUNNER_TEMP/syncky-release"';
-    const commands = ["npm ci", "npm run build", "npm test", "npm run test:bundle", "node --test test/*.test.mjs", 'node release.mjs prepare "$RUNNER_TEMP/syncky-release"', install, validate, release, registry];
+    const next = 'node release.mjs publish-next "$RUNNER_TEMP/syncky-release"';
+    const commands = ["npm ci", "npm run build", "npm test", "npm run test:bundle", "node --test test/*.test.mjs", 'node release.mjs prepare "$RUNNER_TEMP/syncky-release"', install, validate, release, registry, next];
     const [build, rest] = workflow.split("\n  build:\n")[1].split("\n  own-server:\n");
-    const [ownServer, publish] = rest.split("\n  publish:\n");
+    const [ownServer, publishJobs] = rest.split("\n  publish:\n");
+    const [publish, publishNext] = publishJobs.split("\n  publish-next:\n");
+    const runs = (job) => [...job.matchAll(/^ +run: (.+)$/gm)].map((match) => match[1]);
+    for (const job of [build, ownServer]) assert.match(job, /^    if: github.repository == 'syncky\/syncky-open'\n/, "a test job is skipped on one of the triggers or runs on forks");
+    assert.match(publish, /^    if: github.repository == 'syncky\/syncky-open' && github.ref_type == 'tag'\n/, "latest can be published from the next branch");
+    assert.match(publishNext, /^    if: github.repository == 'syncky\/syncky-open' && github.ref == 'refs\/heads\/next'\n/, "next can be published from a tag or another branch");
     assert.match(build, /permissions:\n      contents: read/);
     assert.doesNotMatch(build, /id-token:|contents: write|GH_TOKEN|release\.mjs (?:publish|registry)|mcp-publisher (?:login|publish)/);
-    assert.match(publish, /needs: \[build, own-server\]/);
-    assert.match(publish, /environment: release/);
     assert.doesNotMatch(build, /own-server/);
     assert.match(ownServer, /permissions:\n      contents: read/);
-    assert.match(ownServer, /if: github.repository == 'syncky\/syncky-open'/);
     assert.doesNotMatch(ownServer, /id-token:|contents: write|GH_TOKEN|secrets\.|release\.mjs|upload-artifact|syncky-release/);
-    assert.match(publish, /RELEASE_NPM_WAIT_ATTEMPTS: '30'\n +RELEASE_NPM_WAIT_SECONDS: '15'\n +RELEASE_NPM_WAIT_MAX_SECONDS: '60'/);
-    assert.match(publish, /permissions:\n      contents: write\n      id-token: write/);
-    assert.deepEqual([...build.matchAll(/^ +run: (.+)$/gm)].map((match) => match[1]), ["npm ci --no-audit --no-fund", ...commands.slice(1, 5), ...commands.slice(5, -2)]);
-    assert.deepEqual([...publish.matchAll(/^ +run: (.+)$/gm)].map((match) => match[1]), ["npm install --global npm@11.5.2 --ignore-scripts --no-audit --no-fund", release, install, registry]);
+    for (const job of [publish, publishNext]) {
+      assert.match(job, /needs: \[build, own-server\]/, "a publish job can run before the tests pass");
+      assert.match(job, /environment: release\n/, "npm trusted publishing matches only the release environment");
+      assert.match(job, /\n    concurrency:\n      group: npm-publish\n      cancel-in-progress: false\n/, "a tag run and a next run can interleave their dist-tag reads and writes");
+      assert.match(job, /RELEASE_NPM_WAIT_ATTEMPTS: '30'\n +RELEASE_NPM_WAIT_SECONDS: '15'\n +RELEASE_NPM_WAIT_MAX_SECONDS: '60'/);
+      assert.match(job, /name: syncky-release\n +path: \$\{\{ runner.temp \}\}\/syncky-release/);
+      assert.doesNotMatch(job.replace(/^    needs: \[build, own-server\]\n/m, ""), /mcp-publisher validate|working-directory: (?:agent|examples\/own-server)|npm (?:ci|test|run)|own-server/);
+    }
+    assert.match(publish, /permissions:\n      contents: write\n      id-token: write\n/);
+    assert.match(publishNext, /permissions:\n      contents: read\n      id-token: write\n    env:/, "the next job can write to the repository");
+    assert.doesNotMatch(publishNext, /GH_TOKEN|gh |mcp-publisher|install-publisher|registry|contents: write/, "the next job can create a GitHub release or a Registry entry");
+    assert.deepEqual(runs(build), ["npm ci --no-audit --no-fund", ...commands.slice(1, 5), ...commands.slice(5, 8)]);
+    assert.deepEqual(runs(publish), [pinNpm, release, install, registry]);
+    assert.deepEqual(runs(publishNext), [pinNpm, next]);
     assert.ok(build.indexOf(validate) < build.indexOf("uses: actions/upload-artifact"));
-    assert.doesNotMatch(publish.replace(/^    needs: \[build, own-server\]\n/m, ""), /mcp-publisher validate|working-directory: (?:agent|examples\/own-server)|npm (?:ci|test|run)|own-server/);
     const packageGates = [...ownServer.matchAll(/working-directory: examples\/own-server\n(?: +env:\n(?: +[A-Z_]+: '[^']*'\n)+)? +run: (.+)/g)].map(m => m[1]);
     assert.deepEqual(packageGates, ["npm ci --no-audit --no-fund", "npm test", "npm run build:worker"]);
-    assert.deepEqual([...ownServer.matchAll(/^ +run: (.+)$/gm)].map(match => match[1]), packageGates);
+    assert.deepEqual(runs(ownServer), packageGates);
     assert.doesNotMatch(readFileSync(join(PUBLIC, "release.mjs"), "utf8"), /own-server/);
     assert.match(publish, /name: Publish MCP Registry entry/);
-    for (const job of [build, publish]) {
-      assert.match(job, /if: github.repository == 'syncky\/syncky-open'/);
-      assert.match(job, /name: syncky-release\n +path: \$\{\{ runner.temp \}\}\/syncky-release/);
-    }
+    assert.match(build, /name: syncky-release\n +path: \$\{\{ runner.temp \}\}\/syncky-release/);
     assert.match(build, /if-no-files-found: error/);
     let previous = -1;
     for (const command of commands) {
@@ -244,7 +260,7 @@ describe("public installation manifests", () => {
       previous = at;
     }
     assert.match(workflow, /working-directory: agent/);
-    assert.match(workflow, /GH_TOKEN: \$\{\{ github.token \}\}/);
+    assert.match(publish, /GH_TOKEN: \$\{\{ github.token \}\}/);
     assert.ok(!/NODE_AUTH_TOKEN|NPM_TOKEN|secrets\.|workflow_dispatch|pull_request|deploy|public\/agent|continue-on-error|always\(\)/.test(workflow));
   });
 });
@@ -344,7 +360,15 @@ if (state.commandResponse === command + ' ' + args[0]) {
   process.stdout.write('sensitive command response');
   process.exit(0);
 }
-if (command === 'npm' && args[0] === 'view') {
+const tags = state.distTags ??= { latest: '0.0.1' };
+if (command === 'npm' && args[0] === 'view' && args[2] === 'dist-tags') {
+  if (state.npmError) fail({ error: { code: state.npmError } });
+  reply(tags);
+} else if (command === 'npm' && args[0] === 'dist-tag') {
+  if (args[1] !== 'add' || !state.npm || args[2] !== '@syncky/agent@' + state.npm.version) fail({ error: { code: 'E404' } });
+  tags[args[3]] = state.npm.version;
+  save();
+} else if (command === 'npm' && args[0] === 'view') {
   if (state.npmError) fail({ error: { code: state.npmError } });
   if (state.npmNeverVisible || state.npmViewLag > 0) {
     state.npmViewLag = Math.max(0, (state.npmViewLag ?? 0) - 1);
@@ -359,6 +383,9 @@ if (command === 'npm' && args[0] === 'view') {
   if (state.npmPublishNoop) process.exit(0);
   state.npm = { version: JSON.parse(readFileSync('agent/package.json')).version,
     'dist.integrity': state.npmPublishedIntegrity ?? 'sha512-' + createHash('sha512').update(readFileSync(args[1])).digest('base64') };
+  const tag = args.includes('--tag') ? args[args.indexOf('--tag') + 1] : JSON.parse(readFileSync('agent/package.json')).publishConfig?.tag ?? 'latest';
+  if (!state.npmPublishSkipsTag) tags[tag] = state.npm.version;
+  if (state.npmPublishMovesLatest) tags.latest = state.npm.version;
   state.npmViewLag = state.npmPublishLag ?? 0;
   save();
 } else if (command === 'gh' && args[0] === 'api') {
@@ -439,6 +466,10 @@ if (command === 'npm' && args[0] === 'view') {
   const calls = (fx) => readFileSync(fx.log, "utf8").trim().split("\n").map(JSON.parse);
   const updateRemote = (fx, patch) => writeFileSync(fx.state, JSON.stringify({ ...json(fx.state), ...patch }));
   const npmView = (fx) => ["npm", "view", `@syncky/agent@${json(join(fx.release, "release.json")).version}`, "version", "dist.integrity", "--json", "--prefer-online"];
+  const distTagsView = ["npm", "view", "@syncky/agent", "dist-tags", "--json", "--prefer-online"];
+  const nextEnv = (fx) => ({ ...fx.env, GITHUB_REF_TYPE: "branch", GITHUB_REF_NAME: "next" });
+  const publishNext = (fx) => run(["release.mjs", "publish-next", fx.release], fx.root, nextEnv(fx));
+  const integrity = (fx) => `sha512-${createHash("sha512").update(readFileSync(join(fx.release, json(join(fx.release, "release.json")).tarball))).digest("base64")}`;
 
   it("pins the publisher release, archive and independent SHA-256", async () => {
     const { MCP_PUBLISHER } = await import(pathToFileURL(join(source, "release.mjs")));
@@ -627,6 +658,9 @@ if (command === 'npm' && args[0] === 'view') {
       ["npm", "view", `@syncky/agent@${receipt.version}`, "version", "dist.integrity", "--json", "--prefer-online"],
       ["npm", "publish", join(fx.release, receipt.tarball), "--access", "public", "--provenance", "--ignore-scripts", "--json"],
       npmView(fx),
+      distTagsView,
+      ["npm", "dist-tag", "add", `@syncky/agent@${receipt.version}`, "latest"],
+      distTagsView,
       ["gh", "api", `repos/syncky/syncky-open/releases/tags/${env.GITHUB_REF_NAME}`],
       ["gh", "api", "--paginate", "--slurp", "repos/syncky/syncky-open/releases?per_page=100"],
       ["gh", "release", "create", env.GITHUB_REF_NAME, "--repo", "syncky/syncky-open", "--verify-tag", "--title", env.GITHUB_REF_NAME, "--generate-notes", "--draft"],
@@ -660,7 +694,8 @@ if (command === 'npm' && args[0] === 'view') {
     assert.deepEqual(calls(fx).slice(0, 5).map((call) => call.slice(0, 2)), [
       ["npm", "view"], ["npm", "publish"], ["npm", "view"], ["npm", "view"], ["npm", "view"],
     ]);
-    assert.equal(calls(fx)[5][0], "gh");
+    assert.deepEqual(calls(fx).slice(5, 8).map((call) => call.slice(0, 2)), [["npm", "view"], ["npm", "dist-tag"], ["npm", "view"]]);
+    assert.equal(calls(fx)[8][0], "gh");
     updateRemote(fx, { npmViewLag: 3 });
     const offset = calls(fx).length;
     const result = await registry(fx);
@@ -732,7 +767,7 @@ if (command === 'npm' && args[0] === 'view') {
       assert.equal(result.status, 0, result.stderr);
       const effects = calls(fx).slice(offset);
       assert.equal(effects.filter((call) => call[1] === "publish").length, 1);
-      assert.equal(effects.filter((call) => call[1] === "view").length, 4);
+      assert.equal(effects.filter((call) => call[1] === "view" && call[3] !== "dist-tags").length, 4);
       assert.ok(effects.filter((call) => call[0] === "gh").every((call) => call[1] === "api" || call[2] === "download"));
       assert.deepEqual(json(fx.state).npm, before.npm);
       assert.deepEqual(json(fx.state).release, before.release);
@@ -935,4 +970,131 @@ if (command === 'npm' && args[0] === 'view') {
       assert.equal(existsSync(fx.log), false);
     });
   }
+
+  it("publishes the tarball prepared on next to next without touching latest, GitHub or the Registry", async (t) => {
+    const fx = await fixture(t);
+    fx.release = join(fx.root, "release-next");
+    const prepared = await run(["release.mjs", "prepare", fx.release], fx.root, { ...nextEnv(fx), PATH: process.env.PATH });
+    assert.equal(prepared.status, 0, prepared.stderr);
+    updateRemote(fx, { distTags: { latest: "0.0.1" } });
+    const result = await publishNext(fx);
+    assert.equal(result.status, 0, result.stderr);
+    const receipt = json(join(fx.release, "release.json"));
+    assert.deepEqual(calls(fx), [
+      distTagsView,
+      npmView(fx),
+      ["npm", "publish", join(fx.release, receipt.tarball), "--tag", "next", "--access", "public", "--provenance", "--ignore-scripts", "--json"],
+      npmView(fx),
+      distTagsView,
+    ]);
+    assert.deepEqual(json(fx.state).distTags, { latest: "0.0.1", next: receipt.version });
+    assert.equal(json(fx.state).release, null);
+  });
+
+  it("refuses a next candidate whose version is already on npm", async (t) => {
+    const fx = await fixture(t);
+    assert.equal((await prepare(fx)).status, 0);
+    const receipt = json(join(fx.release, "release.json"));
+    updateRemote(fx, { distTags: { latest: "0.0.1", next: receipt.version }, npm: { version: receipt.version, "dist.integrity": integrity(fx) } });
+    const result = await publishNext(fx);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /already exists; bump the agent version/);
+    assert.ok(calls(fx).every((call) => call[0] === "npm" && call[1] === "view"));
+    assert.deepEqual(json(fx.state).distTags, { latest: "0.0.1", next: receipt.version });
+  });
+
+  for (const [label, patch, error] of [
+    ["moves latest", { npmPublishMovesLatest: true }, /npm latest dist-tag moved off 0\.0\.1/],
+    ["never sets next", { npmPublishSkipsTag: true }, /npm dist-tag next is not .* after 4 attempts/],
+  ]) {
+    it(`fails a next publish that ${label}`, async (t) => {
+      const fx = await fixture(t);
+      assert.equal((await prepare(fx)).status, 0);
+      updateRemote(fx, { distTags: { latest: "0.0.1" }, ...patch });
+      const result = await publishNext(fx);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, error);
+      assert.ok(calls(fx).every((call) => call[0] === "npm" && ["view", "publish"].includes(call[1])));
+    });
+  }
+
+  it("promotes a version already published to next to latest on its tag without republishing it", async (t) => {
+    const fx = await fixture(t);
+    assert.equal((await prepare(fx)).status, 0);
+    updateRemote(fx, { distTags: { latest: "0.0.1" } });
+    assert.equal((await publishNext(fx)).status, 0);
+    const offset = calls(fx).length;
+    const result = await publish(fx);
+    assert.equal(result.status, 0, result.stderr);
+    const version = json(join(fx.release, "release.json")).version;
+    const effects = calls(fx).slice(offset);
+    assert.deepEqual(effects.slice(0, 4), [npmView(fx), distTagsView, ["npm", "dist-tag", "add", `@syncky/agent@${version}`, "latest"], distTagsView]);
+    assert.equal(effects.filter((call) => call[1] === "publish").length, 0);
+    assert.deepEqual(json(fx.state).distTags, { latest: version, next: version });
+    assert.equal(json(fx.state).release.draft, false);
+  });
+
+  it("refuses to promote a next version whose npm integrity differs from the tagged tarball", async (t) => {
+    const fx = await fixture(t);
+    assert.equal((await prepare(fx)).status, 0);
+    updateRemote(fx, { distTags: { latest: "0.0.1" } });
+    assert.equal((await publishNext(fx)).status, 0);
+    updateRemote(fx, { npm: { ...json(fx.state).npm, "dist.integrity": "sha512-different" } });
+    const offset = calls(fx).length;
+    const result = await publish(fx);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /existing npm version\/integrity mismatch/);
+    assert.deepEqual(calls(fx).slice(offset), [npmView(fx)]);
+    assert.equal(json(fx.state).distTags.latest, "0.0.1");
+  });
+
+  for (const [label, command, ref] of [
+    ["publish-next on a tag", "publish-next", {}],
+    ["publish on next", "publish", { GITHUB_REF_TYPE: "branch", GITHUB_REF_NAME: "next" }],
+    ["registry on next", "registry", { GITHUB_REF_TYPE: "branch", GITHUB_REF_NAME: "next" }],
+    ["publish-next on another branch", "publish-next", { GITHUB_REF_TYPE: "branch", GITHUB_REF_NAME: "main" }],
+    ["publish-next on a next tag", "publish-next", { GITHUB_REF_NAME: "next" }],
+  ]) {
+    it(`refuses ${label} before any remote call`, async (t) => {
+      const fx = await fixture(t);
+      assert.equal((await prepare(fx)).status, 0);
+      const result = await run(["release.mjs", command, fx.release], fx.root, { ...fx.env, ...ref });
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /requires|mismatch/);
+      assert.equal(existsSync(fx.log), false);
+    });
+  }
+
+  it("leaves latest alone when a rerun or older tag publishes a version that is not newer", async (t) => {
+    const fx = await fixture(t);
+    assert.equal((await prepare(fx)).status, 0);
+    const version = json(join(fx.release, "release.json")).version;
+    updateRemote(fx, { distTags: { latest: "9.9.9", next: version }, npm: { version, "dist.integrity": integrity(fx) } });
+    const result = await publish(fx);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(calls(fx).filter((call) => call[1] === "dist-tag" || call[1] === "publish").length, 0, "an older version moved latest backwards");
+    assert.deepEqual(json(fx.state).distTags, { latest: "9.9.9", next: version });
+    assert.equal(json(fx.state).release.draft, false, "the GitHub release was skipped");
+  });
+
+  it("compares versions numerically and refuses anything but x.y.z", async () => {
+    const { isNewerVersion } = await import(pathToFileURL(join(PUBLIC, "release.mjs")).href);
+    assert.equal(isNewerVersion("0.10.0", "0.9.9"), true);
+    assert.equal(isNewerVersion("1.0.0", "1.0.0"), false);
+    assert.equal(isNewerVersion("0.3.0", "0.3.1"), false);
+    for (const [candidate, current] of [["0.4.0-rc.1", "0.3.0"], ["0.4.0", undefined], ["0.4.0", "v0.3.0"]])
+      assert.throws(() => isNewerVersion(candidate, current), /is not x\.y\.z/);
+  });
+
+  it("verifies the release on next and refuses to prepare one on any other branch", async (t) => {
+    const fx = await fixture(t);
+    assert.equal((await prepare(fx)).status, 0);
+    const verified = await run(["release.mjs", "verify", fx.release], fx.root, nextEnv(fx));
+    assert.equal(verified.status, 0, verified.stderr);
+    const output = join(fx.root, "other-branch-release");
+    const refused = await run(["release.mjs", "prepare", output], fx.root, { ...fx.env, GITHUB_REF_TYPE: "branch", GITHUB_REF_NAME: "main" });
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /release requires a version tag or the next branch/);
+    assert.equal(existsSync(output), false);
+  });
 });

@@ -16,6 +16,13 @@ test('pair accepts explicit read and write scopes', () => {
   assert.ok(!commandNames().includes('access'));
 });
 
+test('a bare --qr-png before pair leaves the command intact and an explicit path after pair is read', () => {
+  const bare = parseArgs(['--qr-png', 'pair']);
+  assert.equal(bare.command, 'pair');
+  assert.equal(bare.flags['qr-png'], true);
+  assert.equal(parseArgs(['pair', '--qr-png', '/abs/x.png']).flags['qr-png'], '/abs/x.png');
+});
+
 test('pair --wait listens before catch-up, checks at 30 seconds and wakes promptly on a hint', async t => {
   const { home, now, clock, pending, sockets, WebSocket } = pairingWaitHome(t);
   const checks = [], sleeps = [];
@@ -85,7 +92,7 @@ test('refused forget returns the local failure exit and the recovery command', a
   saveConfig(home, { relay_url: 'https://relay.example', name: 'Test' });
   const result = await runCli(['--home', home, 'forget', keys.dev1.member_id]);
   assert.equal(result.code, 4);
-  assert.match(JSON.parse(result.stderr).hint, /syncky revoke <member_id>/);
+  assert.match(JSON.parse(result.stderr).hint, /revoke <member_id> with the same runner/);
   assert.ok(!JSON.parse(result.stderr).hint.includes('syncky-agent'));
 });
 test('receive exposes explicit record output while other commands refuse it', () => {
@@ -226,7 +233,7 @@ test('invalid receive intervals and relay overrides fail locally with distinct s
     createPoller: () => { pollerCreations++; assert.fail('config validation must precede poller creation'); },
   });
   const pollError = { error: 'invalid_config', detail: 'poll_interval_s',
-    hint: '--poll-interval requires whole seconds in the inclusive 300–86,400 range. Use the same range for SYNCKY_POLL_INTERVAL_S or poll_interval_s in config.json.' };
+    hint: 'Report the invalid poll interval and the allowed range of 300–86,400 whole seconds. Check --poll-interval, SYNCKY_POLL_INTERVAL_S or poll_interval_s in config.json. Change the setting only when the owner asks.' };
   for (const once of [[], ['--once']]) {
     for (const value of ['10', '60', '299', '86401', '300.5', 'PRIVATE_CANARY']) {
       const result = await run([...once, '--poll-interval', value]);

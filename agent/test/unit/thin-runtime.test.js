@@ -212,7 +212,7 @@ for (const finish of ['retry', 'superseded', 'revoked', 'mismatched']) test(`v1 
   assert.ok(first[0].inner.read.length === 1 && first[0].inner.write.length === 1, 'wrong access scope counts');
   assert.equal(runtime.status().transport.response_waits?.length ?? 0, 0);
   service.confirmWithFingerprint(id, fingerprint);
-  if (finish === 'superseded') await service.startPairing();
+  if (finish === 'superseded') await service.startPairing({ v2: true });
   if (finish === 'revoked') pairing.revoke(id);
   if (finish === 'mismatched') updateHomeState(home, s => { s.members[id].pairing_id = null; });
   at += 2000; refuseAccess = false;
@@ -746,7 +746,7 @@ function pendingReceiver(t, options = {}) {
 for (const close of [4409, 1006]) test(`receiver takes over the pairing waiter after close ${close} without competing retries`, async t => {
   const f = pendingReceiver(t), waiterSleep = stepSleep(), receiverSleep = stepSleep(), aborter = new AbortController();
   const start = f.clock.now();
-  await f.pairing.startPairing();
+  await f.pairing.startPairing({ v2: true });
   const waiter = runCli(['--home', f.home, 'pair-waiter', f.pending.pairing_id], { ...f.runtimeOptions, sleep: waiterSleep.sleep, signal: aborter.signal });
   let receiver;
   try {
@@ -779,7 +779,7 @@ for (const close of [4409, 1006]) test(`receiver takes over the pairing waiter a
 
 test('a waiter handshake still in flight when the receiver starts cannot leave the receiver disconnected', async t => {
   const f = pendingReceiver(t), waiterSleep = stepSleep(), receiverSleep = stepSleep(), aborter = new AbortController();
-  await f.pairing.startPairing();
+  await f.pairing.startPairing({ v2: true });
   const waiter = runCli(['--home', f.home, 'pair-waiter', f.pending.pairing_id], { ...f.runtimeOptions, sleep: waiterSleep.sleep, signal: aborter.signal });
   let receiver;
   try {
@@ -816,7 +816,7 @@ test('a waiter handshake still in flight when the receiver starts cannot leave t
 test('pairing watch takes a hint, checks every 30 seconds while healthy and honors HTTP Retry-After', async t => {
   let watch, refused = false;
   const f = pendingReceiver(t, { createPoller: options => { watch = options.watchPairing; return createThinPoller(options); }, refused: () => refused });
-  await f.pairing.startPairing();
+  await f.pairing.startPairing({ v2: true });
   const start = f.clock.now();
   await watch({ healthy: false });
   f.clock.advance(1000);

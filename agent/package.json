@@ -1,6 +1,6 @@
 {
   "name": "@syncky/agent",
-  "version": "0.2.4",
+  "version": "0.3.0",
   "mcpName": "io.github.syncky/syncky-health",
   "description": "Syncky Health: two-way Apple Health MCP server for your self-hosted AI agent. Reads the data you pick, end-to-end encrypted between your iPhone and the local Syncky agent; writes types you allow.",
   "keywords": [
@@ -34,6 +34,9 @@
   "engines": {
     "node": ">=22.15"
   },
+  "publishConfig": {
+    "tag": "next"
+  },
   "bin": {
     "syncky-agent": "dist/syncky-agent.mjs",
     "syncky": "dist/syncky-agent.mjs"
@@ -55,8 +58,9 @@
     "@hpke/chacha20poly1305": "1.8.0",
     "@hpke/core": "1.9.0",
     "@hpke/dhkem-x25519": "1.8.0",
-    "qrcode-terminal": "0.12.0",
     "ajv": "8.20.0",
-    "esbuild": "0.28.1"
+    "esbuild": "0.28.1",
+    "jsqr": "1.4.0",
+    "qrcode-terminal": "0.12.0"
   }
 }

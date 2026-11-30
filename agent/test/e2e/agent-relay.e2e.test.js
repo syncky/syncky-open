@@ -196,7 +196,7 @@ describe('thin agent against the real relay (wrangler dev)', { skip: SKIP }, () 
     const lab = tempHome(), options = { home: lab.home };
     try {
       await json(['init', '--relay', RELAY, '--name', 'Waiter e2e'], options);
-      const pairing = await json(['pair'], { ...options, privateOutput: true });
+      const pairing = await json(['pair', '--v2'], { ...options, privateOutput: true });
       pairingTokens.push(parsePairUri(pairing.uri, { allowInsecureRelay: true }).value.pairingToken);
       await waitFor(() => /pair_waiter_started/.test(readFileSync(join(lab.home, 'pair-waiter.log'), 'utf8')), { ...WAIT, what: 'pairing waiter started' });
       const waiterPhone = createFakePhone({ relayUrl: RELAY }); await waiterPhone.pair(pairing.uri);
@@ -219,7 +219,7 @@ describe('thin agent against the real relay (wrangler dev)', { skip: SKIP }, () 
     const recovery = tempHome(), options = { home: recovery.home };
     try {
       await json(['init', '--relay', RELAY, '--name', 'Revoke e2e'], options);
-      const pairing = await json(['pair'], { ...options, privateOutput: true });
+      const pairing = await json(['pair', '--v2'], { ...options, privateOutput: true });
       pairingTokens.push(parsePairUri(pairing.uri, { allowInsecureRelay: true }).value.pairingToken);
       const recovered = createFakePhone({ relayUrl: RELAY }); await recovered.pair(pairing.uri);
       privateTokens.push(recovered.token); await recovered.sendPairProof();
@@ -237,7 +237,7 @@ describe('thin agent against the real relay (wrangler dev)', { skip: SKIP }, () 
     const scoped = tempHome(), options = { home: scoped.home, privateOutput: true };
     try {
       await json(['init', '--relay', RELAY, '--name', 'Scoped e2e'], options);
-      const pairing = await json(['pair', '--read', 'steps', '--write', 'dietary_water'], options);
+      const pairing = await json(['pair', '--v2', '--read', 'steps', '--write', 'dietary_water'], options);
       const parsed = parsePairUri(pairing.uri, { allowInsecureRelay: true }).value;
       assert.equal(parsed.scopeOnRelay, true);
       assert.equal(parsed.requestedScope, undefined);

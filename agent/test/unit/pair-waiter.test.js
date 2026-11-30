@@ -18,10 +18,10 @@ import { createFakePhone, sevenDaysOfStepsAndHeartRate } from '../support/fake-p
 import { startRelayDouble } from '../support/relay-double.js';
 import { runCli, tempHome, waitFor } from '../support/helpers.js';
 import { b64uDecode } from '../../src/encoding.js';
-import { PAIRING_ACCESS_NOTICE } from '../../src/pairing-access.js';
+import { PAIRING_ACCESS_NOTICE, PAIRING_REPLY_MS } from '../../src/pairing-access.js';
 import { pairingWaitHome } from '../support/relay-socket.js';
 import { saveSecrets } from '../../src/secrets.js';
-import { pairProof } from '../../src/pair-code.js';
+import { pairProof, publicPairCode } from '../../src/pair-code.js';
 
 const sourceCli = fileURLToPath(new URL('../../bin/syncky-agent.js', import.meta.url));
 const expectedWaiterEntry = process.env.SYNCKY_AGENT_BUNDLE_FIXTURE ? fs.realpathSync(process.env.SYNCKY_AGENT_BIN) : sourceCli;
@@ -30,7 +30,7 @@ async function startFakeWaiter(t) {
   const f = pairingWaitHome(t);
   const pairing = createPairingService({ home: f.home, now: f.now, publicKey: keys.agent.pk, agentName: 'Test',
     relay: { baseUrl: f.baseUrl, createPairing: async () => f.pending } });
-  await pairing.startPairing();
+  await pairing.startPairing({ v2: true });
   return f;
 }
 
@@ -231,7 +231,7 @@ test('a short pairing Retry-After inside the client retry holds the reconnect un
 });
 
 test('waiter startup retries state renames before its first current pairing snapshot', async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing();
+  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true });
   let armed = false, writing = false, writes = 0;
   const openSync = fs.openSync;
   t.mock.method(fs, 'openSync', (...args) => {
@@ -253,7 +253,7 @@ test('waiter startup retries state renames before its first current pairing snap
 });
 
 for (const stage of ['access maintenance', 'join', 'expiry']) test(`waiter startup retries a live state lock during ${stage}`, async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing({ read: ['steps'] });
+  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true, read: ['steps'] });
   updateHomeState(f.home, s => {
     const row = s.pairings[started.pairing_id];
     if (stage === 'join') {
@@ -291,11 +291,11 @@ for (const stage of ['access maintenance', 'join', 'expiry']) test(`waiter start
 
 for (const command of ['pair', 'wait']) test(`scoped foreground ${command} returns confirmed with an awaiting notice at its timeout`, { timeout: 10000 }, async t => {
   const f = await fixture(t), phone = createFakePhone({ relayUrl: f.relay.url });
-  if (command === 'wait') await f.pairing.startPairing({ read: ['steps'] });
+  if (command === 'wait') await f.pairing.startPairing({ v2: true, read: ['steps'] });
   const at = f.now().getTime();
   let picked = false, sleeps = 0;
   const result = await runCli(['--home', f.home, command, '--timeout', '10',
-    ...(command === 'pair' ? ['--read', 'steps', '--wait', '--json'] : [])], {
+    ...(command === 'pair' ? ['--v2', '--read', 'steps', '--wait', '--json'] : [])], {
     now: f.now, sleep: async ms => {
       assert.ok(++sleeps <= 6, 'foreground wait must be bounded');
       f.advance(ms);
@@ -320,7 +320,7 @@ for (const command of ['pair', 'wait']) test(`scoped foreground ${command} retur
 });
 
 test('scoped waiter continues after proof until the held reply resolves without requesting access', async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing({ read: ['steps'], write: ['body_mass'] });
+  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true, read: ['steps'], write: ['body_mass'] });
   const scope = readPairingFile(f.home).requested_scope, phone = createFakePhone({ relayUrl: f.relay.url });
   await phone.pair(started.uri); await phone.sendPairProof();
   let replied = false;
@@ -343,7 +343,7 @@ test('scoped waiter continues after proof until the held reply resolves without 
 });
 
 test('scoped waiter reconciles a timely join first observed after link expiry and restart', async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing({ read: ['steps'] });
+  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true, read: ['steps'] });
   const scope = readPairingFile(f.home).requested_scope, phone = createFakePhone({ relayUrl: f.relay.url });
   await phone.pair(started.uri);
   await phone.postEnvelope(await f.runtime.transport.sealMessage({ hubId: phone.hubId, from: phone.memberId,
@@ -361,7 +361,7 @@ test('scoped waiter reconciles a timely join first observed after link expiry an
 });
 
 test('missing access reply leaves a durable notice at the post-confirmation deadline across waiter restarts', async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing({ read: ['steps'] });
+  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true, read: ['steps'] });
   const phone = createFakePhone({ relayUrl: f.relay.url }); await phone.pair(started.uri); await phone.sendPairProof();
   await f.pairing.refreshPairing(started.pairing_id); await f.runtime.poller.once(); await f.runtime.outbox.flush();
   const access = readHomeState(f.home).pairings[started.pairing_id].access;
@@ -408,7 +408,7 @@ for (const detached of [false, true]) test(`verified proof without a reply keeps
   };
   const runtime = createRuntime({ home, fetch, now, env: {} });
   const service = createPairingService({ home, relay: runtime.relay, agentName: 'Agent', publicKey: keys.agent.pk, now });
-  await service.startPairing({ read: ['steps'] });
+  await service.startPairing({ v2: true, read: ['steps'] });
   proof = { seq: 1, ...await runtime.transport.sealMessage({ hubId: identity.hub_id, from: device.member_id,
     senderPrivateKey: b64uDecode(keys.dev1.sk), recipients: [{ memberId: keys.agent.member_id, publicKey: b64uDecode(keys.agent.pk) }],
     innerText: JSON.stringify({ v: 1, type: 'pair_proof', proof: pairProof(readPairingFile(home).pair_secret, keys.agent.pk, keys.dev1.pk) }) }) };
@@ -431,7 +431,7 @@ for (const detached of [false, true]) test(`verified proof without a reply keeps
 });
 
 test('scoped waiter hands off to a continuous receiver without losing the expected reply', async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing({ read: ['steps'] });
+  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true, read: ['steps'] });
   const phone = createFakePhone({ relayUrl: f.relay.url }); await phone.pair(started.uri); await phone.sendPairProof();
   let receiver, sleeps = 0;
   try {
@@ -445,15 +445,180 @@ test('scoped waiter hands off to a continuous receiver without losing the expect
   } finally { receiver?.release(); }
 });
 
-async function fixture(t) {
-  const tmp = tempHome(), relay = await startRelayDouble({ invite: 'waiter-fixture' });
+async function fixture(t, { sharedClock = false, pairLinks = false } = {}) {
+  let at;
+  const tmp = tempHome(), relay = await startRelayDouble({ invite: 'waiter-fixture', pairLinks, ...(sharedClock && { now: () => at ?? Date.now() }) });
   t.after(async () => { await relay.stop(); tmp.cleanup(); });
   assert.equal((await runCli(['--home', tmp.home, 'init', '--name', 'Lab', '--relay', relay.url], { env: { SYNCKY_INVITE: 'waiter-fixture' } })).code, 0);
-  let at = Date.now();
+  at = Date.now();
   const now = () => new Date(at), runtime = createRuntime({ home: tmp.home, env: {}, now });
   const pairing = createPairingService({ home: tmp.home, relay: runtime.relay, publicKey: readHomeState(tmp.home).identity.public_key, agentName: 'Lab', now });
   return { ...tmp, relay, pairing, runtime, now, advance: ms => { at += ms; } };
 }
+
+test('the detached waiter confirms a pick after short-link issuance', async t => {
+  const f = await fixture(t, { pairLinks: true }), origin = 'https://relay.syncky.app';
+  saveConfig(f.home, { relay_url: origin, name: 'Lab' });
+  const forward = (url, opts) => {
+    const target = new URL(url);
+    assert.equal(target.origin, origin);
+    return fetch(f.relay.url + target.pathname + target.search, opts);
+  };
+  let waiterArgs;
+  const parent = await runCli(['--home', f.home, 'pair', '--json'], { fetch: forward, now: f.now,
+    spawn: (_node, args) => { waiterArgs = args.slice(1); return { once() {}, unref() {} }; } });
+  assert.equal(parent.code, 0);
+  const started = JSON.parse(parent.stdout);
+  assert.equal(started.link_form, 'short');
+  assert.deepEqual(waiterArgs.slice(-2), ['pair-waiter', started.pairing_id]);
+  assert.ok(readPairingFile(f.home).short_uri === started.uri);
+
+  const tampered = createFakePhone({ relayUrl: f.relay.url, fetch: async (url, opts) => {
+    assert.equal(opts.method, 'GET');
+    const record = await (await fetch(url, opts)).json();
+    return Response.json({ ...record, agent_name: 'Different name' });
+  } });
+  await assert.rejects(tampered.pair(started.uri), { code: 'pairing_link_mismatch' });
+  const phone = createFakePhone({ relayUrl: f.relay.url });
+  await phone.pair(started.uri);
+  await phone.sendPairPick(started.code.split(' ').at(-1));
+
+  const result = await runCli(waiterArgs, { now: f.now, fetch: forward, sleep: async () => assert.fail('pick was not confirmed') });
+  assert.equal(result.code, 0);
+  assert.match(result.stderr, /pair_waiter_finished/);
+  assert.equal(readHomeState(f.home).members[phone.memberId].confirmation_method, 'pick');
+  await phone.fetchCommands();
+  assert.equal(phone.controlReceived.filter(r => r.type === 'confirmed').length, 1);
+  assert.equal(f.relay.state.requests.filter(r => r.route === 'createPairLink').length, 1);
+  assert.equal(f.relay.state.requests.filter(r => r.route === 'getPairLink').length, 2);
+  assert.equal(f.relay.state.requests.filter(r => r.route === 'pair').length, 1);
+});
+
+test('the detached waiter confirms a v3 pick made after the link expiry but inside the 15 minutes', async t => {
+  const f = await fixture(t, { sharedClock: true }), phone = createFakePhone({ relayUrl: f.relay.url });
+  let waiterArgs;
+  const parent = await runCli(['--home', f.home, 'pair', '--json'], {
+    now: f.now, spawn: (_node, args) => {
+      waiterArgs = args.slice(1);
+      return { once() {}, unref() {} };
+    },
+  });
+  assert.equal(parent.code, 0);
+  const started = JSON.parse(parent.stdout);
+  assert.deepEqual(waiterArgs.slice(-2), ['pair-waiter', started.pairing_id]);
+  assert.equal(started.version, 3);
+  await phone.pair(started.uri);
+  f.advance(Date.parse(started.expires_at) + 90_000 - f.now().getTime());
+  await phone.sendPairPick(started.code.split(' ').at(-1));
+  const waiter = await runCli(waiterArgs, { now: f.now, sleep: async () => assert.fail('late pick was not confirmed') });
+  assert.equal(waiter.code, 0);
+  assert.match(waiter.stderr, /pair_waiter_finished/);
+  await phone.fetchCommands();
+  assert.equal(phone.controlReceived.filter(r => r.type === 'confirmed').length, 1);
+  assert.equal(readHomeState(f.home).members[phone.memberId].confirmation_method, 'pick');
+});
+
+test('wait after the v3 pick deadline sends a confirmation left pending by an earlier run', async t => {
+  const f = await fixture(t, { sharedClock: true });
+  const started = await f.pairing.startPairing(), phone = createFakePhone({ relayUrl: f.relay.url });
+  await phone.pair(started.uri);
+  await f.pairing.refreshPairing(started.pairing_id);
+  const { body, seq } = await phone.sendPairPick(started.code.split(' ').at(-1));
+  assert.equal((await f.runtime.inbound.receive({ ...JSON.parse(body), seq })).status, 'stored');
+  assert.equal(f.runtime.outbox.receipts().find(e => e.type === 'confirmed')?.state, 'pending');
+  f.advance(Date.parse(started.expires_at) + PAIRING_REPLY_MS + 1 - f.now().getTime());
+
+  const result = await runCli(['--home', f.home, 'wait'], { now: f.now });
+  assert.equal(result.code, 0);
+  assert.equal(JSON.parse(result.stdout).member.state, 'confirmed');
+  await phone.fetchCommands();
+  assert.equal(phone.controlReceived.filter(r => r.type === 'confirmed').length, 1);
+});
+
+async function joinedWithWrongPick(f) {
+  const started = await f.pairing.startPairing(), phone = createFakePhone({ relayUrl: f.relay.url });
+  await phone.pair(started.uri);
+  await f.pairing.refreshPairing(started.pairing_id);
+  const { identity } = readHomeState(f.home), answer = started.code.split(' ').at(-1);
+  const wrong = publicPairCode(identity.hub_id, started.pairing_id, identity.public_key).choices.find(c => c !== answer);
+  await phone.sendPairPick(wrong);
+  return { started, phone };
+}
+
+test('after a wrong pick the phone is removed from the relay, a failed removal is retried on the next cycle, and wait reports pair_pick_wrong', async t => {
+  const f = await fixture(t), { started, phone } = await joinedWithWrongPick(f);
+  f.relay.failNext('revokeMember', 429, { 'Retry-After': '3' });
+  f.relay.failNext('revokeMember', 503);
+  const attempts = [];
+  const waited = await runCli(['--home', f.home, 'wait', '--timeout', '360'], {
+    now: f.now, env: { SYNCKY_POLL_INTERVAL_S: '300' },
+    sleep: async ms => {
+      assert.equal(readHomeState(f.home).members[phone.memberId].pick_failed, true);
+      f.advance(ms);
+    },
+    fetch: (url, options) => {
+      if (options.method === 'DELETE' && new URL(url).pathname === `/v1/members/${phone.memberId}`) attempts.push(f.now().getTime());
+      return fetch(url, options);
+    },
+  });
+  assert.equal(waited.code, 4);
+  assert.equal(waited.stdout, '');
+  assert.equal(JSON.parse(waited.stderr.trim().split('\n').at(-1)).error, 'pair_pick_wrong');
+  assert.equal(attempts.length, 3);
+  assert.ok(attempts[1] - attempts[0] >= 3000);
+  assert.ok(attempts[2] > attempts[1]);
+  await assert.rejects(phone.fetchCommands(), { code: 'invalid_token' });
+  const state = readHomeState(f.home);
+  assert.equal(state.pairings[started.pairing_id].pick_result, 'wrong');
+  assert.equal(f.runtime.status().members.find(m => m.member_id === phone.memberId).pick_failed, true);
+});
+
+test('wait started after the receiver finished the removal still reports pair_pick_wrong', async t => {
+  const f = await fixture(t), { started, phone } = await joinedWithWrongPick(f);
+  await f.runtime.poller.once();
+  await assert.rejects(phone.fetchCommands(), { code: 'invalid_token' });
+  f.advance(Date.parse(started.expires_at) + 16 * 60_000 - f.now().getTime());
+  let calls = 0;
+  const result = await runCli(['--home', f.home, 'wait'], {
+    now: f.now, fetch: () => { calls++; throw Error('completed removal contacted the relay'); },
+  });
+  assert.equal(result.code, 4);
+  assert.equal(result.stdout, '');
+  assert.equal(JSON.parse(result.stderr.trim()).error, 'pair_pick_wrong');
+  assert.equal(calls, 0);
+});
+
+test('wait after the pick deadline retries a failed removal and reports the wrong pick', async t => {
+  const f = await fixture(t), { started, phone } = await joinedWithWrongPick(f);
+  f.relay.failNext('revokeMember', 503);
+  await assert.rejects(f.runtime.poller.once(), { status: 503 });
+  assert.equal(readHomeState(f.home).members[phone.memberId].pick_failed, true);
+  f.advance(Date.parse(started.expires_at) + 16 * 60_000 - f.now().getTime());
+
+  let attempts = 0;
+  const wait = () => runCli(['--home', f.home, 'wait'], {
+    now: f.now,
+    fetch: (url, options) => {
+      if (options.method === 'DELETE' && new URL(url).pathname === `/v1/members/${phone.memberId}`) attempts++;
+      return fetch(url, options);
+    },
+  });
+  f.relay.failNext('revokeMember', 503);
+  const pending = await wait();
+  assert.equal(pending.code, 4);
+  const pendingError = JSON.parse(pending.stderr.trim().split('\n').at(-1));
+  assert.equal(pendingError.error, 'pair_pick_wrong');
+  assert.equal(pendingError.detail, 'removal_pending');
+  assert.equal(attempts, 1);
+
+  const removed = await wait();
+  assert.equal(removed.code, 4);
+  const removedError = JSON.parse(removed.stderr.trim().split('\n').at(-1));
+  assert.equal(removedError.error, 'pair_pick_wrong');
+  assert.equal(removedError.detail, undefined);
+  assert.equal(attempts, 2);
+  await assert.rejects(phone.fetchCommands(), { code: 'invalid_token' });
+});
 
 for (const json of [false, true]) test(`v2 pair spawns one detached waiter after ${json ? 'JSON' : 'terminal'} output`, async t => {
   const home = localHome(t), calls = [], env = { SYNCKY_LOG_LEVEL: 'debug' };
@@ -461,7 +626,7 @@ for (const json of [false, true]) test(`v2 pair spawns one detached waiter after
   saveConfig(home, { relay_url: 'https://relay.example', name: 'Lab' });
   saveSecrets(home, { private_key: keys.agent.sk, public_key: keys.agent.pk,
     token: `sk_${identity.hub_id}_${'T'.repeat(40)}`, webhook_secret: `whsec_${'W'.repeat(43)}` });
-  const result = await runCli(['--home', relative(process.cwd(), home), 'pair', ...(json ? ['--json'] : [])], {
+  const result = await runCli(['--home', relative(process.cwd(), home), 'pair', '--v2', ...(json ? ['--json'] : [])], {
     env, fetch: async (url, { method }) => {
       assert.equal(url, 'https://relay.example/v1/pairings');
       assert.equal(method, 'POST');
@@ -486,7 +651,7 @@ for (const json of [false, true]) test(`v2 pair spawns one detached waiter after
   assert.ok(result.stdout.includes(doc.uri));
   if (json) {
     const output = JSON.parse(result.stdout);
-    assert.deepEqual(Object.keys(output).sort(), ['code', 'expires_at', 'limits', 'pairing_id', 'qr_text', 'uri', 'version']);
+    assert.deepEqual(Object.keys(output).sort(), ['code', 'expires_at', 'limits', 'link_form', 'pairing_id', 'qr_text', 'uri', 'version']);
     assert.deepEqual(output.limits, { hosted_defaults: { pairing_link_ttl_s: 600, unjoined_hub_ttl_s: 86400, poll_floor_s: 300 },
       pairing_link_deadline: 'expires_at', unjoined_hub_clock: 'registration', max_pairing_scope_blob_bytes: 12000,
       max_pairing_scope_blob_base64url_chars: 16000, max_pairing_request_body_bytes: 16384,
@@ -499,7 +664,7 @@ for (const mode of ['v1', 'wait', 'receiver']) test(`pair does not spawn a waite
   const f = await fixture(t), lock = mode === 'receiver' ? acquireHomeLock(f.home, 'receiver') : null;
   let calls = 0, picked = false;
   try {
-    const result = await runCli(['--home', f.home, 'pair', '--json', ...(mode === 'v1' ? ['--v1'] : mode === 'wait' ? ['--wait', '--timeout', '10'] : [])], {
+    const result = await runCli(['--home', f.home, 'pair', '--json', mode === 'v1' ? '--v1' : '--v2', ...(mode === 'wait' ? ['--wait', '--timeout', '10'] : [])], {
       now: f.now, spawn: () => { calls++; throw Error('unexpected spawn'); }, sleep: async ms => {
         f.advance(ms);
         if (!picked) {
@@ -519,7 +684,7 @@ test('pair forwards relay and URL scheme overrides to the detached waiter', asyn
   const origin = 'https://relay-alpha.syncky.app';
   saveConfig(f.home, { relay_url: origin, name: 'Alpha' });
   const forward = (url, options) => { const target = new URL(url); return fetch(f.relay.url + target.pathname + target.search, options); };
-  const result = await runCli(['--home', f.home, '--relay', origin, '--url-scheme', "syncky-alpha", 'pair', '--json'], {
+  const result = await runCli(['--home', f.home, '--relay', origin, '--url-scheme', "syncky-alpha", 'pair', '--v2', '--json'], {
     fetch: forward, env: { SYNCKY_RELAY_URL: 'http://127.0.0.1:1' }, spawn: (command, args) => {
       calls.push(args); const child = new EventEmitter(); child.unref = () => {}; return child;
     },
@@ -534,7 +699,7 @@ test('pair forwards relay and URL scheme overrides to the detached waiter', asyn
 
 for (const asyncFailure of [false, true]) test(`pair preserves success on ${asyncFailure ? 'asynchronous' : 'synchronous'} spawn failure`, async t => {
   const f = await fixture(t);
-  const result = await runCli(['--home', f.home, 'pair', '--json'], { spawn: () => {
+  const result = await runCli(['--home', f.home, 'pair', '--v2', '--json'], { spawn: () => {
     const error = Error('private spawn failure');
     if (!asyncFailure) throw error;
     const child = new EventEmitter(); child.unref = () => queueMicrotask(() => child.emit('error', error)); return child;
@@ -551,7 +716,7 @@ test('pair-waiter stays out of public help and requires exactly one pairing id',
 });
 
 test('waiter confirms a later phone pick and exits without a further command', async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing({ qrPng: true }), png = started.qr_png, phone = createFakePhone({ relayUrl: f.relay.url });
+  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true, qrPng: true }), png = started.qr_png, phone = createFakePhone({ relayUrl: f.relay.url });
   let picked = false;
   const result = await runCli(['--home', f.home, 'pair-waiter', started.pairing_id], {
     now: f.now, sleep: async ms => { f.advance(ms); if (!picked) { picked = true; await phone.pair(started.uri); await phone.sendPairProof(); } },
@@ -567,13 +732,13 @@ test('waiter confirms a later phone pick and exits without a further command', a
 });
 
 test('re-pair during an older waiter cycle spawns a replacement waiter that confirms the new phone', async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing(), firstPhone = createFakePhone({ relayUrl: f.relay.url });
+  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true }), firstPhone = createFakePhone({ relayUrl: f.relay.url });
   await firstPhone.pair(started.uri); await firstPhone.sendPairProof();
   const gate = f.relay.gateNext('getMessages'), calls = [];
   const older = runCli(['--home', f.home, 'pair-waiter', started.pairing_id], { now: f.now, sleep: async ms => f.advance(ms) });
   await gate.entered;
   try {
-    const parent = await runCli(['--home', f.home, 'pair', '--json'], { now: f.now, spawn: (command, args) => {
+    const parent = await runCli(['--home', f.home, 'pair', '--v2', '--json'], { now: f.now, spawn: (command, args) => {
       calls.push(args); const child = new EventEmitter(); child.unref = () => {}; return child;
     } });
     assert.equal(parent.code, 0); assert.equal(calls.length, 1);
@@ -591,7 +756,7 @@ test('re-pair during an older waiter cycle spawns a replacement waiter that conf
 });
 
 for (const once of [false, true]) test(`receive${once ? ' --once' : ''} waits for an in-flight waiter cycle and takes over the receiver lease`, async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing(), phone = createFakePhone({ relayUrl: f.relay.url });
+  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true }), phone = createFakePhone({ relayUrl: f.relay.url });
   await phone.pair(started.uri); await phone.sendPairProof();
   const gate = f.relay.gateNext('getMessages'), controller = new AbortController();
   const waiter = runCli(['--home', f.home, 'pair-waiter', started.pairing_id], { now: f.now, sleep: async ms => f.advance(ms) });
@@ -621,7 +786,7 @@ for (const bytes of [256 * 1024, 256 * 1024 + 1]) test(`pair caps its existing $
   const f = await fixture(t), path = join(f.home, 'pair-waiter.log');
   fs.writeFileSync(path, Buffer.alloc(bytes, 120), { mode: 0o600 });
   let spawns = 0;
-  const result = await runCli(['--home', f.home, 'pair', '--json'], { spawn: (command, args, options) => {
+  const result = await runCli(['--home', f.home, 'pair', '--v2', '--json'], { spawn: (command, args, options) => {
     spawns++; assert.equal(fs.fstatSync(options.stdio[2]).size, bytes > 256 * 1024 ? 0 : bytes);
     fs.writeSync(options.stdio[2], 'metadata\n');
     const child = new EventEmitter(); child.unref = () => {}; return child;
@@ -632,7 +797,7 @@ for (const bytes of [256 * 1024, 256 * 1024 + 1]) test(`pair caps its existing $
 });
 
 for (const status of [503, 429, 'reset']) test(`waiter retries confirmation delivery after repeated ${status} failures`, async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing(), phone = createFakePhone({ relayUrl: f.relay.url });
+  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true }), phone = createFakePhone({ relayUrl: f.relay.url });
   await phone.pair(started.uri); await phone.sendPairProof();
   const posts = [], pendingTimers = new Map(), timers = {
     setTimeout(callback, ms) {
@@ -671,7 +836,7 @@ for (const status of [503, 429, 'reset']) test(`waiter retries confirmation deli
 });
 
 test('waiter delivers a locally confirmed member with a pending confirmation receipt', async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing(), phone = createFakePhone({ relayUrl: f.relay.url });
+  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true }), phone = createFakePhone({ relayUrl: f.relay.url });
   await phone.pair(started.uri); await phone.sendPairProof(); await f.runtime.poller.once();
   assert.equal(f.runtime.outbox.receipts().find(e => e.type === 'confirmed').state, 'pending');
   const result = await runCli(['--home', f.home, 'pair-waiter', started.pairing_id], { now: f.now, sleep: async ms => f.advance(ms) });
@@ -680,7 +845,7 @@ test('waiter delivers a locally confirmed member with a pending confirmation rec
 });
 
 test('waiter retries failed confirmation delivery only until its original deadline', async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing(), phone = createFakePhone({ relayUrl: f.relay.url });
+  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true }), phone = createFakePhone({ relayUrl: f.relay.url });
   await phone.pair(started.uri); await phone.sendPairProof();
   f.relay.failNext('postMessage', 503, { 'Retry-After': '1000' });
   const result = await runCli(['--home', f.home, 'pair-waiter', started.pairing_id], { now: f.now, sleep: async ms => f.advance(ms) });
@@ -691,7 +856,7 @@ test('waiter retries failed confirmation delivery only until its original deadli
 });
 
 for (const status of [503, 429, 'reset']) test(`waiter recovers from a post-join ${status} polling failure`, async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing(), phone = createFakePhone({ relayUrl: f.relay.url });
+  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true }), phone = createFakePhone({ relayUrl: f.relay.url });
   await phone.pair(started.uri); await phone.sendPairProof();
   f.relay.failNext('getMessages', status, { 'Retry-After': '17' });
   const polls = [];
@@ -710,7 +875,7 @@ for (const status of [503, 429, 'reset']) test(`waiter recovers from a post-join
 });
 
 test('waiter stops early when post-join polling revokes authentication', async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing(), phone = createFakePhone({ relayUrl: f.relay.url });
+  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true }), phone = createFakePhone({ relayUrl: f.relay.url });
   await phone.pair(started.uri); await phone.sendPairProof();
   f.relay.failNext('getMessages', 401);
   const result = await runCli(['--home', f.home, 'pair-waiter', started.pairing_id], { now: f.now, sleep: () => assert.fail('fatal error must not retry') });
@@ -719,7 +884,7 @@ test('waiter stops early when post-join polling revokes authentication', async t
 });
 
 test('waiter retries after the bounded receive cycle aborts a stalled poll', async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing(), phone = createFakePhone({ relayUrl: f.relay.url });
+  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true }), phone = createFakePhone({ relayUrl: f.relay.url });
   await phone.pair(started.uri); await phone.sendPairProof();
   const entered = Promise.withResolvers(), cycleTimers = []; let polls = 0;
   const setCycleTimer = (abort, ms) => { cycleTimers.push({ abort, ms }); };
@@ -740,9 +905,9 @@ test('waiter retries after the bounded receive cycle aborts a stalled poll', asy
 
 for (const command of ['wait', 'pair']) test(`foreground ${command} preserves post-join relay error behavior`, async t => {
   const f = await fixture(t), phone = createFakePhone({ relayUrl: f.relay.url });
-  if (command === 'wait') await f.pairing.startPairing();
+  if (command === 'wait') await f.pairing.startPairing({ v2: true });
   let picked = false;
-  const result = await runCli(['--home', f.home, command, ...(command === 'pair' ? ['--wait', '--json'] : [])], {
+  const result = await runCli(['--home', f.home, command, ...(command === 'pair' ? ['--v2', '--wait', '--json'] : [])], {
     now: f.now, sleep: async ms => {
       f.advance(ms);
       if (!picked) { picked = true; await phone.pair(readPairingFile(f.home).uri); await phone.sendPairProof(); f.relay.failNext('getMessages', 503); }
@@ -752,7 +917,7 @@ for (const command of ['wait', 'pair']) test(`foreground ${command} preserves po
 });
 
 for (const scoped of [false, true]) test(`${scoped ? 'scoped' : 'legacy'} waiter exits at the relay expiry plus 60 seconds rather than restarting the TTL`, async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing({ qrPng: true, ...(scoped ? { read: ['steps'] } : {}) }), png = started.qr_png, sleeps = [];
+  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true, qrPng: true, ...(scoped ? { read: ['steps'] } : {}) }), png = started.qr_png, sleeps = [];
   f.advance(Date.parse(started.expires_at) + 59000 - f.now().getTime());
   const result = await runCli(['--home', f.home, 'pair-waiter', started.pairing_id], { now: f.now, sleep: async ms => { sleeps.push(ms); f.advance(ms); } });
   assert.equal(result.code, 0); assert.deepEqual(sleeps, [1000]);
@@ -764,7 +929,7 @@ for (const scoped of [false, true]) test(`${scoped ? 'scoped' : 'legacy'} waiter
 });
 
 test('waiter accepts proof during the short grace after a timely join', async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing(), phone = createFakePhone({ relayUrl: f.relay.url });
+  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true }), phone = createFakePhone({ relayUrl: f.relay.url });
   await phone.pair(started.uri); await f.pairing.refreshPairing(started.pairing_id); await phone.sendPairProof();
   f.advance(Date.parse(started.expires_at) + 5000 - f.now().getTime());
   const result = await runCli(['--home', f.home, 'pair-waiter', started.pairing_id], { now: f.now });
@@ -772,9 +937,9 @@ test('waiter accepts proof during the short grace after a timely join', async t 
 });
 
 test('waiter exits when a newer pair replaces its id', async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing(); let sleeps = 0;
+  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true }); let sleeps = 0;
   const result = await runCli(['--home', f.home, 'pair-waiter', started.pairing_id], {
-    now: f.now, sleep: async ms => { f.advance(ms); sleeps++; await f.pairing.startPairing(); },
+    now: f.now, sleep: async ms => { f.advance(ms); sleeps++; await f.pairing.startPairing({ v2: true }); },
   });
   assert.equal(result.code, 0); assert.equal(sleeps, 1);
   assert.notEqual(readPairingFile(f.home).pairing_id, started.pairing_id);
@@ -784,7 +949,7 @@ test('waiter exits when a newer pair replaces its id', async t => {
 });
 
 test('waiter is an immediate no-op when a receiver owns the home', async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing(), lock = acquireHomeLock(f.home, 'receiver');
+  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true }), lock = acquireHomeLock(f.home, 'receiver');
   const requests = f.relay.state.requests.length;
   try {
     const result = await runCli(['--home', f.home, 'pair-waiter', started.pairing_id], { sleep: () => { throw Error('unexpected sleep'); } });
@@ -794,7 +959,7 @@ test('waiter is an immediate no-op when a receiver owns the home', async t => {
 });
 
 for (const terminal of ['confirmed', 'rejected', 'invalidated']) test(`waiter exits without relay calls when its member is already ${terminal}`, async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing(), phone = createFakePhone({ relayUrl: f.relay.url });
+  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true }), phone = createFakePhone({ relayUrl: f.relay.url });
   await phone.pair(started.uri); await f.pairing.refreshPairing(started.pairing_id);
   if (terminal === 'rejected') await f.pairing.rejectMember(phone.memberId);
   else {
@@ -813,7 +978,7 @@ for (const terminal of ['confirmed', 'rejected', 'invalidated']) test(`waiter ex
 });
 
 for (const invalid of [false, true]) test(`waiter exits successfully for ${invalid ? 'invalid proof' : 'expired pairing'}`, async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing();
+  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true });
   let phone;
   if (invalid) {
     phone = createFakePhone({ relayUrl: f.relay.url }); await phone.pair(started.uri); await phone.sendPairProof({ proof: Buffer.alloc(32).toString('base64url') });
@@ -825,7 +990,7 @@ for (const invalid of [false, true]) test(`waiter exits successfully for ${inval
 
 test('real CLI leaves a detached waiter that confirms the phone and exits with a private metadata log', { timeout: 15000 }, async t => {
   const f = await fixture(t), cli = process.env.SYNCKY_AGENT_BIN ?? sourceCli;
-  const parent = spawn(process.execPath, [cli, '--home', f.home, 'pair', '--json'], { env: { ...process.env, SYNCKY_LOG_LEVEL: 'debug' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const parent = spawn(process.execPath, [cli, '--home', f.home, 'pair', '--v2', '--json'], { env: { ...process.env, SYNCKY_LOG_LEVEL: 'debug' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let stdout = '', stderr = '', waiterPid;
   parent.stdout.on('data', chunk => { stdout += chunk; }); parent.stderr.on('data', chunk => { stderr += chunk; });
   t.after(() => { parent.kill(); if (waiterPid) { try { process.kill(waiterPid); } catch {} } });

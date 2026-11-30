@@ -117,8 +117,23 @@ describe("commands before init exit 3", () => {
       writeFileSync(join(h.home, "state.json"), text, { mode: 0o600 });
       const r = run(["status"], { home: h.home });
       assert.equal(r.status, 1, r.stderr);
-      assert.equal(r.stderr, "error: state.json is not valid JSON; restore it or remove it and run init again\n");
+      assert.equal(r.stderr, "error: The private state file is unreadable. Stop, keep this home, and tell the owner so they can restore it from a trusted backup.\n");
       assert.ok(!r.stdout.includes(marker) && !r.stderr.includes(marker));
+    }
+  });
+
+  it("rejects a null or other non-object state with exit 1 and leaves it untouched", (t) => {
+    const { home } = withHome(t);
+    const file = join(home, "state.json");
+    mkdirSync(home, { mode: 0o700 });
+    for (const contents of ["null", "[]", "false", '"private value"', "42"]) {
+      writeFileSync(file, contents, { mode: 0o600 });
+      const result = run(["status"], { home });
+      assert.equal(result.status, 1, result.stderr);
+      assert.equal(result.stdout, "");
+      assert.equal(result.stderr, "error: The private state file is unreadable. Stop, keep this home, and tell the owner so they can restore it from a trusted backup.\n");
+      assert.equal(readFileSync(file, "utf8"), contents);
+      assert.deepEqual(readdirSync(home), ["state.json"]);
     }
   });
 });

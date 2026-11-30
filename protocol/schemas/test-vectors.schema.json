@@ -381,6 +381,75 @@
         }
       }
     },
+    "pair_link_site": {
+      "type": "string",
+      "pattern": "^(?:[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.)?syncky\\.app$"
+    },
+    "pair_link_expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "short", "site", "fingerprint"],
+      "properties": {
+        "ok": { "const": true },
+        "short": { "const": true },
+        "site": { "$ref": "#/$defs/pair_link_site" },
+        "fingerprint": { "$ref": "#/$defs/b64url_16" }
+      }
+    },
+    "pair_links_file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "generated_by", "cases"],
+      "properties": {
+        "format": { "type": "integer", "const": 1 },
+        "generated_by": { "type": "string", "minLength": 1 },
+        "cases": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/pair_link_case" } }
+      }
+    },
+    "pair_link_case": {
+      "oneOf": [{ "$ref": "#/$defs/pair_link_accepted_case" }, { "$ref": "#/$defs/pair_link_rejected_case" }]
+    },
+    "pair_link_accepted_case": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "agent_public_key", "hub_id", "pairing_id", "salt", "agent_name", "site", "fingerprint", "uri"],
+      "properties": {
+        "name": { "$ref": "#/$defs/case_name" },
+        "agent_public_key": { "$ref": "#/$defs/pair_link_public_key" },
+        "hub_id": { "$ref": "#/$defs/hub_id" },
+        "pairing_id": { "$ref": "#/$defs/pairing_id" },
+        "salt": { "$ref": "#/$defs/b64url_16" },
+        "agent_name": {
+          "description": "1–64 UTF-16 units. Replay checks the length in UTF-16 units.",
+          "type": "string", "minLength": 1, "maxLength": 64,
+          "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\uD800-\\uDFFF]+$"
+        },
+        "site": { "$ref": "#/$defs/pair_link_site" },
+        "fingerprint": { "$ref": "#/$defs/b64url_16" },
+        "uri": { "type": "string", "pattern": "^https://(?:[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.)?syncky\\.app/pair#v=3[A-Za-z0-9_-]{21}[AQgw]$" }
+      }
+    },
+    "pair_link_rejected_case": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "agent_public_key", "hub_id", "pairing_id", "salt", "agent_name", "site"],
+      "properties": {
+        "name": { "$ref": "#/$defs/case_name" },
+        "agent_public_key": { "$ref": "#/$defs/pair_link_public_key" },
+        "hub_id": { "$ref": "#/$defs/hub_id" },
+        "pairing_id": { "$ref": "#/$defs/pairing_id" },
+        "salt": { "$ref": "#/$defs/b64url_16" },
+        "agent_name": {
+          "description": "Exact name. A name with an unpaired surrogate uses its raw UTF-16 units.",
+          "oneOf": [
+            { "type": "string" },
+            { "type": "array", "minItems": 1, "items": { "type": "integer", "minimum": 0, "maximum": 65535 } }
+          ]
+        },
+        "site": { "$ref": "#/$defs/pair_link_site" }
+      }
+    },
+    "pair_link_public_key": { "type": "string", "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$" },
     "pair_requested_scope_input": {
       "type": "object",
       "additionalProperties": false,
@@ -412,6 +481,8 @@
         "name": { "$ref": "#/$defs/case_name" },
         "uri": { "type": "string" },
         "allow_insecure": { "type": "boolean" },
+        "version": { "type": "integer", "const": 3 },
+        "emulation": { "const": "0.2", "description": "Replay using the version 0.2 fragment version rule." },
         "envelope_bytes": {
           "type": "object", "additionalProperties": false, "required": ["request", "reply", "refusal"],
           "properties": {
@@ -422,21 +493,27 @@
         },
         "expect": {
           "oneOf": [
+            { "$ref": "#/$defs/pair_link_expect" },
             {
               "type": "object",
               "additionalProperties": false,
-              "required": ["ok", "relay_base", "hub_id", "pairing_token", "agent_public_key", "agent_name"],
+              "required": ["ok", "relay_base", "hub_id", "agent_public_key", "agent_name"],
               "properties": {
                 "ok": { "type": "boolean", "const": true },
                 "relay_base": { "$ref": "#/$defs/relay_base" },
                 "hub_id": { "$ref": "#/$defs/hub_id" },
                 "pairing_token": { "$ref": "#/$defs/pairing_token" },
+                "pairing_id": { "$ref": "#/$defs/pairing_id" },
                 "agent_public_key": { "$ref": "#/$defs/b64url_32" },
                 "agent_name": { "$ref": "#/$defs/agent_name" },
                 "pair_secret": { "$ref": "#/$defs/b64url_16" },
                 "scope_on_relay": { "const": true },
                 "requested_scope": { "$ref": "#/$defs/pair_requested_scope" }
-              }
+              },
+              "oneOf": [
+                { "type": "object", "required": ["pairing_token"], "properties": { "pairing_token": true, "pairing_id": false } },
+                { "$ref": "#/$defs/pair_uri_public_fields" }
+              ]
             },
             {
               "type": "object",
@@ -460,26 +537,42 @@
         "input": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["relay_base", "hub_id", "pairing_token", "agent_public_key", "agent_name"],
+          "required": ["relay_base", "hub_id", "agent_public_key", "agent_name"],
           "properties": {
             "relay_base": { "$ref": "#/$defs/relay_base" },
             "hub_id": { "$ref": "#/$defs/hub_id" },
             "pairing_token": { "$ref": "#/$defs/pairing_token" },
+            "pairing_id": { "$ref": "#/$defs/pairing_id" },
             "agent_public_key": { "$ref": "#/$defs/b64url_32" },
             "agent_name": { "$ref": "#/$defs/agent_name" },
             "pair_secret": { "$ref": "#/$defs/b64url_16" },
             "scope_on_relay": { "const": true },
             "url_scheme": { "type": "string", "pattern": "^syncky(?:-[a-z][a-z0-9]*(?:-[a-z0-9]+)*)?$" },
             "requested_scope": { "$ref": "#/$defs/pair_requested_scope_input" }
-          }
+          },
+          "oneOf": [
+            { "type": "object", "required": ["pairing_token"], "properties": { "pairing_token": true, "pairing_id": false } },
+            { "$ref": "#/$defs/pair_uri_public_fields" }
+          ]
         },
         "uri": {
-          "description": "Always an HTTPS site with fragment payload: absent input.url_scheme infers the site from the relay, explicit syncky selects syncky.app. v=2 with c exactly when input has pair_secret; a=1 after c when scope_on_relay is true",
+          "description": "HTTPS site with fragment payload. Absent input.url_scheme infers the site from the relay. Explicit syncky selects syncky.app. v=3 carries p for pairing_id. v=2 carries c for pair_secret and a=1 when scope_on_relay is true.",
           "type": "string",
-          "pattern": "^(?:https://(?:syncky\\.app|[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.syncky\\.app)/pair#)(v=1&r=[^&#?]+&h=[^&#?]+&t=[^&#?]+&k=[^&#?]+&n=[^&#?]+|v=2&r=[^&#?]+&h=[^&#?]+&t=[^&#?]+&k=[^&#?]+&n=[^&#?]+&c=[A-Za-z0-9_-]{22}(?:&a=1)?)(&s=http)?(&request_ref=[0-9a-f]{32}&read=%5B[^&#?]*%5D&write=%5B[^&#?]*%5D)?$"
+          "pattern": "^https://(?:syncky\\.app|[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.syncky\\.app)/pair#(?:(v=1&r=[^&#?]+&h=[^&#?]+&t=[^&#?]+&k=[^&#?]+&n=[^&#?]+|v=2&r=[^&#?]+&h=[^&#?]+&t=[^&#?]+&k=[^&#?]+&n=[^&#?]+&c=[A-Za-z0-9_-]{22}(?:&a=1)?)(&s=http)?(&request_ref=[0-9a-f]{32}&read=%5B[^&#?]*%5D&write=%5B[^&#?]*%5D)?|v=3&r=[^&#?]+&h=[^&#?]+&p=p_[A-Za-z0-9_-]{22}&k=[^&#?]+&n=[^&#?]+(?:&s=http)?)$"
         }
       },
       "not": { "type": "object", "properties": { "expect": true }, "required": ["expect"] }
+    },
+    "pair_uri_public_fields": {
+      "type": "object",
+      "required": ["pairing_id"],
+      "properties": {
+        "pairing_id": true,
+        "pairing_token": false,
+        "pair_secret": false,
+        "scope_on_relay": false,
+        "requested_scope": false
+      }
     },
     "pair_codes_file": {
       "type": "object",
@@ -492,6 +585,12 @@
       }
     },
     "pair_code_case": {
+      "oneOf": [
+        { "$ref": "#/$defs/pair_code_legacy" },
+        { "$ref": "#/$defs/pair_code_v3" }
+      ]
+    },
+    "pair_code_legacy": {
       "description": "code = 3 groups of SHA-256(\"syncky-code-v2|\" + pair_secret) words mod 1000; choices = the last group and its two decoys, sorted; proof = HMAC-SHA256 keyed by the raw pair_secret over \"syncky-pair-v2|\" + agent_public_key + \"|\" + device_public_key",
       "type": "object",
       "additionalProperties": false,
@@ -502,15 +601,30 @@
         "agent_public_key": { "$ref": "#/$defs/b64url_32" },
         "device_public_key": { "$ref": "#/$defs/b64url_32" },
         "code": { "type": "string", "pattern": "^[0-9]{3} [0-9]{3} [0-9]{3}$" },
-        "choices": {
-          "type": "array",
-          "minItems": 3,
-          "maxItems": 3,
-          "uniqueItems": true,
-          "items": { "type": "string", "pattern": "^[0-9]{3}$" }
-        },
+        "choices": { "$ref": "#/$defs/pair_code_choices" },
         "proof": { "$ref": "#/$defs/b64url_32" }
       }
+    },
+    "pair_code_v3": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version", "hub_id", "pairing_id", "agent_public_key", "shown", "choices"],
+      "properties": {
+        "name": { "$ref": "#/$defs/case_name" },
+        "version": { "type": "integer", "const": 3 },
+        "hub_id": { "$ref": "#/$defs/hub_id" },
+        "pairing_id": { "$ref": "#/$defs/pairing_id" },
+        "agent_public_key": { "$ref": "#/$defs/b64url_32" },
+        "shown": { "type": "string", "pattern": "^[0-9]{3} [0-9]{3}$" },
+        "choices": { "$ref": "#/$defs/pair_code_choices" }
+      }
+    },
+    "pair_code_choices": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[0-9]{3}$" }
     },
     "pairing_scope_file": {
       "description": "Synthetic pairing scope v1 vectors. Binary fields are unpadded base64url except malformed negative inputs. Salt, info, AAD and plaintext record exact UTF-8 strings.",
@@ -1120,6 +1234,10 @@
     "member_id": {
       "type": "string",
       "pattern": "^m_(agent|dev)_[1-9][0-9]{0,5}$"
+    },
+    "pairing_id": {
+      "type": "string",
+      "pattern": "^p_[A-Za-z0-9_-]{22}$"
     },
     "pairing_token": {
       "type": "string",

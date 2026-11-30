@@ -2,7 +2,7 @@
 
 Two-way Apple Health for self-hosted AI agents: an Apple Health MCP server and shell skill that read and write Health over an end-to-end encrypted relay, with write permission per type; no account.
 
-Syncky Health sends the Apple Health data you choose from your iPhone to your own AI agent, such as Claude Code, OpenClaw, Hermes or Codex (local MCP server or shell skill), or your own server. The AI agent route is end-to-end encrypted. Your agent and your server can both write entries back into Health once you allow writing on the iPhone, so the connection is two-way: read and write. Free during launch, writes included, with no subscription; plans are coming later ([pricing](https://syncky.app/pricing)). No Syncky account required.
+Syncky Health sends the Apple Health data you choose from your iPhone to your own AI agent, such as Claude Code, OpenClaw, Hermes or Codex (local MCP server or shell skill), or your own server. The AI agent route is end-to-end encrypted. Your agent and your server can both write entries back into Health once you allow writing on the iPhone, so the connection is two-way: read and write. Free during launch, writes included, no subscription. No Syncky account required.
 
 Client health-data envelopes are end-to-end encrypted (HPKE Auth + ChaCha20-Poly1305): the relay sees delivery metadata and emits plaintext hub notices, but sees no health values. The app can also send straight to a server the user runs, with no relay at all. The user's agent or server receives plaintext, and a chosen model sees what the agent supplies.
 
@@ -32,13 +32,15 @@ Get [Syncky Health on the App Store](https://apps.apple.com/app/id6827472070) or
 
 ## Install for an MCP client
 
-Requires Node.js ≥22.15 and npm. The npm package embeds its runtime packages and has no runtime dependencies. Start the local stdio server with:
+Requires Node.js ≥22.15 and npm. On Windows, use the same POSIX recipe with Linux Node inside WSL, keep the agent home on the Linux filesystem and run the MCP command there. The npm package embeds its runtime packages and has no runtime dependencies. Start the local stdio server with:
 
 ```sh
 npx -y @syncky/agent mcp
 ```
 
-For a client whose JSON configuration uses `mcpServers`:
+The client examples below apply when the client runs on macOS or Linux, including inside WSL. For a native Windows client, use its WSL configuration in the [client guides](https://syncky.app/guides).
+
+Use this JSON for a client that expects `mcpServers`.
 
 ```json
 {"mcpServers":{"syncky":{"command":"npx","args":["-y","@syncky/agent","mcp"]}}}
@@ -50,7 +52,7 @@ Pair first using `SKILL.md` or the [operator guide](agent/SETUP.md). Use the sam
 
 [Add to Cursor](https://cursor.com/en/install-mcp?name=syncky&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBzeW5ja3kvYWdlbnQiLCJtY3AiXX0%3D)
 
-The default home is `~/.syncky-agent`; add `env.SYNCKY_AGENT_HOME` only for a custom home, using the absolute path of the same initialized/paired home used by your receiver. JSON environment-variable values do not expand `$HOME` or `~`; use your actual path, including on Windows.
+The default home is `~/.syncky-agent`; add `env.SYNCKY_AGENT_HOME` only for a custom home, using the absolute path of the same initialized/paired home used by your receiver. JSON environment-variable values do not expand `$HOME` or `~`; use the absolute path in the runtime that runs the agent.
 
 For manual configuration, merge this server into global `~/.cursor/mcp.json` or project `.cursor/mcp.json`, preserving other servers:
 
@@ -98,7 +100,7 @@ After saving the manual configuration, press the refresh button in the MCP panel
 
 ### Other MCP clients
 
-ChatGPT desktop (Mac and Windows), Codex CLI and IDE extension use the [shared read-only setup](https://github.com/syncky/syncky-open/blob/main/agent/SETUP.md#chatgpt-desktop-mac-and-windows).
+ChatGPT desktop, Codex CLI and IDE extension can use the [shared read-only setup](https://github.com/syncky/syncky-open/blob/main/agent/SETUP.md#8-mcp). For native Windows, use the WSL configuration in the [ChatGPT desktop](https://syncky.app/guides/chatgpt-desktop) or [Codex](https://syncky.app/guides/codex) guide.
 
 Claude Code can install the marketplace and its MCP/skill plugin:
 
@@ -123,7 +125,7 @@ Review the installation confirmation, then restart the Gemini CLI session; exten
 
 Other skill-capable agents can use the root `SKILL.md`. The plugin's `plugins/syncky/skills/syncky/SKILL.md` has the same instructions. These repository skills use npm; they do not carry an executable. For hosts without npm access, the release's four carried skill archives include a local launcher and bundle. Their carried Claude Code MCP registration uses the local bundle offline; the repository plugin uses npm.
 
-The additional `syncky-agent-clawhub-light.tar.gz` is for ClawHub publication only and contains only [the ClawHub instructions](agent/clawhub/SKILL.md), unpacked at `clawhub-light/syncky/SKILL.md`. They are a short bootstrap published as `@syncky/syncky` (`openclaw skills install @syncky/syncky`): they run the agent pinned to the release version with `npx -y @syncky/agent@<version>` (Node.js ≥22.15 and npm, network access on first use), send setup to https://syncky.app/agent.md and treat the agent's `skill` command as the authoritative rules. The agent package is Apache-2.0 on npm; the MIT-0 licence covers only this instructions text.
+The additional `syncky-agent-clawhub-light.tar.gz` is for ClawHub publication only and contains only [the ClawHub instructions](agent/clawhub/SKILL.md), unpacked at `clawhub-light/syncky/SKILL.md`. They are a short bootstrap published as `@syncky/syncky` (`openclaw skills install @syncky/syncky`): they run the agent pinned to the release version with `npx -y @syncky/agent@<version>` (Node.js ≥22.15 and npm, network access on first use), point setup to the saved skill's Pairing and receiving recipe and treat the agent's `skill` command as the authoritative rules. The agent package is Apache-2.0 on npm; the MIT-0 licence covers only this instructions text.
 
 MCPB is the alternative: download `syncky-health.mcpb`, its `.sha256` sidecar and `SHA256SUMS` from the matching [GitHub release](https://github.com/syncky/syncky-open/releases), check the digest and import the bundle into a compatible client. Node ≥22.15 is still required. A checksum detects damage; it does not authenticate a compromised release. The same release also carries the standalone bundle and its sidecar.
 
@@ -140,9 +142,11 @@ node --test test/*.test.mjs
 
 The helper computes the actual MCPB SHA-256 and requires agreement with its sidecar and checksum list. The tag workflow builds, tests and prepares the release with read-only repository permissions, then uploads the prepared directory as an artifact. A separate publish job with OIDC and release-write permissions downloads it, rechecks versions, manifests, package metadata, inventories and hashes using `release.mjs`, publishes the tested tarball with npm OIDC/provenance and attaches the verified assets. The read-only build job also runs `npm ci`, `npm test` and `npm run build:worker` in `examples/own-server` before preparing or uploading release assets. Only the build job runs agent/template dependencies and the packed runtime selftest; the publish job neither installs those dependencies nor executes their runtime code. The own-server template remains source in the tag, without a separate npm or Registry package or release asset. An empty successful npm version lookup means the version is unpublished; lookup failures remain errors. The build job validates the generated `server.json` with a pinned, checksum-verified `mcp-publisher`. After npm publication and the GitHub release, the publish job publishes that generated file to the MCP Registry through GitHub OIDC without a stored token, skipping a version the Registry already has.
 
+A push to the `next` branch runs the same build and own-server jobs, then a `publish-next` job behind the same `release` deployment gate, with OIDC and read-only repository permissions. It publishes the tested tarball to the npm `next` dist-tag only: it refuses a version npm already has, checks that `latest` did not move, and creates no GitHub release or MCP Registry entry. When that version is later tagged, the publish job finds it on npm, requires its integrity to match the tagged tarball and, when the version is newer than the current `latest`, moves `latest` to it with `npm dist-tag add`; an older tag leaves the dist-tags alone. Once a version is on `next`, any change to the agent package therefore needs a version bump before the tag.
+
 The Registry schema `2025-12-11` and package fields were used for the manual publication of version `0.1.1`. MCPB format `0.3` is a compatibility assumption; local ZIP/manifest/runtime tests do not prove Claude Desktop acceptance. Only the generated release `server.json` is published to the Registry.
 
-`@syncky/agent` is published on npm; later versions are published only by the tag workflow through npm trusted publishing (OIDC) with provenance and no stored token. The owner must keep npm trusted publishing bound to `syncky/syncky-open` / `release.yml`, with no token bootstrap. Actual desktop-client verification and extension/plugin client acceptance remain owner checks.
+`@syncky/agent` is published on npm; later versions are published only by `release.yml` (a version tag to `latest`, the `next` branch to `next`) through npm trusted publishing (OIDC) with provenance and no stored token. The owner must keep npm trusted publishing bound to `syncky/syncky-open` / `release.yml` and its `release` deployment gate, allowing both `npm publish` and `npm dist-tag` from that workflow, with no token bootstrap. Actual desktop-client verification and extension/plugin client acceptance remain owner checks.
 
 This repository holds everything a developer needs to build the other end:
 

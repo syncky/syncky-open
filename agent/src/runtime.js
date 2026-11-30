@@ -66,7 +66,9 @@ export function localStatus(home, updater, at = Date.now()) {
   if (Number(transport.commands_retry_at) > 0) sendLanes.data = Math.max(sendLanes.data ?? 0, Number(transport.commands_retry_at));
   const members = Object.values(state.members).map(m => ({ member_id: m.member_id, role: m.role, name: deviceName(m.name ?? m.device_name),
     state: m.state, fingerprint: m.fingerprint ?? null, confirmation_method: m.confirmation_method ?? null,
-    code_check: Boolean(m.pair_proof) || m.proof_invalidated === true, pairing_id: m.pairing_id ?? null, scope: m.scope ?? null, unpair_reason: m.unpair_reason ?? null,
+    code_check: Boolean(m.pair_proof) || m.proof_invalidated === true || (m.state === 'joined' && Boolean(state.pairings[m.pairing_id]?.pick_answer)),
+    pairing_id: m.pairing_id ?? null, scope: m.scope ?? null, unpair_reason: m.unpair_reason ?? null,
+    ...(m.pick_failed && { pick_failed: true }),
     ...(m.scope_release && { scope_release: scopeReleaseView(m, entries) }),
     ...(Object.hasOwn(state.pairings, m.pairing_id) && state.pairings[m.pairing_id]?.requested_scope && { pairing_access: pairingAccessView(state.pairings[m.pairing_id]) }) }));
   const responseWaits = transport.response_waits === undefined ? {} : { response_waits: Object.values(transport.response_waits).map(w => responseWaitView(w, at)) };

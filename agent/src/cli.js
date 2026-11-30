@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { spawn as nodeSpawn } from 'node:child_process';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agentErrorCode, errorHint } from './error-guidance.js';
 import { LocalStateError, POLL_INTERVAL_MIN_S, agentHome, errorDetail, resolveConfig } from './config.js';
@@ -9,13 +9,14 @@ import { createRuntime, readSkill, validateSend, AGENT_VERSION, INBOX_MAX_LIMIT 
 import { createSkillUpdater } from './skill-update.js';
 import { registerAgent } from './register.js';
 import { createPairingService, readPairingFile } from './pairing.js';
+import { hermesImageDirectory, isInsideDirectory } from './pair-qr.js';
 import { pairOutput } from './pair-output.js';
 import { readHomeState } from './home-state.js';
 import { loadSecrets } from './secrets.js';
 import { runMcp } from './mcp.js';
 import { runSelftest } from './selftest.js';
 import { protocolDir } from './protocol-files.js';
-import { RelayError } from './relay-client.js';
+import { DEFAULT_TIMEOUT_MS, RelayError } from './relay-client.js';
 import { isMemberId, isPairingId } from './ids.js';
 import { isPairUriName } from './pair-uri.js';
 import { abortableSleep } from './transport-time.js';
@@ -32,7 +33,7 @@ const PAIR_WAITER_GRACE_MS = 60000;
 const PAIR_WAITER_COLLECTION_MS = 30 * 60_000;
 const CLI_ENTRY = fileURLToPath(typeof __SYNCKY_AGENT_BUNDLE__ === 'undefined'
   ? new URL('../bin/syncky-agent.js', import.meta.url) : import.meta.url);
-export function generalHelp() { return `usage: syncky-agent <command> [options]\n\n${Object.values(commands).map(c => '  ' + c.usage).join('\n')}\n\nGlobal: --home <dir> --relay <url> --url-scheme <scheme> --log-level <level> --help\n--url-scheme selects the HTTPS pairing site: syncky uses syncky.app, syncky-<label> uses <label>.syncky.app; on a syncky.app relay the label must match relay-<label>, otherwise invalid_url_scheme. The app accepts a labelled site only with its matching relay; for other relays use syncky or leave it unset.\nJSON output: --json (send instead requires --json <file|-> as input).\nExit: 0 success, 1 usage, 2 relay, 3 invalid_token, 4 local state.\n`; }
+export function generalHelp() { return `usage: syncky-agent <command> [options]\n\n${Object.values(commands).map(c => '  ' + c.usage).join('\n')}\n\nGlobal: --home <dir> --relay <url> --url-scheme <scheme> --log-level <level> --help\n--url-scheme selects the HTTPS pairing site: syncky uses syncky.app, syncky-<label> uses <label>.syncky.app; on a syncky.app relay the label must match relay-<label>, otherwise invalid_url_scheme. The app accepts a labelled site only with its matching relay; for other relays use syncky or add no scheme setting. Keep any scheme setting that is already set.\nJSON output: --json (send instead requires --json <file|-> as input).\nExit: 0 success, 1 usage, 2 relay, 3 invalid_token, 4 local state.\n`; }
 export function commandHelp(command) { return `usage: syncky-agent ${commands[command]?.usage ?? '<command>'}\n${commands[command]?.details ? '\n' + commands[command].details + '\n' : ''}`; }
 export function parseArgs(argv) {
   const command = argv.find((arg, i) => !arg.startsWith('-') && (i === 0 || !['--home','--relay','--url-scheme','--log-level'].includes(argv[i - 1])));
@@ -46,6 +47,12 @@ export function parseArgs(argv) {
       const [name, ...tail] = arg.slice(2).split('='), type = types[name];
       if (!type) throw new UsageError('unknown option');
       if (type === 'boolean') { if (tail.length) throw new UsageError('boolean option takes no value'); flags[name] = true; }
+      else if (type === 'optional-string') {
+        const next = argv[i + 1];
+        const value = tail.length ? tail.join('=') : next !== undefined && !next.startsWith('-') && (found || next !== command) ? argv[++i] : true;
+        if (value === '') throw new UsageError('option needs a value');
+        flags[name] = value;
+      }
       else { const value = tail.length ? tail.join('=') : argv[++i]; if (value === undefined || value.startsWith('--')) throw new UsageError('option needs a value'); flags[name] = value; }
     } else if (!found && arg === command) found = true;
     else if (arg.startsWith('-') && arg !== '-') throw new UsageError('unknown option');
@@ -152,8 +159,18 @@ async function waitPair(runtime, pairing, started, { timeout = 900, signal, slee
     }
     return reason ?? 'stopped';
   }
+  function pendingRemoval(state = readHomeState(runtime.home)) {
+    const row = state.pairings[started.pairing_id];
+    if (row?.pick_result !== 'wrong') return false;
+    const failed = state.members[row.member_id];
+    if (failed?.state !== 'joined') throw new LocalStateError('pair_pick_wrong', errorHint('pair_pick_wrong'));
+    outcome ??= { status: 'completed', member: { member_id: failed.member_id } };
+    return true;
+  }
   function confirmation() {
-    const state = readHomeState(runtime.home), member = state.members[outcome.member.member_id], row = state.pairings[started.pairing_id];
+    const state = readHomeState(runtime.home), row = state.pairings[started.pairing_id];
+    if (pendingRemoval(state) || !outcome) return;
+    const member = state.members[outcome.member.member_id];
     if (member?.role !== 'device' || member.pairing_id !== started.pairing_id || row?.status !== 'completed' || row.member_id !== member.member_id
       || (row.public_key !== undefined && row.public_key !== member.public_key) || member.unpair_reason != null
       || [true, '1'].includes(state.transport.hub_revoked) || [true, '1'].includes(state.transport.hub_deleted)) throw new LocalStateError('invalid_transition','phone binding is no longer current');
@@ -164,6 +181,24 @@ async function waitPair(runtime, pairing, started, { timeout = 900, signal, slee
   const withAccess = (confirmed, row, ended = false) => row?.requested_scope
     ? { ...confirmed, member: { ...confirmed.member, pairing_access: pairingAccessView(row, { ended }) } } : confirmed;
   try {
+    if (started.version === 3) {
+      const state = await retryHomeLock(() => readHomeState(runtime.home));
+      const row = state.pairings[started.pairing_id];
+      pendingRemoval(state);
+      if (!retryRelayErrors && now().getTime() >= until() && state.members[row?.member_id]?.state === 'confirmed') {
+        const result = await pairing.refreshPairing(started.pairing_id, { signal, deadline: until() });
+        if (result.status === 'completed') {
+          outcome = result;
+          if (confirmation()) {
+            await runtime.inbound.releaseHeld({ signal, deadline: now().getTime() + DEFAULT_TIMEOUT_MS });
+            await runtime.outbox.flush({ signal });
+            const completed = confirmation();
+            if (!completed) throw new LocalStateError('invalid_transition', 'phone is no longer confirmed');
+            return completed;
+          }
+        }
+      }
+    }
     while (now().getTime() < (end = until())) {
       signal?.throwIfAborted();
       if (isCurrent && !await retryHomeLock(isCurrent)) return;
@@ -180,10 +215,14 @@ async function waitPair(runtime, pairing, started, { timeout = 900, signal, slee
           if (isCurrent && !await retryHomeLock(isCurrent)) return;
           let row = readHomeState(runtime.home).pairings[started.pairing_id];
           const confirmed = confirmation();
-          if (!confirmed && (started.version === 1 || (!retryRelayErrors && Date.parse(started.expires_at) <= now().getTime()))) return outcome;
+          if (!confirmed && (started.version === 1 || (started.version === 2 && !retryRelayErrors && Date.parse(started.expires_at) <= now().getTime()))) return outcome;
           if (!confirmed || row?.access?.state === 'awaiting') {
             const cycle = await runtime.poller.once({ signal, deadline: until(), operator: false, ...(connection && { hints }) });
             if (cycle?.reason === 'retry_after') connection?.deferRetriesUntil(cycle.next_poll_at);
+            if (cycle?.deferred && started.version === 3 && pendingRemoval()) {
+              delayMs = Math.max(delayMs, cycle.next_poll_at - now().getTime());
+              interruptible = false;
+            }
           }
           if (confirmation()) {
             await runtime.inbound.releaseHeld({ signal, deadline: until() });
@@ -221,16 +260,24 @@ async function waitPair(runtime, pairing, started, { timeout = 900, signal, slee
       } catch (err) {
         if (!signal?.aborted && now().getTime() >= until()) break;
         const recoverable = err.status === 0 || err.status === 429 || err.status >= 500 || err.name === 'AbortError' || ['network_error', 'timeout'].includes(err.code);
-        if (signal?.aborted || (err.code !== 'home_locked' && err.status !== 429 && !(retryRelayErrors && recoverable))) throw err;
+        const removing = !signal?.aborted && started.version === 3 && await retryHomeLock(() => pendingRemoval());
+        const retry = recoverable && (retryRelayErrors || removing);
+        if (signal?.aborted || (err.code !== 'home_locked' && err.status !== 429 && !retry)) throw err;
         interruptible = false;
-        if (retryRelayErrors && recoverable) delayMs = Math.min(30000, 1000 * 2 ** Math.min(++failures, 5));
-        if ((err.status === 429 || (retryRelayErrors && recoverable)) && Number.isFinite(err.retryAfterS) && err.retryAfterS >= 0) {
+        if (retry) delayMs = Math.min(30000, 1000 * 2 ** Math.min(++failures, 5));
+        if ((err.status === 429 || retry) && Number.isFinite(err.retryAfterS) && err.retryAfterS >= 0) {
           delayMs = Math.max(1000, err.retryAfterS * 1000);
           connection?.deferRetriesUntil(now().getTime() + delayMs);
         }
       }
       if (interruptible && connection?.healthy) delayMs = 30000;
       await pause(Math.min(delayMs, Math.max(0, (end = until()) - now().getTime())), interruptible);
+    }
+    if (started.version === 3 && await retryHomeLock(() => pendingRemoval())) {
+      const removalDeadline = now().getTime() + DEFAULT_TIMEOUT_MS;
+      await runtime.inbound.removeFailedPicks({ signal, deadline: removalDeadline }).catch(() => {});
+      await retryHomeLock(() => pendingRemoval());
+      throw new LocalStateError('pair_pick_wrong', errorHint('pair_pick_wrong', 'removal_pending'), { detail: 'removal_pending' });
     }
     if (outcome && ((!retryRelayErrors && completedResult) || confirmationReceipt(runtime, outcome.member.member_id)?.state === 'sent') && confirmation()) {
       await retryHomeLock(() => pairing.currentPairing({ includeCompleted: true, includeExpired: true }));
@@ -260,8 +307,8 @@ function pairingErrorHint(error, { command, home, id }) {
   try {
     const member = readHomeState(home).members[id];
     if (member?.role !== 'device') return;
-    if (forget && ['joined', 'confirmed'].includes(member.state)) return 'Run syncky revoke <member_id> to remove the phone on the relay first, then retry forget.';
-    if (reject && member.state === 'rejected') return 'The phone is already rejected locally. Run syncky revoke <member_id> after the relay is reachable or the token is fixed to finish relay revocation. After invalid_token, stop and tell the owner.';
+    if (forget && ['joined', 'confirmed'].includes(member.state)) return 'Run revoke <member_id> with the same runner to remove the phone on the relay first, then retry forget.';
+    if (reject && member.state === 'rejected') return 'The phone is already rejected locally. Run revoke <member_id> with the same runner after the relay is reachable or the token is fixed to finish relay revocation. After invalid_token, stop and tell the owner.';
   } catch {}
 }
 export async function main(argv, { env = process.env, stdout = process.stdout, stderr = process.stderr, stdin = process.stdin, fetch = globalThis.fetch, WebSocket, now = () => new Date(), sleep, random, signal, spawn = nodeSpawn, createPoller, timers = globalThis } = {}) {
@@ -275,6 +322,8 @@ export async function main(argv, { env = process.env, stdout = process.stdout, s
     if (!spec) throw new UsageError('unknown command');
     if (positionals.length > (spec.max ?? 0)) throw new UsageError('unexpected argument');
     if (flags.help) { print(commandHelp(command)); return 0; }
+    if (flags.v1 && flags.v2) throw new UsageError('--v1 and --v2 cannot be combined');
+    if (flags['show-qr'] && (flags.v1 || flags.v2 || flags.read !== undefined || flags.write !== undefined)) throw new UsageError('--show-qr cannot change pairing version or scope');
     const level = flags['log-level'] ?? env.SYNCKY_LOG_LEVEL ?? 'info';
     if (!Object.hasOwn(LEVELS, level)) throw new UsageError('unknown log level');
     const logger = createLogger({ level, sink: line => stderr.write(line + '\n'), name: 'syncky-agent' });
@@ -334,7 +383,7 @@ export async function main(argv, { env = process.env, stdout = process.stdout, s
     if (command === 'pair-waiter') {
       const current = () => pairing.currentPairing({ includeCompleted: true, graceMs: PAIR_WAITER_GRACE_MS });
       const started = await retryHomeLock(current);
-      if (!started || started.pairing_id !== positionals[0] || started.version !== 2) return 0;
+      if (!started || started.pairing_id !== positionals[0] || ![2, 3].includes(started.version)) return 0;
       const isCurrent = () => {
         if (receiverLockHeld(home)) return false;
         if (current()?.pairing_id !== started.pairing_id) return false;
@@ -345,7 +394,8 @@ export async function main(argv, { env = process.env, stdout = process.stdout, s
         }
         return !member || (member.state === 'joined' && !member.proof_invalidated);
       };
-      const deadline = Date.parse(started.expires_at) + PAIR_WAITER_GRACE_MS, controller = new AbortController();
+      const deadline = Date.parse(started.expires_at) + (started.version === 3 ? PAIRING_REPLY_MS : PAIR_WAITER_GRACE_MS);
+      const controller = new AbortController();
       const scoped = Boolean(readHomeState(home).pairings[started.pairing_id]?.requested_scope);
       const deadlineOf = () => {
         const access = readHomeState(home).pairings[started.pairing_id]?.access;
@@ -387,17 +437,30 @@ export async function main(argv, { env = process.env, stdout = process.stdout, s
       } catch (error) { hint = pairingErrorHint(error, { command, home, id }); throw error; }
       return 0;
     }
-    if (flags['show-qr'] && (flags.v1 || flags.read !== undefined || flags.write !== undefined)) throw new UsageError('--show-qr cannot change pairing version or scope');
-    const images = { qrPng: flags['qr-png'], qrSvg: flags['qr-svg'] };
-    const started = command === 'pair' ? flags['show-qr'] ? await retryHomeLock(() => pairing.showPairing(images)) : await pairing.startPairing({ ...images, v1: flags.v1,
+    if (typeof flags['qr-png'] === 'string') {
+      if (flags.v1 || flags.v2) throw new UsageError('a QR PNG path is only for default pairing links');
+      if (!isAbsolute(flags['qr-png']) || isInsideDirectory(home, flags['qr-png'])) throw new UsageError('a QR PNG path must be absolute and outside the agent home');
+    }
+    if (flags['qr-png'] !== undefined && flags['no-qr-png']) throw new UsageError('--qr-png and --no-qr-png cannot be combined');
+    const hostQrDirectory = command === 'pair' && flags['qr-png'] === undefined && !flags['no-qr-png'] && !flags.v1 && !flags.v2 ? hermesImageDirectory(env, home) : null;
+    const images = { qrPng: flags['qr-png'], qrSvg: flags['qr-svg'], hostQrDirectory };
+    const started = command === 'pair' ? flags['show-qr'] ? await retryHomeLock(() => pairing.showPairing(images)) : await pairing.startPairing({ ...images, v1: flags.v1, v2: flags.v2,
       ...(flags.read !== undefined && { read: flags.read.split(',') }), ...(flags.write !== undefined && { write: flags.write.split(',') }) }) : await retryHomeLock(() => pairing.currentPairing({ includeCompleted: true }));
     if (!started) throw new LocalStateError('pairing_expired','no pending pairing');
-    if (command === 'pair') print(pairOutput(started, { json: flags.json, noQr: flags['no-qr'] }));
+    if (command === 'pair') print(pairOutput(started, { json: flags.json, noQr: flags['no-qr'],
+      pngRequested: typeof flags['qr-png'] === 'string',
+      media: hostQrDirectory !== null && started.qr_png === join(hostQrDirectory, `${started.pairing_id}.png`) }));
     if (command === 'pair' && !flags.wait) {
-      if (!flags['show-qr'] && started.version === 2) spawnPairWaiter(home, started.pairing_id, { spawn, env, logger, flags });
+      if (!flags['show-qr'] && [2, 3].includes(started.version)) spawnPairWaiter(home, started.pairing_id, { spawn, env, logger, flags });
       return 0;
     }
-    try { json(await waitPair(runtime, pairing, started, { timeout: flags.timeout === undefined ? 900 : integer(flags.timeout, 1, 86400), now, sleep, signal })); }
+    try {
+      const timeout = flags.timeout === undefined ? undefined : integer(flags.timeout, 1, 86400);
+      const deadline = started.version === 3
+        ? Math.min(Date.parse(started.expires_at) + PAIRING_REPLY_MS, timeout === undefined ? Infinity : now().getTime() + timeout * 1000)
+        : undefined;
+      json(await waitPair(runtime, pairing, started, { timeout, deadline, now, sleep, signal }));
+    }
     finally { await retryHomeLock(() => pairing.currentPairing({ includeCompleted: true, includeExpired: true })); }
     return 0;
   } catch (error) {

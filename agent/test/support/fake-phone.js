@@ -3,11 +3,12 @@ import { createHash } from "node:crypto";
 import { loadJson } from "../../src/protocol-files.js";
 import { createValidator } from "./validator.js";
 import { generateKeyPair } from "../../src/crypto.js";
-import { b64uDecode, b64uEncode, constantTimeEqual, formatTimestamp, utf8, utf8Decode } from "../../src/encoding.js";
+import { b64uDecode, b64uEncode, constantTimeEqual, formatTimestamp, isB64u, utf8, utf8Decode } from "../../src/encoding.js";
 import { openEnvelope, sealEnvelope, serializeEnvelope } from "./envelope.js";
 import { fingerprint as computeFingerprint } from "../../src/fingerprint.js";
 import { pairProof as computePairProof } from "../../src/pair-code.js";
-import { parsePairUri } from "../../src/pair-uri.js";
+import { isShortName, linkFingerprint } from "../../src/pair-link.js";
+import { buildPairUri, parsePairUri } from "../../src/pair-uri.js";
 import { createThinTransport, parseRawInner } from "../../src/thin-transport.js";
 
 export const MAX_INNER_BYTES = 180000;
@@ -143,14 +144,28 @@ export function createFakePhone({
   const agentKey = () => b64uDecode(phone.agentPublicKey, { length: 32 });
 
   phone.pair = async (uri, { includePairingScope = false } = {}) => {
-    const parsed = parsePairUri(uri, { allowInsecureRelay });
+    let parsed = parsePairUri(uri, { allowInsecureRelay });
+    if (parsed.value?.short) {
+      const { site, fingerprint } = parsed.value;
+      phone.relayBase = relayUrl ?? (site === "syncky.app" ? "https://relay.syncky.app" : `https://relay-${site}`);
+      const record = await call("GET", `/v1/pair-links/${fingerprint}`);
+      const { agent_public_key: agentPublicKey, hub_id: hubId, pairing_id: pairingId, agent_name: agentName, salt } = record ?? {};
+      const binding = { agentPublicKey, hubId, pairingId, agentName };
+      try {
+        if (!isShortName(agentName) || !isB64u(salt, { length: 16 }) || linkFingerprint({ ...binding, salt }) !== fingerprint) throw new Error();
+        parsed = parsePairUri(buildPairUri({ ...binding, relayBase: phone.relayBase }), { allowInsecureRelay });
+      } catch {
+        throw new FakePhoneError("pairing_link_mismatch", "short link record does not match");
+      }
+    }
     if (!parsed.ok) throw new FakePhoneError(parsed.code, `bad pairing URI: ${parsed.code}${parsed.param ? ` (${parsed.param})` : ""}`);
-    const { relayBase, hubId, pairingToken, agentPublicKey } = parsed.value;
+    const { relayBase, hubId, pairingId, pairingToken, agentPublicKey } = parsed.value;
     phone.relayBase = relayUrl ?? relayBase;
     phone.keys = await generateKeyPair();
     phone.publicKey = b64uEncode(phone.keys.publicKey);
     const res = await call("POST", "/v1/pair", {
-      body: { hub_id: hubId, pairing_token: pairingToken, public_key: phone.publicKey, device_name: name, ...(includePairingScope && { include_pairing_scope: true }) },
+      body: { hub_id: hubId, ...(pairingId ? { pairing_id: pairingId } : { pairing_token: pairingToken }),
+        public_key: phone.publicKey, device_name: name, ...(includePairingScope && { include_pairing_scope: true }) },
     });
     phone.hubId = res.hub_id;
     phone.memberId = res.member_id;
@@ -184,6 +199,7 @@ export function createFakePhone({
 
   phone.sendPairProof = async ({ proof, ...options } = {}) =>
     phone.sendControl({ type: "pair_proof", proof: proof ?? phone.pairProof() }, options);
+  phone.sendPairPick = async (choice, options) => phone.sendControl({ type: "pair_pick", choice }, options);
 
   phone.seal = async (plaintext, { kind = "data", msgId } = {}) => {
     requirePaired();

@@ -21,7 +21,7 @@ test('waiter loads and registers pairing credentials and keeps its log free of U
   assert.equal((await runCli(['--home', tmp.home, 'init', '--name', 'Lab', '--relay', relay.url], { env: { SYNCKY_INVITE: 'waiter-log-fixture' } })).code, 0);
   const runtime = createRuntime({ home: tmp.home, env: {} });
   const pairing = createPairingService({ home: tmp.home, relay: runtime.relay, publicKey: loadSecrets(tmp.home).public_key, agentName: 'Lab' });
-  const started = await pairing.startPairing();
+  const started = await pairing.startPairing({ v2: true });
   clearRegisteredSecrets();
   const pending = readPairingFile(tmp.home);
   for (const secret of [pending.pair_secret, pending.pairing_token]) assert.ok(redact(secret) === '[redacted]', 'loaded pairing credential was not registered');
@@ -50,7 +50,7 @@ test('credentials, CEKs, all Health kinds and inner bodies stay out of logs/stat
   let at = Date.now(); const now = () => new Date(at);
   const runtime = createRuntime({ home:tmp.home, env:{}, now, logger:createLogger({ level:'debug', sink:s => logs.push(s) }) });
   const pairing = createPairingService({ home:tmp.home, relay:runtime.relay, publicKey:secrets.public_key, agentName:'Lab', now });
-  const pair = await pairing.startPairing();
+  const pair = await pairing.startPairing({ v2: true });
   const phone = createFakePhone({ relayUrl:relay.url, random:n => { const bytes = crypto.getRandomValues(new Uint8Array(n)); if (n === 32) ceks.push(bytes); return bytes; } });
   await phone.pair(pair.uri); await pairing.refreshPairing(pair.pairing_id);
   const samples = loadVectors('series-parts').cases.flatMap(c => c.parts);

@@ -5020,6 +5020,36 @@
       "expect": "invalid"
     },
     {
+      "name": "system_pair_pick",
+      "json": "{\"v\":1,\"type\":\"pair_pick\",\"choice\":\"057\"}",
+      "kind": "control",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "pair_pick",
+        "choice": "057"
+      },
+      "dropped": []
+    },
+    {
+      "name": "system_pair_pick_two_digits",
+      "json": "{\"v\":1,\"type\":\"pair_pick\",\"choice\":\"57\"}",
+      "kind": "control",
+      "expect": "invalid"
+    },
+    {
+      "name": "system_pair_pick_missing_choice",
+      "json": "{\"v\":1,\"type\":\"pair_pick\"}",
+      "kind": "control",
+      "expect": "invalid"
+    },
+    {
+      "name": "system_pair_pick_extra_key",
+      "json": "{\"v\":1,\"type\":\"pair_pick\",\"choice\":\"057\",\"extra\":true}",
+      "kind": "control",
+      "expect": "invalid"
+    },
+    {
       "name": "diagnostics_six_accepted_wakes",
       "json": "{\"app\":{\"build\":\"1\",\"channel\":\"release\",\"os\":\"26.0\",\"version\":\"1.0\"},\"archive_ref\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"checks\":{\"checked_at\":\"2026-11-03T12:00:00Z\",\"findings\":[],\"relay_state\":\"missing\"},\"connections\":[],\"events\":[],\"generated_at\":\"2026-11-03T12:00:00Z\",\"ledger_counts\":{\"status\":\"unavailable\"},\"pairing\":{\"status\":\"unavailable\"},\"relay_summary\":{\"agent_activity\":[],\"as_of\":\"2026-11-03T12:00:00Z\",\"history_since\":\"2026-11-01T12:00:00Z\",\"http_status\":null,\"is_stale\":false,\"local_last_relay_exchange_at\":null,\"local_last_run_as_of\":\"2026-11-03T12:00:00Z\",\"local_last_run_at\":null,\"local_last_run_source\":\"unknown\",\"pending\":null,\"phone_last_contact_at\":\"2026-11-03T10:00:00Z\",\"phone_last_contact_source\":\"relay_push_tokens\",\"push_sends\":[{\"kind\":\"sync_wake\",\"sent_at\":\"2026-11-03T11:00:00Z\",\"apns_status\":200,\"outcome\":\"response\"},{\"kind\":\"sync_wake\",\"sent_at\":\"2026-11-03T11:01:00Z\",\"apns_status\":200,\"outcome\":\"response\"},{\"kind\":\"sync_wake\",\"sent_at\":\"2026-11-03T11:02:00Z\",\"apns_status\":200,\"outcome\":\"response\"},{\"kind\":\"sync_wake\",\"sent_at\":\"2026-11-03T11:03:00Z\",\"apns_status\":200,\"outcome\":\"response\"},{\"kind\":\"sync_wake\",\"sent_at\":\"2026-11-03T11:04:00Z\",\"apns_status\":200,\"outcome\":\"response\"},{\"kind\":\"unlock_to_apply\",\"sent_at\":\"2026-11-03T11:05:00Z\",\"apns_status\":200,\"outcome\":\"response\"}],\"reason\":null,\"status\":\"available\"},\"request_ref\":null,\"truncation\":{\"archive_events\":0,\"archive_expired\":0,\"available_history_start\":\"2026-11-03T12:00:00Z\",\"connections\":0,\"findings\":0,\"history_status\":\"available\",\"push_sends\":0,\"store_evicted\":0,\"store_expired\":0},\"type\":\"diagnostics\",\"v\":1,\"window_end\":\"2026-11-03T12:00:00Z\",\"window_start\":\"2026-11-01T12:00:00Z\"}",
       "expect": "ok",

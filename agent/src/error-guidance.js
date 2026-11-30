@@ -5,6 +5,7 @@ export const ACCESS_RELAY_HINT = 'This relay rejected the larger access request.
 export const LARGE_ACCESS_ACCEPTED_NOTICE = 'Syncky 0.1.5 drops access requests above 4096 bytes. Update Syncky on the phone or choose Health data on the phone.';
 export const LARGE_ACCESS_EXPIRED_NOTICE = 'No access reply arrived before the request expired. Check that Syncky is updated and the phone is online. On Syncky 0.1.5, choose Health data on the phone or send a smaller request that fits 4096 bytes.';
 export const V1_ACCESS_EXPIRED_NOTICE = 'No access reply arrived before the request sent after fingerprint confirmation expired. Check Syncky on the phone. Ask for explicit owner approval before sending another access request.';
+const PAIR_PICK_WRONG_HINT = "The code picked on the iPhone did not match, came too late, or was for a replaced link";
 
 export const ERROR_GUIDANCE = Object.freeze({
   "inbox_seen_limit": "This sender exceeded the replay protection capacity. Retain local history and leave delivery unACKed; retry after older IDs leave the protected window.",
@@ -24,17 +25,17 @@ export const ERROR_GUIDANCE = Object.freeze({
   "forbidden": "This identity is not permitted to perform the relay operation. Check its role and membership with the owner before retrying.",
   "held_overflow": "The bounded unconfirmed ciphertext store overflowed. Ask the owner to complete trust verification and check for missing data afterward.",
   "held_unconfirmed": "Ciphertext is held because sender trust is unconfirmed. Complete the owner’s code or fingerprint check before reading it.",
-  "home_locked": "A writer or receiver lease is busy, or a protected file keeps changing. Let the active operation finish; do not remove a live lock.",
+  "home_locked": "A writer or receiver lease is busy, or a protected file keeps changing. While a receiver runs, read the inbox directly and use `receive --once` only in on-request mode with no receiver running. Let other active operations finish and keep live locks in place.",
   "hpke_open_failed": "The wrapped message key could not be authenticated or opened. Stop processing this message and check the sender and local key binding.",
   "hub_full": "The hub has reached its member limit. Ask the owner to review existing connections before pairing another member.",
   "hub_suspended": "The relay suspended the hub under its plan policy. Ask the owner to check the subscription in the app before retrying.",
   "hub_unpaid": "The hub has no active relay entitlement. Ask the owner to check the subscription in the app.",
-  "insecure_permissions": "The private home has unsafe permissions or file ownership. Have the owner restore private directories (0700) and files (0600); never share the home.",
+  "insecure_permissions": "The private home has unsafe permissions or file ownership. Inspect the selected home locally. Correct permissions only on identified agent-owned directories (0700) and regular files (0600). Refer links, foreign ownership or an unidentified problem to the owner. Never share the home.",
   "internal_error": "The relay encountered an internal failure. Retain queued sends and check relay availability before retrying other operations.",
   "invalid_arguments": "Command or tool arguments are invalid. Check the command help or MCP input schema and correct them.",
   "invalid_assertion": "The phone’s App Attest assertion was refused. Follow the app’s explicit unpair and new-pairing recovery; do not loop assertion retries or reset keys.",
   "invalid_attestation": "The phone’s App Attest registration was refused. Ask the owner to check the app’s pairing error before trying a new pairing.",
-  "invalid_config": "Local configuration is invalid. Keep the initialized config.json relay origin; use matching HTTP(S) overrides without credentials, paths, queries or fragments. Retain local data.",
+  "invalid_config": "If the configured relay differs from this home's saved relay, keep both settings. Stop and tell the owner which relay the home saved and which setting names another relay. For another configuration error, keep the home. If the error names a setting, check it. If it does not, report the error to the owner before changing any setting.",
   "invalid_envelope": "The relay rejected the encrypted envelope shape or metadata. Check the agent transport version and envelope limits before another send.",
   "invalid_input": "Local input is invalid. Check the command format, matching JSON type and any safe validation detail before retrying.",
   "registration_refused": "The relay refused registration. Tell the owner and stop; do not retry.",
@@ -45,7 +46,7 @@ export const ERROR_GUIDANCE = Object.freeze({
   "invalid_state": "Local state conflicts with this operation or message. Stop and inspect safe status metadata before retrying; retain the home.",
   "invalid_token": "The relay refused this identity. Stop and tell the owner; retain local history and never automatically register again.",
   "invalid_transition": "The member state does not allow this operation. Check status and obtain owner approval for any trust change.",
-  "invalid_url_scheme": "The URL scheme setting is unsupported or does not match the relay. On a syncky.app relay, a labelled scheme must match that relay's label. Check --url-scheme, SYNCKY_URL_SCHEME and saved url_scheme. Set --url-scheme syncky to select https://syncky.app/pair, or clear all explicit scheme settings to use the inferred HTTPS site. Relay trust requirements still apply.",
+  "invalid_url_scheme": "The URL scheme setting is unsupported or does not match the relay. On a syncky.app relay, a labelled scheme must match that relay's label. Check --url-scheme, SYNCKY_URL_SCHEME and saved url_scheme. Keep any explicit scheme setting already set and tell the owner if it conflicts with the relay. When there is no explicit scheme setting, add none to use the inferred HTTPS site, or select `syncky` for https://syncky.app/pair. Relay trust requirements still apply.",
   "key_conflict": "A known member was presented with a different public key. Stop and check the binding with the owner; never inherit the old trust.",
   "key_mismatch": "The stored identity and private key do not match. Stop and have the owner restore the matching private home files.",
   "local_error": "An unclassified local operation failed. Retain the home and report the safe code and operation to the owner; keep private files and error text out of logs.",
@@ -59,16 +60,18 @@ export const ERROR_GUIDANCE = Object.freeze({
   "network_error": "The relay could not be reached. Check connectivity and relay availability; retain existing queued sends.",
   "not_a_recipient": "This identity is not an envelope recipient. Do not decrypt or apply it; check recipient routing and the home identity.",
   "not_found": "The requested relay resource does not exist. Check the selected resource and current membership with the owner.",
-  "not_initialized": "This home has no initialized identity. Check --home; initialize a new private home only with owner intent.",
+  "not_initialized": "This home has no initialized identity. Check the selected home. During onboarding, run `init` with the same runner for a fresh home. Never initialize over existing files.",
   "pair_proof_invalid": "Pairing proof verification failed and data remains held. Ask the owner to compare the phone fingerprint; never bypass trust checks.",
-  "pairing_expired": "The pending pairing link or confirmation window expired. Check status and start a new pairing only with owner approval.",
-  "pairing_not_found": "The relay cannot find this pairing or its hub. Check the pairing with the owner before starting again.",
+  "pairing_public_unsupported": "This relay does not support public pairing links. Tell the owner. Use the deprecated `pair --v2` with the same runner only if the owner approves that compatibility flow.",
+  "pair_pick_wrong": `${PAIR_PICK_WRONG_HINT}, so that phone was removed. Run \`pair\` again with the same runner and show the new QR, link, code and expiry.`,
+  "pairing_expired": "The pending pairing link or confirmation window expired. Check `status --json` and continue with this pairing if it shows the phone as `confirmed`. Otherwise, keep the receiver running until the pairing window ends. For a joined member (`code_check: true`), the window ends 15 minutes after the printed expiry. If no phone has joined, it ends at the printed expiry. After the window ends, replace a link that has expired or that the relay no longer knows in the same home if onboarding is still active. Use the saved skill for the pairing reply. A wait timeout alone is insufficient reason to replace a link.",
+  "pairing_not_found": "The relay cannot find this pairing or its hub. Check `status --json` and continue with this pairing if it shows the phone as `confirmed`. Otherwise, keep the receiver running until the pairing window ends. For a joined member (`code_check: true`), the window ends 15 minutes after the printed expiry. If no phone has joined, it ends at the printed expiry. After the window ends, replace a link that has expired or that the relay no longer knows in the same home if onboarding is still active. Use the saved skill for the pairing reply. A wait timeout alone is insufficient reason to replace a link.",
   "pairing_scope_missing": "The access request for this pairing did not arrive. Create a fresh pairing link for the owner.",
   "pairing_scope_auth_failed": "The encrypted access request could not be verified. Create a fresh pairing link for the owner.",
   "pairing_scope_invalid": "The encrypted access request is invalid or exceeds its limits. Check the requested types and create a new pairing link.",
   "pairing_scope_relay_unsupported": "This relay does not support encrypted pairing requests. Try again later or contact Syncky support.",
   "pairing_access_cancelled": "The pairing access request expired or its pairing changed. Check the current phone connection and ask for owner approval before sending a new request.",
-  "pairing_previous_access_format": "This saved pairing link uses the previous access format. Run syncky pair to create a new link.",
+  "pairing_previous_access_format": "This saved pairing link uses the previous access format. Run `pair` with the same runner to create a new link.",
   "payload_too_large": "The serialized input or encrypted envelope exceeds its byte cap. Reduce the caller payload; account for encryption and recipient overhead.",
   "plan_in_use": "This subscription is already bound to another hub. Ask the owner to resolve the subscription binding in the app.",
   "plan_insufficient": "The subscription proof does not provide the required entitlement. Ask the owner to check the plan in the app.",
@@ -113,9 +116,10 @@ export const agentErrorCode = code => code === "invalid_invite" ? "registration_
 export function errorHint(code, detail) {
   code = agentErrorCode(code);
   if (code === 'invalid_config' && detail === 'poll_interval_s') {
-    return `--poll-interval requires whole seconds in the inclusive ${POLL_INTERVAL_MIN_S}–${POLL_INTERVAL_MAX_S.toLocaleString('en-US')} range. Use the same range for ${CONFIG_ENV.poll_interval_s} or poll_interval_s in config.json.`;
+    return `Report the invalid poll interval and the allowed range of ${POLL_INTERVAL_MIN_S}–${POLL_INTERVAL_MAX_S.toLocaleString('en-US')} whole seconds. Check --poll-interval, ${CONFIG_ENV.poll_interval_s} or poll_interval_s in config.json. Change the setting only when the owner asks.`;
   }
   if (detail === 'too_large' && code === 'invalid_input') return PAIRING_SIZE_HINT;
   if (detail === 'too_large' && code === 'schema_invalid') return ACCESS_SIZE_HINT;
+  if (detail === 'removal_pending' && code === 'pair_pick_wrong') return `${PAIR_PICK_WRONG_HINT}. Removal is still pending. Keep the receiver running or retry \`wait\` with the same runner after the relay recovers. Once removal is confirmed, create a replacement pairing in this home if onboarding is still active.`;
   return Object.hasOwn(ERROR_GUIDANCE, code) ? ERROR_GUIDANCE[code] : ERROR_GUIDANCE.local_error;
 }

@@ -23,7 +23,7 @@ Envelope limits count UTF-8 bytes of the complete submitted envelope, including 
 | Traffic | Maximum bytes |
 | --- | ---: |
 | Overall E10 body and data envelope | 262144 |
-| Ordinary control, including diagnostics request/reply, `pair_proof`, `confirmed` and `scope_release` | 4096 |
+| Ordinary control, including diagnostics request/reply, `pair_proof`, `pair_pick`, `confirmed` and `scope_release` | 4096 |
 | Control with a valid `access: "request"` or `access: "reply"` and no `diagnostics` | 131072 |
 | Diagnostics archive inner UTF-8 JSON | 180000 |
 
@@ -41,6 +41,36 @@ Construct AAD as UTF-8: substitute the hub id, message id and sender into `aad.b
 
 The thin transport uses this table for sealing, envelope shape/size checks and authenticated marker/type/kind matching. Receiving still preserves authentic JSON objects with a string `type`, including unknown fields and types, without feature-schema validation. Optional send validation uses available local schemas. The schemas and signed skill describe feature behavior; the table grants no permission to send writes or requests. See the [protocol file inventory](README.md#files) for the other artifacts and consumers.
 
+## Public pairing control
+
+The phone sends `pair_pick` to the agent for a [v3 pairing](README.md#public-pairing-v3). Seal it like `pair_proof`, in an unmarked `control` envelope authenticated with the joined device's key. The inner object has exactly three keys. `v` is `1`, `type` is `"pair_pick"` and `choice` is a string matching `^[0-9]{3}$`.
+
+The first well-formed pick that opens under the bound device key consumes the agent's answer. The agent confirms a matching pick received by the pairing expiry plus 15 minutes. An incorrect or late pick causes the agent to remove the joined device. Starting a new pairing of any version invalidates all earlier unconfirmed v3 answers in that agent home, so a well-formed, authenticated pick for a superseded pairing causes the agent to remove the joined device. A pick that fails authentication leaves the answer available.
+
+## Pairing link records
+
+The [short v3 link](README.md#short-pairing-links) carries a fingerprint as its only pairing value. The agent stores a record after E2, and the phone uses the fingerprint to retrieve and check it before showing the preview.
+
+**E22 `POST /v1/pair-links`** requires an agent token. The request body contains exactly `pairing_id`, `agent_name`, `salt` and `fingerprint`. The relay verifies that the calling agent created a pending public pairing with that id. It uses the caller's stored public key and the hub and pairing ids to recompute the fingerprint with the exact name and salt from the request.
+
+| Result | Response |
+| --- | --- |
+| Record stored or an identical record already exists for this pairing | `201` with `{"expires_at":"<RFC 3339>"}` |
+| Malformed field or fingerprint mismatch | `400 invalid_request` with `details.field` |
+| Pairing unknown, completed, expired, token-based or owned by another agent | `404 pairing_not_found` |
+| A different record already exists for this pairing, or the fingerprint belongs to another pairing | `409 pair_link_exists` |
+
+**E23 `GET /v1/pair-links/{fingerprint}`** requires no authentication. Every response carries `Cache-Control: no-store`. The route accepts 22 base64url characters. Other values receive a router `404`. The relay checks the per-address limit of 60 lookups per hour before reading the record. A non-canonical value that passes the limit has no record.
+
+| Result | Response |
+| --- | --- |
+| Record found before `expires_at` | `200` with `hub_id`, `pairing_id`, `agent_public_key`, `agent_name`, `salt` and `expires_at` |
+| Record found from `expires_at` until 15 minutes later | `410 pairing_expired` |
+| Record unknown or at least 15 minutes past expiry | `404 pairing_not_found` |
+| Address over the lookup limit | `429 rate_limited` with `Retry-After` |
+
+`expires_at` uses the same RFC 3339 format as E2. Lookups can be repeated and give the same result after the pairing completes. The relay deletes the record 15 minutes after expiry. The phone makes one lookup with a 10-second limit and follows no redirects.
+
 ## Pairing access
 
-New v2 links carry `v,r,h,t,k,n,c`, optional `a=1` when the requested scope is on the relay, and optional `s=http`. The marker makes the scope mandatory for a phone that supports encrypted pairing scope; Syncky 0.1.5 ignores it and pairs without the request. The agent encrypts the request with a key derived from the link secret and only the ciphertext is stored on the relay. A phone that supports encrypted pairing scope and receives a marked link stops pairing and revokes the consumed join if the relay withholds the request. After a successful review and confirmation, the phone sends the standard `access_reply`. See [pairing access outcomes and compatibility](README.md#pairing-access-outcomes-and-compatibility).
+v2 links carry `v,r,h,t,k,n,c`, optional `a=1` when the requested scope is on the relay, and optional `s=http`. The marker makes the scope mandatory for a phone that supports encrypted pairing scope; Syncky 0.1.5 ignores it and pairs without the request. The agent encrypts the request with a key derived from the link secret and only the ciphertext is stored on the relay. A phone that supports encrypted pairing scope and receives a marked link stops pairing and revokes the consumed join if the relay withholds the request. After a successful review and confirmation, the phone sends the standard `access_reply`. See [pairing access outcomes and compatibility](README.md#pairing-access-outcomes-and-compatibility).

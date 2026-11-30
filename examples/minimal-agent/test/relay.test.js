@@ -5,20 +5,20 @@ import { existsSync, readFileSync, readdirSync, statSync, unlinkSync, utimesSync
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import qrcode from "qrcode-terminal";
+import jsQR from "jsqr";
 
 import { sealEnvelope as sealMarkedEnvelope } from '../../../agent/test/support/envelope.js';
 import { b64uDecode } from '../../../agent/src/encoding.js';
 import { diagnosticsFixture } from "../../../agent/test/support/diagnostics.js";
 import { tempHome } from "../../../agent/test/support/helpers.js";
-import { b64u, generateKeys, handleMessage, loadState, lockOwner, openEnvelope, pairCode, pairProof, parsePairUri, saveState, sealEnvelope, unb64u, updateState, uuidv7 } from "../agent.mjs";
+import { textModules } from "../../../agent/test/support/qr-decode.js";
+import { b64u, buildPairUri, generateKeys, handleMessage, loadState, lockOwner, openEnvelope, pair, parsePairUri, publicPairCode, saveState, sealEnvelope, unb64u, updateState, uuidv7 } from "../agent.mjs";
 
 const AGENT = fileURLToPath(new URL("../agent.mjs", import.meta.url));
 const HUB = "hub_AAAAAAAAAAAAAAAAAAAAAA";
 const TOKEN = `sk_${HUB}_${"T".repeat(40)}`;
 const INVITE = "invite-secret-value";
 const PAIRING_ID = "p_BBBBBBBBBBBBBBBBBBBBBB";
-const PAIRING_TOKEN = `pt_${"P".repeat(43)}`;
 const STEPS = 81234;
 const HEART = 61.75;
 
@@ -61,7 +61,7 @@ function run(args, { home, input = "", env = {} }) {
   }).then((r) => {
     const state = existsSync(join(home, "state.json")) ? loadState(home) : null;
     for (const secret of [TOKEN, INVITE, state?.sk, ...secretsSeen].filter(Boolean)) {
-      assert.ok(!(r.stdout + r.stderr).includes(secret), `output leaks a secret: ${r.stdout}${r.stderr}`);
+      assert.ok(!(r.stdout + r.stderr).includes(secret), "output leaks a secret");
     }
     for (const value of [String(STEPS), String(HEART)]) assert.ok(!(r.stdout + r.stderr).includes(value), "output leaks a health value");
     return r;
@@ -69,7 +69,7 @@ function run(args, { home, input = "", env = {} }) {
 }
 
 const json = (status, body, headers) => ({ status, json: body, headers });
-const created = (status) => json(200, { pairing_id: PAIRING_ID, status, expires_at: "2026-10-13T08:10:00Z" });
+const created = (status, expires_at) => json(200, { pairing_id: PAIRING_ID, status, expires_at });
 
 async function seeded(t, relayUrl, { deviceState = "confirmed", commands = {} } = {}) {
   const h = withHome(t);
@@ -96,6 +96,31 @@ const system = (seq, event, body) => ({ v: 1, kind: "system", msg_id: uuidv7(), 
 const sample = (type, value, unit) => ({ uuid: uuidv7().toUpperCase(), type, value, unit, start: "2026-10-13T07:00:00Z", end: "2026-10-13T07:15:00Z", source: { app: "com.apple.health", device: null } });
 const page = (messages, has_more = false) => json(200, { messages, next_after: messages.at(-1)?.seq ?? 0, has_more });
 const ackRequests = (requests) => requests.filter((r) => r.url === "/v1/acks").map((r) => JSON.parse(r.body).up_to_seq);
+
+function assertQr(stdout, uri, { rows, columns }) {
+  const lines = stdout.split("\n");
+  const uriRow = lines.indexOf(uri);
+  assert.ok(uriRow > 0, "the QR block immediately precedes the link");
+  assert.equal(lines[0], '```text');
+  assert.equal(lines[uriRow - 1], '```');
+  const block = lines.slice(1, uriRow - 1);
+  assert.equal(block.length, rows);
+  for (const row of block) {
+    assert.match(row, /^[█▄▀ ]+$/);
+    assert.equal(row.length, columns);
+  }
+  const matrix = textModules(block, { keepMargin: true });
+  const scale = 8, width = columns * scale, height = matrix.length * scale;
+  const rgba = new Uint8ClampedArray(width * height * 4).fill(255);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (!matrix[Math.floor(y / scale)][Math.floor(x / scale)]) continue;
+      const offset = (y * width + x) * 4;
+      rgba.fill(0, offset, offset + 3);
+    }
+  }
+  assert.equal(jsQR(rgba, width, height, { inversionAttempts: "dontInvert" })?.data, uri);
+}
 
 describe("init (E1)", () => {
   it("registers with the invite header, no webhook_url, and saves the state with mode 600", async (t) => {
@@ -172,11 +197,13 @@ describe("init (E1)", () => {
   it("refuses to overwrite an existing registration", async (t) => {
     const relay = await startRelay(t, () => null);
     const s = await seeded(t, relay.url);
+    const file = join(s.home, "state.json");
+    const before = readFileSync(file);
     const r = await run(["init", "--relay", relay.url, "--invite", INVITE], { home: s.home });
     assert.equal(r.status, 2);
-    assert.match(r.stderr, /already initialized/);
+    assert.match(r.stderr, /already initialized.*reuse it/);
     assert.equal(relay.requests.length, 0);
-    assert.equal(loadState(s.home).token, TOKEN);
+    assert.deepEqual(readFileSync(file), before);
   });
 
   it("an unreachable relay exits 1", async (t) => {
@@ -187,36 +214,36 @@ describe("init (E1)", () => {
   });
 });
 
-describe("pair (E2, E3, E9, the pair_proof check)", () => {
-  const flip = (proof) => b64u(unb64u(proof).map((x, i) => (i === 0 ? x ^ 1 : x)));
-
-  // The phone's side: while the joining phone is joined with a stored proof, every inbox page carries its pair_proof (ctx.proof maps the expected proof to the one sent; null sends none).
-  async function pairingRelay(t, device, { statuses = ["completed"], revoke = 204, proof = (expected) => expected, messages, onPairing } = {}) {
-    let polls = 0;
-    const ctx = { home: null, agent: null, stored: null, proof, post: 201 };
+describe("pair (E2, E3, E9, the pair_pick check)", () => {
+  const miss = (answer) => answer === "000" ? "001" : "000";
+  async function pairingRelay(t, device, { statuses = ["completed"], revoke = 204, choose = answer => answer, messages, onPairing, publicJoin = true, expiresAt = new Date(Date.now() + 600_000).toISOString() } = {}) {
+    let polls = 0, delivery;
+    const ctx = { home: null, agent: null, choose, post: 201, revoke };
     const relay = await startRelay(t, async (r) => {
-      if (r.method === "POST" && r.url === "/v1/pairings") return json(201, { pairing_id: PAIRING_ID, pairing_token: PAIRING_TOKEN, expires_at: "2026-10-13T08:10:00Z", hub_id: HUB });
+      if (r.method === "POST" && r.url === "/v1/pairings") return json(201, { pairing_id: PAIRING_ID, public_join: publicJoin, expires_at: expiresAt, hub_id: HUB });
       if (r.method === "GET" && r.url === `/v1/pairings/${PAIRING_ID}`) {
         const status = statuses[Math.min(polls++, statuses.length - 1)];
         onPairing?.(ctx, status);
-        if (status !== "completed") return created(status);
-        return json(200, { ...created("completed").json, completed_at: "2026-10-13T08:01:00Z", member_id: "m_dev_1", device_name: "Test\u0007 iPhone\u202e\u2066", public_key: device.pk });
+        if (status !== "completed") return created(status, expiresAt);
+        return json(200, { ...created("completed", expiresAt).json, completed_at: "2026-10-13T08:01:00Z", member_id: "m_dev_1", device_name: "Test\u0007 iPhone\u202e\u2066", public_key: device.pk });
       }
       if (r.method === "GET" && r.url.startsWith("/v1/messages?")) {
         const after = Number(new URLSearchParams(r.url.split("?")[1]).get("after"));
         if (messages) return messages(after);
-        const member = loadState(ctx.home).members.m_dev_1;
-        if (member?.state !== "joined" || !member.proof || ctx.proof === null) return page([]);
-        ctx.stored = member.proof;
-        secretsSeen.push(member.proof);
-        return page([await controlFrom(device, ctx.agent, after + 1, { v: 1, type: "pair_proof", proof: ctx.proof(member.proof, ctx) })]);
+        if (!delivery && ctx.choose) {
+          const member = loadState(ctx.home).members.m_dev_1;
+          if (member?.state !== "joined" || member.answer === undefined) return page([]);
+          ctx.answer = member.answer;
+          delivery = await controlFrom(device, ctx.agent, after + 1, { v: 1, type: "pair_pick", choice: ctx.choose(member.answer) });
+        }
+        return page(delivery?.seq > after ? [delivery] : []);
       }
       if (r.method === "POST" && r.url === "/v1/messages") {
         return ctx.post === 201 ? json(201, { seq: 99, msg_id: JSON.parse(r.body).msg_id }) : json(ctx.post, { error: "invalid_envelope", message: "no" });
       }
       if (r.method === "POST" && r.url === "/v1/acks") return json(200, { acked: 1, cursor: JSON.parse(r.body).up_to_seq });
       if (r.method === "GET" && r.url === "/v1/members") return json(200, { members: [] });
-      if (r.method === "DELETE" && /^\/v1\/members\/m_dev_[12]$/.test(r.url)) return revoke === 204 ? { status: 204 } : json(revoke, { error: revoke === 404 ? "not_found" : "forbidden", message: "no" });
+      if (r.method === "DELETE" && /^\/v1\/members\/m_dev_[12]$/.test(r.url)) return ctx.revoke === 204 ? { status: 204 } : json(ctx.revoke, { error: ctx.revoke === 404 ? "not_found" : "forbidden", message: "no" });
       return null;
     });
     return { ...relay, ctx };
@@ -234,42 +261,79 @@ describe("pair (E2, E3, E9, the pair_proof check)", () => {
   }
 
   const uriOf = (stdout) => {
-    const uri = stdout.match(/^https:\/\/syncky\.app\/pair#v=2&\S+$/m)?.[0];
+    const uri = stdout.match(/^https:\/\/syncky\.app\/pair#v=3&\S+$/m)?.[0];
     assert.ok(uri, "missing HTTPS pairing URI");
     return uri;
   };
   const posts = (relay) => relay.requests.filter((q) => q.method === "POST" && q.url === "/v1/messages").map((q) => JSON.parse(q.body));
 
-  it("prints a v2 URI, the QR and the code, confirms the phone on a matching pair_proof and sends it confirmed", async (t) => {
+  async function printPairing(t, relay, linkStatus) {
+    const { home } = await seeded(t, relay);
+    const state = loadState(home);
+    const expires_at = new Date(Date.now() + 600_000).toISOString();
+    const request = t.mock.method(globalThis, "fetch", async (url) => {
+      switch (new URL(url).pathname) {
+        case "/v1/pairings": return Response.json({ pairing_id: PAIRING_ID, public_join: true, expires_at, hub_id: HUB }, { status: 201 });
+        case "/v1/pair-links": return Response.json(linkStatus === 201 ? { expires_at } : { error: "not_found" }, { status: linkStatus });
+        case `/v1/pairings/${PAIRING_ID}`: return Response.json({ status: "expired" });
+        default: throw new Error("unexpected relay request");
+      }
+    });
+    const print = t.mock.method(console, "log", () => {});
+    await assert.rejects(pair(home, state, {}), { code: "pairing_expired" });
+    const requests = request.mock.calls.map(call => call.arguments);
+    assert.deepEqual(requests.map(([url, init]) => [init.method, url]), [
+      ["POST", `${relay}/v1/pairings`], ["POST", `${relay}/v1/pair-links`], ["GET", `${relay}/v1/pairings/${PAIRING_ID}`],
+    ]);
+    const options = requests[1][1];
+    assert.equal(options.headers.Authorization, `Bearer ${TOKEN}`);
+    assert.equal(options.redirect, "error");
+    const record = JSON.parse(options.body);
+    assert.deepEqual(Object.keys(record).sort(), ["agent_name", "fingerprint", "pairing_id", "salt"]);
+    assert.equal(record.agent_name, state.name);
+    assert.equal(record.pairing_id, PAIRING_ID);
+    unb64u(record.salt, 16);
+    return { stdout: print.mock.calls.map(call => call.arguments[0]).join("\n"), state, fingerprint: record.fingerprint };
+  }
+
+  it("prints the short link and a 17x33 QR that decodes to it when the relay stores the record", async (t) => {
+    const { stdout, fingerprint } = await printPairing(t, "https://relay.syncky.app", 201);
+    unb64u(fingerprint, 16);
+    assertQr(stdout, `https://syncky.app/pair#v=3${fingerprint}`, { rows: 17, columns: 33 });
+  });
+
+  it("prints the long link when the relay has no link endpoint", async (t) => {
+    const { stdout, state } = await printPairing(t, "https://relay-lab.syncky.app", 404);
+    const uri = buildPairUri({ relay_base: state.relay, hub_id: HUB, pairing_id: PAIRING_ID, agent_public_key: state.pk, agent_name: state.name });
+    assertQr(stdout, uri, { rows: 27, columns: 53 });
+  });
+
+  it("prints a v3 URI, the QR and the code, confirms on a matching pair_pick", async (t) => {
     const device = await generateKeys();
-    const relay = await pairingRelay(t, device);
+    const expiresAt = new Date(Date.now() + 600_000).toISOString();
+    const relay = await pairingRelay(t, device, { expiresAt });
     const s = await agentFor(t, relay);
     const r = await run(["pair"], { home: s.home });
     assert.equal(r.status, 0, r.stderr);
     const [create, status] = relay.requests;
-    assert.equal(create.body, "{}");
+    assert.deepEqual(JSON.parse(create.body), { public: true });
     assert.equal(create.headers.authorization, `Bearer ${TOKEN}`);
     assert.equal(create.headers["content-type"], "application/json; charset=utf-8");
     assert.equal(status.method, "GET");
     assert.equal(status.headers.authorization, `Bearer ${TOKEN}`);
     assert.equal(status.headers["content-type"], undefined, "a request without a body has no content type");
-    const uri = uriOf(r.stdout), { pair_secret: c, ...parsed } = parsePairUri(uri, true);
-    assert.deepEqual(parsed, { ok: true, relay_base: relay.url, hub_id: HUB, pairing_token: PAIRING_TOKEN, agent_public_key: s.agent.pk, agent_name: "agent" });
-    assert.equal(unb64u(c, 16).length, 16);
-    assert.match(r.stdout, /[▀▄█]/, "a terminal QR code is printed");
-    qrcode.error = 0;
-    qrcode.generate(uri, { small: true }, qr => assert.ok(r.stdout.includes(qr), "QR differs from printed link"));
-    for (const credential of [uri, c, PAIRING_TOKEN]) {
-      assert.ok(!r.stderr.includes(credential), "credential leaked into stderr");
-      assert.ok(!JSON.stringify(loadState(s.home)).includes(credential), "pairing credential persisted");
-    }
-    for (const credential of [c, PAIRING_TOKEN]) assert.ok(!r.stdout.replace(uri, "").includes(credential), "credential printed outside link");
-    assert.ok(r.stdout.includes(`\ncode: ${pairCode(c)}\n`));
-    assert.equal(r.stdout.split(c).length, 2, "c is printed only inside the URI");
-    assert.equal(relay.ctx.stored, pairProof(c, s.agent.pk, device.pk), "pair expects the proof for the key the relay reported");
+    const uri = uriOf(r.stdout);
+    assert.deepEqual(parsePairUri(uri, true), { ok: true, relay_base: relay.url, hub_id: HUB, pairing_id: PAIRING_ID, agent_public_key: s.agent.pk, agent_name: "agent" });
+    assertQr(r.stdout, uri, { rows: 27, columns: 53 });
+    const { shown, choices } = publicPairCode(HUB, PAIRING_ID, s.agent.pk);
+    assert.ok(choices.includes(relay.ctx.answer));
+    assert.ok(r.stdout.includes(`\nPairing code (for the owner: show it in this chat, they pick it on the iPhone): ${shown} ${relay.ctx.answer}\n`));
+    assert.ok(r.stdout.includes(`\nLink expires_at: ${expiresAt}\n`));
+    assert.doesNotMatch(r.stdout, /[&#][tca]=|"choice":/);
     assert.ok(r.stdout.includes('Device "Test? iPhone??" (m_dev_1) joined'), "control and bidi characters in the device name are neutralized");
     assert.match(r.stdout, /seq 1: m_dev_1 picked the right code; confirmed\n/);
-    assert.match(r.stdout, /Confirmed m_dev_1\. Next: poll\n$/);
+    assert.ok(r.stdout.includes(`\nLink expires_at: ${expiresAt}\nKeep this pair session running. As soon as the QR prints, start or reuse one background poll for the same home`));
+    assert.match(r.stdout, /Confirmed m_dev_1\.\n$/);
     assert.doesNotMatch(r.stdout, /\[y\/N\]|Fingerprint/);
     const [confirmed, ...more] = posts(relay);
     assert.deepEqual(more, []);
@@ -279,7 +343,9 @@ describe("pair (E2, E3, E9, the pair_proof check)", () => {
     assert.equal(opened, '{"v":1,"type":"confirmed"}');
     assert.deepEqual(ackRequests(relay.requests), [1]);
     assert.equal(relay.requests.some((q) => q.method === "DELETE"), false);
-    assert.deepEqual(loadState(s.home).members.m_dev_1, { name: "Test? iPhone??", pk: device.pk, state: "confirmed" });
+    const member = loadState(s.home).members.m_dev_1;
+    assert.equal(member.state, "confirmed");
+    assert.equal(member.answer, undefined);
   });
 
   it("keeps polling E3 while the pairing is pending", async (t) => {
@@ -293,63 +359,96 @@ describe("pair (E2, E3, E9, the pair_proof check)", () => {
     assert.ok(polls[1].at - polls[0].at >= 1500, "E3 is polled with a pause");
   });
 
-  for (const [label, wrong] of [["a proof with one bit flipped", flip], ["a proof that is not 32 bytes", (p) => p.slice(0, 42)], ["no proof", () => undefined]]) {
-    it(`${label} revokes the phone with E9, acks the message, sends nothing and exits 1`, async (t) => {
-      const device = await generateKeys();
-      const relay = await pairingRelay(t, device, { proof: wrong });
-      const s = await agentFor(t, relay);
-      const r = await run(["pair"], { home: s.home });
-      assert.equal(r.status, 1);
-      assert.match(r.stderr, /m_dev_1 sent a proof that does not match this link and was revoked; run pair again/);
-      assert.match(r.stdout, /seq 1: m_dev_1 sent a wrong pairing proof; rejected and revoked/);
-      const del = relay.requests.find((q) => q.method === "DELETE");
-      assert.equal(del.url, "/v1/members/m_dev_1");
-      assert.equal(del.headers.authorization, `Bearer ${TOKEN}`);
-      assert.deepEqual(posts(relay), [], "no confirmed is sent");
-      assert.deepEqual(ackRequests(relay.requests), [1]);
-      assert.deepEqual(loadState(s.home).members.m_dev_1, { name: "Test? iPhone??", pk: device.pk, state: "rejected" });
-    });
-  }
-
-  it("a phone already revoked on the relay (404) is still recorded as rejected", async (t) => {
-    const device = await generateKeys();
-    const relay = await pairingRelay(t, device, { revoke: 404, proof: flip });
+  it("revokes the phone on a correctly sealed wrong pick", async (t) => {
+    const relay = await pairingRelay(t, await generateKeys(), { choose: miss });
     const s = await agentFor(t, relay);
     const r = await run(["pair"], { home: s.home });
     assert.equal(r.status, 1);
-    assert.equal(loadState(s.home).members.m_dev_1.state, "rejected");
+    assert.match(r.stderr, /picked the wrong code or picked too late and was revoked/);
+    const del = relay.requests.find((q) => q.method === "DELETE");
+    assert.equal(del.url, "/v1/members/m_dev_1");
+    assert.equal(del.headers.authorization, `Bearer ${TOKEN}`);
+    assert.deepEqual(posts(relay), []);
+    assert.deepEqual(ackRequests(relay.requests), [1]);
+    const member = loadState(s.home).members.m_dev_1;
+    assert.equal(member.state, "rejected");
+    assert.equal(member.pick, "wrong");
+    assert.equal(member.answer, undefined);
   });
 
-  it("a failed E9 exits 1 and keeps the phone joined and its proof unacked, so poll tries again", async (t) => {
+  it("a second pick after a miss does not confirm", async (t) => {
     const device = await generateKeys();
-    const relay = await pairingRelay(t, device, { revoke: 403, proof: flip });
+    let wrong, right;
+    const relay = await pairingRelay(t, device, {
+      revoke: 403,
+      messages: async (after) => {
+        if (!wrong) {
+          const { answer } = loadState(relay.ctx.home).members.m_dev_1;
+          wrong = await controlFrom(device, relay.ctx.agent, 1, { v: 1, type: "pair_pick", choice: miss(answer) });
+          right = await controlFrom(device, relay.ctx.agent, 2, { v: 1, type: "pair_pick", choice: answer });
+        }
+        return page([wrong, right].filter(m => m.seq > after));
+      },
+    });
     const s = await agentFor(t, relay);
     const r = await run(["pair"], { home: s.home });
     assert.equal(r.status, 1);
     assert.match(r.stderr, /relay 403 forbidden/);
-    const member = loadState(s.home).members.m_dev_1;
-    assert.equal(member.state, "joined");
-    assert.equal(member.proof, relay.ctx.stored);
+    const decided = loadState(s.home).members.m_dev_1;
+    assert.equal(decided.state, "joined");
+    assert.equal(decided.pick, "wrong");
+    assert.equal(decided.answer, undefined);
     assert.deepEqual(ackRequests(relay.requests), []);
+
+    relay.ctx.revoke = 404;
+    const polled = await run(["poll", "--once"], { home: s.home });
+    assert.equal(polled.status, 0, polled.stderr);
+    assert.equal(relay.requests.filter(q => q.method === "DELETE").length, 2);
+    assert.equal(loadState(s.home).members.m_dev_1.state, "rejected");
+    assert.deepEqual(posts(relay), []);
+    assert.deepEqual(ackRequests(relay.requests), [2]);
   });
 
-  it("a failed confirmed post exits 1 and keeps the proof unacked; the next poll confirms the phone and sends confirmed", async (t) => {
-    const device = await generateKeys();
-    const relay = await pairingRelay(t, device);
+  it("a decided pick whose confirmed post failed is finished by the next poll", async (t) => {
+    const relay = await pairingRelay(t, await generateKeys());
     const s = await agentFor(t, relay);
     relay.ctx.post = 400;
     const r = await run(["pair"], { home: s.home });
     assert.equal(r.status, 1);
     assert.match(r.stderr, /relay 400 invalid_envelope/);
-    assert.equal(loadState(s.home).members.m_dev_1.state, "joined");
+    const decided = loadState(s.home).members.m_dev_1;
+    assert.equal(decided.state, "joined");
+    assert.equal(decided.pick, "ok");
+    assert.equal(decided.answer, undefined);
     assert.deepEqual(ackRequests(relay.requests), []);
+
     relay.ctx.post = 201;
+    const before = relay.requests.length;
     const polled = await run(["poll", "--once"], { home: s.home });
     assert.equal(polled.status, 0, polled.stderr);
-    assert.match(polled.stdout, /seq 1: m_dev_1 picked the right code; confirmed/);
+    assert.equal(relay.requests[before].method, "POST", "finishes the decision before fetching the inbox");
     assert.equal(posts(relay).length, 2);
     assert.equal(loadState(s.home).members.m_dev_1.state, "confirmed");
     assert.deepEqual(ackRequests(relay.requests), [1]);
+  });
+
+  it("prints no link if the relay does not support public pairing", async (t) => {
+    const relay = await pairingRelay(t, await generateKeys(), { publicJoin: false });
+    const s = await agentFor(t, relay);
+    const r = await run(["pair"], { home: s.home });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /does not support public pairing links/);
+    assert.equal(r.stdout, "");
+    assert.equal(relay.requests.length, 1);
+  });
+
+  it("revokes a matching pick received after expiry plus 15 minutes", async (t) => {
+    const relay = await pairingRelay(t, await generateKeys(), { expiresAt: new Date(Date.now() - 901_000).toISOString() });
+    const s = await agentFor(t, relay);
+    const r = await run(["pair"], { home: s.home });
+    assert.equal(r.status, 1);
+    assert.equal(loadState(s.home).members.m_dev_1.state, "rejected");
+    assert.deepEqual(posts(relay), []);
   });
 
   it("an expired pairing exits 1", async (t) => {
@@ -368,20 +467,20 @@ describe("pair (E2, E3, E9, the pair_proof check)", () => {
     const s = await agentFor(t, relay);
     const r = await run(["pair", "--wait", "1"], { home: s.home });
     assert.equal(r.status, 1);
-    assert.match(r.stderr, /no phone joined in time/);
+    assert.match(r.stderr, /the pair session ended before a phone joined\. Run pair again\./);
   });
 
-  it("gives up after --wait seconds when the phone joined but sent no proof; a later poll confirms it", async (t) => {
+  it("gives up after --wait seconds when the phone joined but made no pick; a later poll confirms it", async (t) => {
     const device = await generateKeys();
-    const relay = await pairingRelay(t, device, { proof: null });
+    const relay = await pairingRelay(t, device, { choose: null });
     const s = await agentFor(t, relay);
     const r = await run(["pair", "--wait", "3"], { home: s.home });
     assert.equal(r.status, 1);
-    assert.match(r.stderr, /m_dev_1 has not picked the code in time; poll still confirms it when it does/);
+    assert.match(r.stderr, /m_dev_1 has not picked the code\. Keep this pairing while its pick window is open\. If no poller is running, use poll --once within that window\./);
     const joined = loadState(s.home).members.m_dev_1;
     assert.equal(joined.state, "joined");
-    assert.equal(joined.proof, pairProof(parsePairUri(uriOf(r.stdout), true).pair_secret, s.agent.pk, device.pk));
-    relay.ctx.proof = (expected) => expected;
+    assert.ok(r.stdout.match(/^Pairing code \(for the owner: show it in this chat, they pick it on the iPhone\): \d{3} \d{3} (\d{3})$/m)?.[1] === joined.answer);
+    relay.ctx.choose = answer => answer;
     const polled = await run(["poll", "--once"], { home: s.home });
     assert.equal(polled.status, 0, polled.stderr);
     assert.equal(loadState(s.home).members.m_dev_1.state, "confirmed");
@@ -389,13 +488,13 @@ describe("pair (E2, E3, E9, the pair_proof check)", () => {
     assert.deepEqual(ackRequests(relay.requests), [1]);
   });
 
-  it("ends with exit 1 when the phone leaves while pair waits for its proof (a wrong pick on the phone)", async (t) => {
+  it("ends with exit 1 when the phone leaves while pair waits for its pick", async (t) => {
     const device = await generateKeys();
     const relay = await pairingRelay(t, device, { messages: (after) => page(after ? [] : [system(1, "member_revoked", { member_id: "m_dev_1", self: true })]) });
     const s = await agentFor(t, relay);
     const r = await run(["pair"], { home: s.home });
     assert.equal(r.status, 1);
-    assert.match(r.stderr, /m_dev_1 left \(a wrong pick on the phone cancels the pairing\); run pair again/);
+    assert.match(r.stderr, /m_dev_1 left before confirming; run pair again/);
     assert.equal(loadState(s.home).members.m_dev_1.state, "revoked");
     assert.deepEqual(ackRequests(relay.requests), [1]);
   });
@@ -408,7 +507,7 @@ describe("pair (E2, E3, E9, the pair_proof check)", () => {
     const r = await run(["pair"], { home: s.home });
     assert.equal(r.status, 1);
     assert.match(r.stderr, /m_dev_1 is known with another key/);
-    assert.deepEqual(loadState(s.home), before);
+    assert.deepEqual(loadState(s.home), { ...before, active_pairing: PAIRING_ID });
     assert.equal(relay.requests.some((q) => q.method === "DELETE"), false);
     assert.equal(existsSync(join(s.home, "state.lock")), false);
   });
@@ -433,7 +532,7 @@ describe("pair (E2, E3, E9, the pair_proof check)", () => {
     assert.equal(state.members.m_dev_1.state, "confirmed");
   });
 
-  it("stores the proof on the row a concurrent poll created for the joining phone, without replacing it", async (t) => {
+  it("stores the answer on the row a concurrent poll created for the joining phone, without replacing it", async (t) => {
     const device = await generateKeys();
     let seen;
     const relay = await pairingRelay(t, device, {
@@ -444,16 +543,21 @@ describe("pair (E2, E3, E9, the pair_proof check)", () => {
         state.members.m_dev_1 = { name: "Seen by poll", pk: device.pk, state: "joined" };
         saveState(ctx.home, state);
       },
-      proof: (expected, ctx) => ((seen = loadState(ctx.home).members.m_dev_1), expected),
+      choose: answer => {
+        seen = loadState(s.home).members.m_dev_1;
+        return answer;
+      },
     });
     const s = await agentFor(t, relay);
     const r = await run(["pair"], { home: s.home });
     assert.equal(r.status, 0, r.stderr);
-    assert.deepEqual(seen, { name: "Seen by poll", pk: device.pk, state: "joined", proof: relay.ctx.stored });
-    assert.deepEqual(loadState(s.home).members.m_dev_1, { name: "Seen by poll", pk: device.pk, state: "confirmed" });
+    assert.equal(seen.name, "Seen by poll");
+    assert.ok(seen.answer === relay.ctx.answer);
+    assert.equal(loadState(s.home).members.m_dev_1.state, "confirmed");
+    assert.equal(loadState(s.home).members.m_dev_1.name, "Seen by poll");
   });
 
-  it("revokes a phone whose join arrives during the pairing without a stored proof, so its messages do not hold the new phone's proof", async (t) => {
+  it("a pick for a superseded link revokes that phone and leaves the new phone free to confirm", async (t) => {
     const device = await generateKeys();
     const stale = await generateKeys();
     const relay = await pairingRelay(t, device, {
@@ -461,8 +565,8 @@ describe("pair (E2, E3, E9, the pair_proof check)", () => {
         const { home, agent } = relay.ctx;
         const all = [
           system(1, "member_joined", { member_id: "m_dev_2", role: "device", device_name: "Old phone", public_key: stale.pk, pairing_id: "p_CCCCCCCCCCCCCCCCCCCCCC" }),
-          await controlFrom(stale, agent, 2, { v: 1, type: "pair_proof", proof: b64u(new Uint8Array(32)) }, "m_dev_2"),
-          await controlFrom(device, agent, 3, { v: 1, type: "pair_proof", proof: loadState(home).members.m_dev_1?.proof }),
+          await controlFrom(stale, agent, 2, { v: 1, type: "pair_pick", choice: "000" }, "m_dev_2"),
+          await controlFrom(device, agent, 3, { v: 1, type: "pair_pick", choice: loadState(home).members.m_dev_1?.answer }),
         ];
         return page(all.filter((m) => m.seq > after));
       },
@@ -477,14 +581,46 @@ describe("pair (E2, E3, E9, the pair_proof check)", () => {
     assert.deepEqual([members.m_dev_1.state, members.m_dev_2.state], ["confirmed", "rejected"]);
   });
 
-  it("first revokes a phone that joined without a stored proof (its link's secret is gone), then opens a new pairing", async (t) => {
+  it("a superseded phone's data ahead of both picks does not block the new phone's confirmation", async (t) => {
+    const device = await generateKeys();
+    const stale = await generateKeys();
+    const relay = await pairingRelay(t, device, {
+      messages: async (after) => {
+        const { home, agent } = relay.ctx;
+        const all = [
+          await syncFrom(stale, agent, 1, {}, "m_dev_2"),
+          await controlFrom(stale, agent, 2, { v: 1, type: "pair_pick", choice: "000" }, "m_dev_2"),
+          await controlFrom(device, agent, 3, { v: 1, type: "pair_pick", choice: loadState(home).members.m_dev_1.answer }),
+        ];
+        return page(all.filter((m) => m.seq > after));
+      },
+    });
+    const s = await agentFor(t, relay);
+    updateState(s.home, state => {
+      state.members.m_dev_2 = { name: "Old phone", pk: stale.pk, state: "joined", answer: "000", pick_until: Date.now() + 900_000 };
+    });
+
+    const r = await run(["pair", "--wait", "3"], { home: s.home });
+
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(relay.requests.filter((q) => q.method === "DELETE").map((q) => q.url), ["/v1/members/m_dev_2"]);
+    assert.deepEqual(ackRequests(relay.requests), [3]);
+    assert.doesNotMatch(r.stdout, /sync from m_dev_2/);
+    const { members } = loadState(s.home);
+    assert.deepEqual([members.m_dev_1.state, members.m_dev_2.state], ["confirmed", "rejected"]);
+  });
+
+  it("warns on both pair and poll about an unfinished older pairing", async (t) => {
     const relay = await pairingRelay(t, await generateKeys(), { statuses: ["expired"] });
     const s = await agentFor(t, relay, { deviceState: "joined" });
-    const r = await run(["pair"], { home: s.home });
-    assert.equal(r.status, 1);
-    assert.match(r.stderr, /pairing expired/);
-    assert.deepEqual(relay.requests.slice(0, 2).map((q) => `${q.method} ${q.url}`), ["DELETE /v1/members/m_dev_1", "POST /v1/pairings"]);
+    updateState(s.home, state => { state.members.m_dev_1.proof = "old-proof"; });
+    const polled = await run(["poll", "--once"], { home: s.home });
+    assert.match(polled.stdout, /This home has an unfinished pairing from an older version\. Run pair again\./);
+    assert.equal(loadState(s.home).members.m_dev_1.state, "joined");
+    const paired = await run(["pair"], { home: s.home });
+    assert.match(paired.stdout, /This home has an unfinished pairing from an older version\. Run pair again\./);
     assert.equal(loadState(s.home).members.m_dev_1.state, "rejected");
+    assert.deepEqual(posts(relay), []);
   });
 });
 
@@ -562,10 +698,10 @@ describe("poll (E11, E12)", () => {
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(ackRequests(relay.requests), [2], "acks stop before the unconfirmed member's data");
     assert.equal(relay.requests.filter((q) => q.method === "GET").length, 1, "no further pages are fetched");
-    assert.match(r.stdout, /seq 1: m_dev_2 joined; it is confirmed when it picks the code pair shows/);
+    assert.match(r.stdout, /seq 1: member_joined m_dev_2/);
     assert.match(r.stdout, /seq 2: sync from m_dev_1/);
     assert.doesNotMatch(r.stdout, /seq [34]:/);
-    assert.match(r.stdout, /Holding messages from m_dev_2 until it picks the code pair shows \(run pair again if pair has ended\)/);
+    assert.match(r.stdout, /Holding messages from m_dev_2 until it picks the code pair shows\. Keep this pairing while its pick window is open\./);
     const state = loadState(s.home);
     assert.equal(state.last_seq, 2);
     assert.deepEqual(state.members.m_dev_2, { name: "Second phone", pk: other.pk, state: "joined" });
@@ -577,9 +713,9 @@ describe("poll (E11, E12)", () => {
     const s = await seeded(t, relay.url, { commands: { c_kept: { to: "m_dev_1", version: 1, msg_id: uuidv7(), state: "sent" } } });
     const before = loadState(s.home);
     const control = { ...(await syncFrom(s.device, s.agent, 1, {})), kind: "control", ciphertext: "not-even-base64" };
-    const proof = await controlFrom(s.device, s.agent, 2, { v: 1, type: "pair_proof", proof: b64u(new Uint8Array(32)) });
+    const pick = await controlFrom(s.device, s.agent, 2, { v: 1, type: "pair_pick", choice: "012" });
     const unpair = await controlFrom(s.device, s.agent, 3, { v: 1, type: "unpair", reason: "delete_relay_data" });
-    pages.push(page([control, proof, unpair]));
+    pages.push(page([control, pick, unpair]));
     const r = await run(["poll", "--once"], { home: s.home });
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(ackRequests(relay.requests), [3]);
@@ -595,11 +731,11 @@ describe("poll (E11, E12)", () => {
     assert.equal(relay.requests.some((q) => q.method === "DELETE" || (q.method === "POST" && q.url === "/v1/messages")), false);
   });
 
-  it("holds a control envelope from a joined phone whose proof pair has not stored yet", async (t) => {
+  it("holds a control envelope from a joined phone whose answer pair has not stored yet", async (t) => {
     const pages = [];
     const relay = await pagedRelay(t, pages);
     const s = await seeded(t, relay.url, { deviceState: "joined" });
-    pages.push(page([await controlFrom(s.device, s.agent, 1, { v: 1, type: "pair_proof", proof: b64u(new Uint8Array(32)) })]));
+    pages.push(page([await controlFrom(s.device, s.agent, 1, { v: 1, type: "pair_pick", choice: "012" })]));
     const r = await run(["poll", "--once"], { home: s.home });
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(ackRequests(relay.requests), []);
@@ -607,41 +743,43 @@ describe("poll (E11, E12)", () => {
     assert.equal(loadState(s.home).members.m_dev_1.state, "joined");
   });
 
-  it("from a joined phone with a stored proof it opens control envelopes under the joined key and acks those that are not a pair_proof", async (t) => {
+  it("acks malformed picks and other controls without consuming the answer", async (t) => {
     const pages = [];
     const relay = await pagedRelay(t, pages);
     const s = await seeded(t, relay.url, { deviceState: "joined" });
     const state = loadState(s.home);
-    state.members.m_dev_1.proof = b64u(new Uint8Array(32).fill(7));
+    Object.assign(state.members.m_dev_1, { answer: "012", pick_until: Date.now() + 900_000 });
     saveState(s.home, state);
     const garbage = { ...(await controlFrom(s.device, s.agent, 1, {})), ciphertext: "not-even-base64" };
     const relabelled = { ...(await syncFrom(s.device, s.agent, 2, {})), kind: "control" };
     const unpair = await controlFrom(s.device, s.agent, 3, { v: 1, type: "unpair", reason: "user" });
-    const future = await controlFrom(s.device, s.agent, 4, { v: 2, type: "pair_proof", proof: state.members.m_dev_1.proof });
-    pages.push(page([garbage, relabelled, unpair, future]));
+    const future = await controlFrom(s.device, s.agent, 4, { v: 2, type: "pair_pick", choice: "012" });
+    const extra = await controlFrom(s.device, s.agent, 5, { v: 1, type: "pair_pick", choice: "012", extra: true });
+    pages.push(page([garbage, relabelled, unpair, future, extra]));
     const r = await run(["poll", "--once"], { home: s.home });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /seq 1: skipped \(malformed\)/);
     assert.match(r.stdout, /seq 2: skipped \(hpke_open_failed\)/);
     assert.match(r.stdout, /seq 3: skipped \(control message\)/);
     assert.match(r.stdout, /seq 4: skipped \(control message\)/);
-    assert.deepEqual(ackRequests(relay.requests), [4]);
+    assert.match(r.stdout, /seq 5: skipped \(control message\)/);
+    assert.deepEqual(ackRequests(relay.requests), [5]);
     assert.deepEqual(loadState(s.home).members.m_dev_1, state.members.m_dev_1);
   });
 
-  it("a pair_proof sealed by another key than the one the phone joined with does not open and confirms nothing", async (t) => {
+  it("a pair_pick sealed by another key than the one the phone joined with does not open and confirms nothing", async (t) => {
     const pages = [];
     const relay = await pagedRelay(t, pages);
     const s = await seeded(t, relay.url, { deviceState: "joined" });
     const state = loadState(s.home);
-    state.members.m_dev_1.proof = b64u(new Uint8Array(32).fill(7));
+    Object.assign(state.members.m_dev_1, { answer: "012", pick_until: Date.now() + 900_000 });
     saveState(s.home, state);
     const swapped = await generateKeys();
-    pages.push(page([await controlFrom(swapped, s.agent, 1, { v: 1, type: "pair_proof", proof: state.members.m_dev_1.proof })]));
+    pages.push(page([await controlFrom(swapped, s.agent, 1, { v: 1, type: "pair_pick", choice: "012" })]));
     const r = await run(["poll", "--once"], { home: s.home });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /seq 1: skipped \(hpke_open_failed\)/);
-    assert.equal(loadState(s.home).members.m_dev_1.state, "joined");
+    assert.deepEqual(loadState(s.home).members.m_dev_1, state.members.m_dev_1);
     assert.equal(relay.requests.some((q) => q.method !== "GET" && q.url !== "/v1/acks"), false);
   });
 
@@ -962,7 +1100,7 @@ describe("poll (E11, E12)", () => {
     assert.equal(loadState(s.home).commands.c_1.state, "expired");
   });
 
-  it("a held pair_proof is processed by the first poll after pair stored the proof: it confirms, sends confirmed, then opens the phone's data", async (t) => {
+  it("a held pair_pick is processed by the first poll after pair stored the answer: it confirms, sends confirmed, then opens the phone's data", async (t) => {
     const pages = [];
     const posted = [];
     const relay = await startRelay(t, (r) => {
@@ -973,13 +1111,12 @@ describe("poll (E11, E12)", () => {
     });
     const s = await seeded(t, relay.url);
     const other = await generateKeys();
-    const c = b64u(new Uint8Array(16).fill(3));
-    const proof = await controlFrom(other, s.agent, 2, { v: 1, type: "pair_proof", proof: pairProof(c, s.agent.pk, other.pk) }, "m_dev_2");
+    const pick = await controlFrom(other, s.agent, 2, { v: 1, type: "pair_pick", choice: "012" }, "m_dev_2");
     const data = await syncFrom(other, s.agent, 3, { samples: [sample("steps", STEPS, "count")] }, "m_dev_2");
-    pages.push(page([system(1, "member_joined", { member_id: "m_dev_2", device_name: "Second phone", public_key: other.pk }), proof]), page([proof, data]));
+    pages.push(page([system(1, "member_joined", { member_id: "m_dev_2", device_name: "Second phone", public_key: other.pk }), pick]), page([pick, data]));
     assert.equal((await run(["poll", "--once"], { home: s.home })).status, 0);
     assert.deepEqual(ackRequests(relay.requests), [1]);
-    updateState(s.home, (state) => (state.members.m_dev_2.proof = pairProof(c, s.agent.pk, other.pk)));
+    updateState(s.home, state => Object.assign(state.members.m_dev_2, { answer: "012", pick_until: Date.now() + 900_000 }));
     const r = await run(["poll", "--once"], { home: s.home });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /seq 2: m_dev_2 picked the right code; confirmed\nseq 3: sync from m_dev_2: samples steps=1/);
@@ -987,7 +1124,8 @@ describe("poll (E11, E12)", () => {
     assert.equal(relay.requests.filter((q) => q.method === "GET").at(-1).url, "/v1/messages?after=1&limit=100");
     assert.deepEqual(posted.map((e) => [e.kind, e.recipients.map((x) => x.member_id)]), [["control", ["m_dev_2"]]]);
     assert.equal(await openEnvelope(posted[0], { hubId: HUB, memberId: "m_dev_2", sk: other.sk, registry: { m_agent_1: s.agent.pk }, kind: "control" }), '{"v":1,"type":"confirmed"}');
-    assert.deepEqual(loadState(s.home).members.m_dev_2, { name: "Second phone", pk: other.pk, state: "confirmed" });
+    assert.equal(loadState(s.home).members.m_dev_2.state, "confirmed");
+    assert.equal(loadState(s.home).members.m_dev_2.answer, undefined);
   });
 
   it("uses and keeps a confirmation that pair saved while the page was being fetched", async (t) => {
@@ -1039,12 +1177,15 @@ describe("poll (E11, E12)", () => {
     assert.deepEqual(ackRequests(relay.requests), []);
   });
 
-  it("a revoked token exits 1 with a hint to register again", async (t) => {
+  it("a refused token exits 1 and preserves state.json", async (t) => {
     const relay = await pagedRelay(t, [json(401, { error: "invalid_token", message: "token is not valid" })]);
     const s = await seeded(t, relay.url);
+    const file = join(s.home, "state.json");
+    const before = readFileSync(file);
     const r = await run(["poll"], { home: s.home });
     assert.equal(r.status, 1);
-    assert.match(r.stderr, /invalid_token.*\(token revoked or the hub was deleted: no plan within 7 days or 7 days after the plan ended; remove state\.json, then init and pair again\)/);
+    assert.deepEqual(readFileSync(file), before);
+    assert.match(r.stderr, /invalid_token.*The relay refused this identity\. Stop, keep this home and tell the owner\./);
     assert.equal(relay.requests.length, 1);
   });
 });

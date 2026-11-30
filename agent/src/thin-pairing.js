@@ -5,7 +5,7 @@ import { LocalStateError } from "./config.js";
 import { deviceName, isB64u, isTimestamp } from "./encoding.js";
 import { isMemberId, isPairingId, uuidv7 } from "./ids.js";
 import { fingerprint, normalizeFingerprint } from "./fingerprint.js";
-import { pairCode, pairProof, pairProofMatches } from "./pair-code.js";
+import { pairCode, pairPickMatches, pairProof, pairProofMatches } from "./pair-code.js";
 import { cipherEntries, readHomeState, STATE_FILE, updateHomeState, validateHomeState } from "./home-state.js";
 import { atomicPrivateWrite, parsePrivateJson, privateStat, readPrivateFile, removePrivateFile, syncDirectory, withHomeLock } from "./protected-files.js";
 import { joinGraceUntil } from "./transport-time.js";
@@ -24,6 +24,9 @@ export function startThinFastPoll(state, memberId, graceUntil, at) {
   const fast = state.transport.fast_poll, active = fast?.until > at && fast.devices?.length;
   const until = Math.max(active ? fast.until : 0, graceUntil - 60000);
   if (!(until > at)) return;
+  const t = state.transport;
+  // The relay admits polls inside join grace, so a poll-floor refusal no longer applies.
+  if (t.poll_retry_checkpoint?.reason === "poll_floor") { t.poll_retry_at = 0; delete t.poll_retry_checkpoint; }
   state.transport.fast_poll = { devices: [...new Set([...(active ? fast.devices : []), memberId])], until };
   state.transport.next_poll_at = Math.min(state.transport.next_poll_at ?? Infinity, (state.transport.last_poll_at ?? 0) + 25000);
 }
@@ -48,7 +51,7 @@ function bindRequest(home, state, member, at, options) {
       throw new LocalStateError('corrupt_state', 'invalid pending pairing request');
     }
     const row = ownPairing(state, member.pairing_id) ?? (state.pairings[member.pairing_id] = {
-      pairing_id: member.pairing_id, status: 'pending', expires_at: doc.expires_at, version: 1,
+      pairing_id: member.pairing_id, status: 'pending', expires_at: doc.expires_at, version: doc.pairing_token === undefined ? 3 : 1,
     });
     if (row.v1_scope && JSON.stringify(row.v1_scope) !== JSON.stringify(doc.v1_scope)) throw new LocalStateError('corrupt_state', 'pairing request conflict');
     row.v1_scope ??= doc.v1_scope;
@@ -86,8 +89,9 @@ export function createThinPairing(home, { fs = nodeFs, now = () => new Date() } 
     member.confirmation_method = method; member.state = "confirmed"; member.confirmed_at = at.toISOString(); member.pair_code = null; member.pair_proof = null;
     member.confirmation = { msg_id: uuidv7({ now: () => at.getTime() }), created_at: at.toISOString() };
     const row = ownPairing(state, member.pairing_id);
-    if (method === 'fingerprint' && row?.v1_scope && !row.v1_cancelled && row.status === 'completed'
-      && row.member_id === member.member_id && row.public_key === member.public_key) row.v1_confirmation = member.confirmation.msg_id;
+    if (row?.v1_scope && !row.v1_cancelled && row.status === 'completed'
+      && row.member_id === member.member_id && row.public_key === member.public_key
+      && ((method === 'fingerprint' && row.version === 1) || (method === 'pick' && row.version === 3))) row.v1_confirmation = member.confirmation.msg_id;
     if (row?.access?.state === 'awaiting' && row.member_id === member.member_id && row.public_key === member.public_key) {
       row.access.confirmed_at = member.confirmed_at;
       row.access.deadline_at = new Date(at.getTime() + PAIRING_REPLY_MS).toISOString();
@@ -99,6 +103,9 @@ export function createThinPairing(home, { fs = nodeFs, now = () => new Date() } 
   function confirm(id, check, method) {
     return updateHomeState(home, state => {
       const member = requireMember(state, id);
+      if (ownPairing(state, member.pairing_id)?.version === 3) {
+        throw new LocalStateError("invalid_transition", "this phone pairs by the code pick; run pair again");
+      }
       if (!["joined", "confirmed"].includes(member.state)) throw new LocalStateError("invalid_transition", "phone cannot be confirmed");
       bindRequest(home, state, member, now().getTime(), options);
       recoverPairProof(home, state, member, options); check(state, member);
@@ -108,6 +115,7 @@ export function createThinPairing(home, { fs = nodeFs, now = () => new Date() } 
   function confirmProofInState(state, id, proof, at = now()) {
     const member = requireMember(state, id);
     if (member.state !== "joined") throw new LocalStateError("invalid_transition", "only a joined phone can supply proof");
+    if (ownPairing(state, member.pairing_id)?.version === 3) return false;
     bindRequest(home, state, member, at.getTime(), options);
     recoverPairProof(home, state, member, options);
     if (!member.pair_proof || !pairProofMatches(member.pair_proof, proof)) {
@@ -117,6 +125,21 @@ export function createThinPairing(home, { fs = nodeFs, now = () => new Date() } 
       return false;
     }
     return confirmed(state, member, "proof", at);
+  }
+  function confirmPickInState(state, id, choice, at = now()) {
+    const member = requireMember(state, id), row = ownPairing(state, member.pairing_id);
+    if (member.state !== "joined" || row?.version !== 3 || row.member_id !== member.member_id
+      || row.public_key !== member.public_key || member.pick_failed) return false;
+    const answer = row.pick_answer;
+    delete row.pick_answer;
+    if (answer !== undefined && pairPickMatches(answer, choice) && at.getTime() <= Date.parse(row.expires_at) + PAIRING_REPLY_MS) {
+      return confirmed(state, member, "pick", at);
+    }
+    member.pick_failed = true;
+    row.pick_result = "wrong";
+    cancelPairingAccess(row);
+    maintainResponseWaits(state, at.getTime());
+    return false;
   }
   return {
     join(fields, { verified = false } = {}) {
@@ -156,7 +179,7 @@ export function createThinPairing(home, { fs = nodeFs, now = () => new Date() } 
       const state = readHomeState(home, options), member = Object.hasOwn(state.members, id) ? state.members[id] : null;
       return ![true, "1"].includes(state.transport.hub_revoked) && ![true, "1"].includes(state.transport.hub_deleted) && member?.state === "confirmed" ? member.public_key : null;
     },
-    confirmProofInState,
+    confirmProofInState, confirmPickInState,
     confirmProof(id, proof) {
       const result = updateHomeState(home, state => confirmProofInState(state, id, proof), options);
       if (!result) throw new LocalStateError("pair_proof_invalid", "phone proof did not match; compare fingerprints");

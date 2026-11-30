@@ -13,6 +13,7 @@
         { "$ref": "#/$defs/resync_request" },
         { "$ref": "#/$defs/agent_info" },
         { "$ref": "#/$defs/pair_proof" },
+        { "$ref": "#/$defs/pair_pick" },
         { "$ref": "#/$defs/diagnostics_request" },
         { "$ref": "#/$defs/diagnostics_reply" },
         { "$ref": "#/$defs/access_request" },
@@ -121,6 +122,17 @@
         "v": { "type": "integer", "const": 1 },
         "type": { "type": "string", "const": "pair_proof" },
         "proof": { "type": "string", "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$" }
+      }
+    },
+    "pair_pick": {
+      "description": "phone to agent: the selected three-digit choice for a v3 pairing",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "type", "choice"],
+      "properties": {
+        "v": { "type": "integer", "const": 1 },
+        "type": { "type": "string", "const": "pair_pick" },
+        "choice": { "type": "string", "pattern": "^[0-9]{3}$" }
       }
     },
     "diagnostics_request": {
@@ -659,7 +671,7 @@
         "type": {
           "type": "string",
           "pattern": "^[a-z_]{1,32}$",
-          "not": { "type": "string", "enum": ["unpair", "paused", "resumed", "confirmed", "unpaired", "resync_request", "agent_info", "pair_proof", "sync", "commands", "diagnostics", "diagnostics_request", "diagnostics_reply", "access_request", "access_reply", "scope_release"] }
+          "not": { "type": "string", "enum": ["unpair", "paused", "resumed", "confirmed", "unpaired", "resync_request", "agent_info", "pair_proof", "pair_pick", "sync", "commands", "diagnostics", "diagnostics_request", "diagnostics_reply", "access_request", "access_reply", "scope_release"] }
         }
       }
     },

@@ -6,10 +6,17 @@ import { createHomeState, readHomeState, updateHomeState, createCipherFiles } fr
 import { createThinPairing } from "../../src/thin-pairing.js";
 import { createInbox } from "../../src/inbox.js";
 import { forgetThinMember } from "../../src/home-state.js";
-import { pairProof } from "../../src/pair-code.js";
+import { pairProof, publicPairCode } from "../../src/pair-code.js";
+import { createPairingService } from "../../src/pairing.js";
+import { createRuntime } from "../../src/runtime.js";
+import { generateKeyPair } from "../../src/crypto.js";
+import { PAIRING_REPLY_MS } from "../../src/pairing-access.js";
 import { diskFailure, fixture, identity, keys, messageId, syncTrace } from "../support/thin-home.js";
 import { scopedRequest, pairingId, requestedScope } from '../support/pairing-scope.js';
 import { setup, now } from '../support/thin-transport.js';
+import { createFakePhone } from "../support/fake-phone.js";
+import { runCli, tempHome } from "../support/helpers.js";
+import { startRelayDouble } from "../support/relay-double.js";
 
 test('scoped confirmation fixes a restart-safe reply deadline; reject and revoke cancel it', t => {
   const { home, pairing } = setup(t, { confirmed: false }); scopedRequest(home);
@@ -235,12 +242,134 @@ test('scoped pair starts a pre-join response window and replacement closes it wi
   const { home } = setup(t); let n = 0;
   const service = createPairingService({ home, publicKey: identity.public_key, agentName: 'Test', now,
     relay: { baseUrl: 'https://relay.example', createPairing: async blob => ({ pairing_id: 'p_' + String(++n).repeat(22), pairing_token: 'pt_' + 'T'.repeat(43), expires_at: new Date(now().getTime() + 600000).toISOString(), ...(blob && { pairing_scope_stored: true }) }) } });
-  const first = await service.startPairing({ read: ['steps'] });
+  const first = await service.startPairing({ v2: true, read: ['steps'] });
   let waits = Object.values(readHomeState(home).transport.response_waits);
   assert.equal(waits.length, 1); assert.equal(waits[0].member_id, null); assert.equal(waits[0].state, 'queued');
   assert.equal(waits[0].opened_at, now().getTime()); assert.equal(waits[0].expires_at, Date.parse(first.expires_at));
-  const second = await service.startPairing({ write: ['body_mass'] });
+  const second = await service.startPairing({ v2: true, write: ['body_mass'] });
   waits = Object.values(readHomeState(home).transport.response_waits);
   assert.equal(waits.length, 1); assert.equal(waits[0].pairing_id, second.pairing_id);
-  await service.startPairing(); assert.equal(Object.keys(readHomeState(home).transport.response_waits).length, 0);
+  await service.startPairing({ v2: true }); assert.equal(Object.keys(readHomeState(home).transport.response_waits).length, 0);
+});
+
+async function publicPairing(t, options, { joinNow = true } = {}) {
+  let at = Date.now();
+  const tmp = tempHome(), relay = await startRelayDouble({ invite: "pick-fixture", now: () => at });
+  t.after(async () => { await relay.stop(); tmp.cleanup(); });
+  const { home } = tmp;
+  assert.equal((await runCli(["--home", home, "init", "--name", "Lab", "--relay", relay.url], { env: { SYNCKY_INVITE: "pick-fixture" } })).code, 0);
+  const now = () => new Date(at), open = () => createRuntime({ home, now, env: {} }), runtime = open();
+  const { hub_id, public_key } = readHomeState(home).identity;
+  const service = createPairingService({ home, relay: runtime.relay, publicKey: public_key, agentName: "Lab", now });
+  const started = await service.startPairing(options);
+  const answer = started.code.split(" ").at(-1);
+  const wrong = publicPairCode(hub_id, started.pairing_id, public_key).choices.find(choice => choice !== answer);
+  const phone = createFakePhone({ relayUrl: relay.url });
+  const joinPhone = async () => {
+    await phone.pair(started.uri);
+    await service.refreshPairing(started.pairing_id);
+  };
+  if (joinNow) await joinPhone();
+  const row = () => readHomeState(home).pairings[started.pairing_id];
+  const member = () => readHomeState(home).members[phone.memberId];
+  return { runtime, open, relay, service, started, phone, joinPhone, answer, wrong, row, member, advanceTo: ms => { at = ms; } };
+}
+
+const asDelivery = ({ body, seq }) => ({ ...JSON.parse(body), seq });
+
+test("a matching pick confirms the phone and survives a restart", async t => {
+  const f = await publicPairing(t, { write: ["body_mass"] });
+  assert.equal(f.runtime.status().members.find(m => m.member_id === f.phone.memberId).code_check, true);
+  assert.equal((await f.runtime.inbound.receive(asDelivery(await f.phone.sendPairPick(f.answer)))).status, "stored");
+  const restarted = f.open();
+  assert.equal(f.member().state, "confirmed");
+  assert.equal(f.member().confirmation_method, "pick");
+  assert.ok(f.row().pick_answer === undefined, "answer survived confirmation");
+  await restarted.outbox.flush();
+  await f.phone.fetchCommands();
+  assert.equal(f.phone.controlReceived.filter(r => r.type === "confirmed").length, 1);
+  const { records } = restarted.inbox({ type: "pair_pick" });
+  assert.equal(records.length, 1);
+  assert.ok(!Object.hasOwn(records[0].inner, "choice"), "inbox exposed the pick");
+});
+
+test("a wrong pick is consumed: a redelivered or later right pick does not confirm, before and after a restart", async t => {
+  const f = await publicPairing(t);
+  const wrong = asDelivery(await f.phone.sendPairPick(f.wrong));
+  assert.deepEqual(await f.runtime.inbound.receive(wrong), { status: "poison", code: "pair_pick_wrong" });
+  assert.equal(f.row().pick_result, "wrong");
+  assert.ok(f.row().pick_answer === undefined, "answer survived the wrong pick");
+  assert.equal(f.member().pick_failed, true);
+  for (const runtime of [f.runtime, f.open()]) {
+    const right = asDelivery(await f.phone.sendPairPick(f.answer));
+    for (const delivery of [wrong, right]) assert.equal((await runtime.inbound.receive(delivery)).status, "poison");
+    assert.equal(f.member().state, "joined");
+    assert.equal(runtime.inbox({ type: "pair_pick" }).records.length, 0);
+    assert.equal(runtime.outbox.receipts().some(r => r.type === "confirmed"), false);
+  }
+  await f.open().poller.once();
+  await assert.rejects(f.phone.fetchCommands(), { code: "invalid_token" });
+  assert.equal(f.row().pick_result, "wrong");
+});
+
+test("a pick after expiry plus 15 minutes removes the phone", async t => {
+  const f = await publicPairing(t);
+  f.advanceTo(Date.parse(f.started.expires_at) + PAIRING_REPLY_MS + 1);
+  await f.phone.sendPairPick(f.answer);
+  await f.runtime.poller.once();
+  assert.equal(f.row().pick_result, "wrong");
+  assert.equal(f.member().pick_failed, true);
+  await assert.rejects(f.phone.fetchCommands(), { code: "invalid_token" });
+  assert.equal(f.runtime.outbox.receipts().some(r => r.type === "confirmed"), false);
+});
+
+test("a second pair invalidates the first QR's answer", async t => {
+  for (const version of [3, 2, 1]) await t.test(`replacement v${version}`, async t => {
+    const f = await publicPairing(t, undefined, { joinNow: version !== 3 });
+    const replacement = await f.service.startPairing({ v1: version === 1, v2: version === 2 });
+    assert.equal(replacement.version, version);
+    assert.ok(f.row().pick_answer === undefined, "replacement retained the old answer");
+    if (version === 3) await f.joinPhone();
+    await f.phone.sendPairPick(f.answer);
+    await f.runtime.poller.once();
+    assert.equal(f.row().pick_result, "wrong");
+    assert.equal(f.member().pick_failed, true);
+    await assert.rejects(f.phone.fetchCommands(), { code: "invalid_token" });
+  });
+});
+
+test("confirm by fingerprint is refused for a v3 phone", async t => {
+  const f = await publicPairing(t);
+  assert.throws(() => f.service.confirmWithFingerprint(f.phone.memberId, f.phone.fingerprint()), {
+    code: "invalid_transition", message: "this phone pairs by the code pick; run pair again",
+  });
+  assert.equal(f.member().state, "joined");
+  assert.ok(f.row().pick_answer === f.answer, "fingerprint attempt consumed the pick");
+});
+
+test("a pick sealed under another key than the joined member's leaves the answer and the member unchanged, and the real phone's pick still confirms", async t => {
+  const f = await publicPairing(t);
+  const boundKeys = f.phone.keys, before = f.member();
+  f.phone.keys = await generateKeyPair();
+  const substituted = asDelivery(await f.phone.sendPairPick(f.answer));
+  assert.equal((await f.runtime.inbound.receive(substituted)).status, "held");
+  assert.deepEqual(f.member(), before);
+  assert.ok(f.row().pick_answer === f.answer, "mismatched sender key consumed the answer");
+  assert.equal(f.row().pick_result, undefined);
+  assert.equal(f.relay.state.member(f.phone.memberId).revokedAt, null);
+
+  f.phone.keys = boundKeys;
+  assert.equal((await f.runtime.inbound.receive(asDelivery(await f.phone.sendPairPick(f.answer)))).status, "stored");
+  assert.equal(f.member().state, "confirmed");
+  assert.equal(f.member().public_key, before.public_key);
+});
+
+test("an unscoped v3 pick confirms and the home state stays valid", async t => {
+  const f = await publicPairing(t);
+  await f.phone.sendPairPick(f.answer);
+  await f.runtime.poller.once();
+  assert.equal(f.member().state, "confirmed");
+  assert.equal(f.row().v1_scope, undefined);
+  assert.equal(f.row().v1_confirmation, undefined);
+  assert.equal(f.row().v1_request, undefined);
 });

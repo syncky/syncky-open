@@ -92,6 +92,20 @@ test('empty pin serves only package bootstrap offline and refuses before fetch',
   check(recovered, 'bootstrap', 'skill_state_invalid');
 });
 
+test('a home holding the installed signed 0.2.4 skill (v17) serves this package skill after the upgrade', async t => {
+  const f = signedFixture(t), { home } = setup(t);
+  f.home = home;
+  const released = 17;
+  const oldBootstrap = encode({ payload: encode({ ...initial, skill_version: released - 1 }).toString('base64'), signature: '' });
+  const old = (await packageUpdater(home, oldBootstrap))({ ...f, fetch: async () => new Response(f.feed(released)) });
+  old.observeHeartbeat(hint(released)); assert.equal((await old.tick()).state, 'applied');
+  assert.equal(old.read().document.skill_version, released);
+  const upgraded = createSkillUpdater({ ...f });
+  assert.ok(initial.skill_version > released, 'the bundled skill keeps the released version, so an installed update hides it');
+  check(upgraded, 'bootstrap');
+  assert.equal(upgraded.read().document.skill, initial.skill);
+});
+
 test('a package bootstrap v3 supersedes installed signed v2 without blocking transport', async t => {
   const f = signedFixture(t), { home, transport } = setup(t);
   f.home = home;

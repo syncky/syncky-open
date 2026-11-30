@@ -63,6 +63,8 @@ export const LOCAL_STATE_ERROR_CODES = Object.freeze([
   "unknown_member",
   "key_conflict",
   "pairing_expired",
+  "pairing_public_unsupported",
+  "pair_pick_wrong",
   "pair_proof_invalid",
   "fingerprint_mismatch",
   "timeout",

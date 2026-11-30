@@ -1,8 +1,9 @@
 import { isB64u, utf8, utf8Decode } from "./encoding.js";
-import { isHubId, isPairingToken } from "./ids.js";
+import { isHubId, isPairingId, isPairingToken } from "./ids.js";
 import { isUrlScheme, pairingSite, schemeSite } from "./url-scheme.js";
 import { validateAccessScope } from './access-scope.js';
 import { MAX_CONTROL_ENVELOPE_BYTES } from './thin-transport.js';
+import { parseShortPairUri } from "./pair-link.js";
 
 export const PAIR_URI_ERROR_CODES = Object.freeze(["invalid_uri", "unsupported_version", "insecure_relay"]);
 
@@ -12,6 +13,8 @@ const HTTP = "http://";
 const SCOPE_KEYS = ['request_ref', 'read', 'write'];
 const KNOWN = new Set(["v", "r", "h", "t", "k", "n", "c", "a", "s", ...SCOPE_KEYS]);
 const REQUIRED = ["r", "h", "t", "k", "n"];
+const PUBLIC_REQUIRED = ["r", "h", "p", "k", "n"];
+const PUBLIC_FORBIDDEN = ["t", "c", "a", ...SCOPE_KEYS];
 const RELAY_RE = /^(?:[A-Za-z0-9.-]{1,253}|\[[0-9A-Fa-f:.]{2,45}\])(?::([1-9][0-9]{0,4}))?$/;
 const HEX_PAIR_RE = /^[0-9A-Fa-f]{2}$/;
 
@@ -57,7 +60,11 @@ function percentDecode(value) {
   }
 }
 
-export function parsePairUri(uri, { allowInsecureRelay = false } = {}) {
+export function parsePairUri(uri, options) {
+  return parseShortPairUri(uri) ?? parseLongPairUri(uri, options);
+}
+
+function parseLongPairUri(uri, { allowInsecureRelay = false } = {}) {
   let payload, legacyScheme;
   if (typeof uri === "string" && uri.startsWith(HTTPS)) {
     const rest = uri.slice(HTTPS.length), end = rest.search(/[/?#]/);
@@ -80,8 +87,8 @@ export function parsePairUri(uri, { allowInsecureRelay = false } = {}) {
     payload = rest.slice(authorityEnd + 1);
   }
 
-  const params = new Map();
-  for (const segment of payload.split("&")) {
+  const params = new Map(), segments = payload.split("&");
+  for (const segment of segments) {
     const eq = segment.indexOf("=");
     if (segment === "a") return invalid("a");
     if (eq < 0) continue;
@@ -95,17 +102,32 @@ export function parsePairUri(uri, { allowInsecureRelay = false } = {}) {
 
   if (!params.has("v")) return invalid("v");
   const version = params.get("v");
-  if (version !== "1" && version !== "2") return { ok: false, code: "unsupported_version" };
-  for (const key of REQUIRED) if (!params.has(key)) return invalid(key);
+  if (version !== "1" && version !== "2" && version !== "3") return { ok: false, code: "unsupported_version" };
+  const required = version === "3" ? PUBLIC_REQUIRED : REQUIRED;
+  if (version === "3") {
+    for (const segment of segments) {
+      if (segment === "p") return invalid("p");
+      if (!segment.startsWith("p=")) continue;
+      const value = percentDecode(segment.slice(2));
+      if (params.has("p") || value === null) return invalid("p");
+      params.set("p", value);
+    }
+  }
+  for (const key of required) if (!params.has(key)) return invalid(key);
+  if (version === "3") {
+    for (const key of PUBLIC_FORBIDDEN) {
+      if (segments.some(segment => segment === key || segment.startsWith(key + "="))) return invalid(key);
+    }
+  }
   if (version === "2" && !params.has("c")) return invalid("c");
   const c = version === "2" ? params.get("c") : undefined;
 
-  const [r, h, t, k, n] = REQUIRED.map((key) => params.get(key));
+  const [r, h, joinKey, k, n] = required.map((key) => params.get(key));
   const s = params.get("s");
   if (!isRelay(r)) return invalid("r");
   if (legacyScheme && !isUrlScheme(legacyScheme, r.split(":")[0])) return invalid("scheme");
   if (!isHubId(h)) return invalid("h");
-  if (!isPairingToken(t)) return invalid("t");
+  if (version === "3" ? !isPairingId(joinKey) : !isPairingToken(joinKey)) return invalid(required[2]);
   if (!isB64u(k, { length: 32 })) return invalid("k");
   if (!isPairUriName(n)) return invalid("n");
   if (c !== undefined && !isB64u(c, { length: PAIR_SECRET_BYTES })) return invalid("c");
@@ -133,7 +155,7 @@ export function parsePairUri(uri, { allowInsecureRelay = false } = {}) {
     value: {
       relayBase: (s === undefined ? HTTPS : HTTP) + r,
       hubId: h,
-      pairingToken: t,
+      ...(version === "3" ? { pairingId: joinKey } : { pairingToken: joinKey }),
       agentPublicKey: k,
       agentName: n,
       ...(c !== undefined && { pairSecret: c }),
@@ -158,8 +180,8 @@ const ISSUED_LEGACY = /^(syncky(?:-[a-z][a-z0-9]*(?:-[a-z0-9]+)*)?):\/\/pair\?/;
 // and its site against the rule the builder applied.
 export function parseIssuedPairUri(uri) {
   const site = typeof uri === "string" ? ISSUED_SITE.exec(uri) : null;
-  if (!site) return parsePairUri(uri, { allowInsecureRelay: true });
-  const result = parsePairUri(`https://syncky.app/pair#${uri.slice(site[0].length)}`, { allowInsecureRelay: true });
+  if (!site) return parseLongPairUri(uri, { allowInsecureRelay: true });
+  const result = parseLongPairUri(`https://syncky.app/pair#${uri.slice(site[0].length)}`, { allowInsecureRelay: true });
   const label = site[1]?.slice(0, -1);
   if (result.ok && label && !isUrlScheme(`syncky-${label}`, relayHostOf(result.value.relayBase).host.split(":")[0].toLowerCase())) return invalid("host");
   return result;
@@ -173,17 +195,21 @@ export function issuedHttpsPairUri(uri) {
   return `https://${scheme === "syncky" ? "syncky.app" : `${scheme.slice(7)}.syncky.app`}/pair#${uri.slice(legacy[0].length)}`;
 }
 
-export function buildPairUri({ relayBase, hubId, pairingToken, agentPublicKey, agentName, pairSecret, requestedScope, scopeOnRelay = false, urlScheme = null }) {
+export function buildPairUri({ relayBase, hubId, pairingToken, pairingId, agentPublicKey, agentName, pairSecret, requestedScope, scopeOnRelay, urlScheme = null }) {
   const { host, insecure } = relayHostOf(relayBase);
   const relayHost = host.split(":")[0].toLowerCase();
   const site = urlScheme === null ? pairingSite(relayHost) : schemeSite(urlScheme, relayHost);
   if (site === null) throw Object.assign(new TypeError("unsupported URL scheme"), { code: "invalid_url_scheme" });
+  const v3 = pairingId !== undefined;
+  if (v3 && (pairingToken !== undefined || pairSecret !== undefined || requestedScope !== undefined || scopeOnRelay !== undefined)) {
+    throw new TypeError("public pairing cannot carry a token, secret or scope");
+  }
   const v2 = pairSecret !== undefined && pairSecret !== null;
-  let uri = `https://${site}/pair#v=${v2 ? 2 : 1}`;
+  let uri = `https://${site}/pair#v=${v3 ? 3 : v2 ? 2 : 1}`;
   const params = [
     ["r", host],
     ["h", hubId],
-    ["t", pairingToken],
+    v3 ? ["p", pairingId] : ["t", pairingToken],
     ["k", agentPublicKey],
     ["n", agentName],
   ];

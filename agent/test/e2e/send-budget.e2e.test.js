@@ -64,7 +64,7 @@ describe("the relay's agent send budget and the thin agent's ciphertext retries 
     const t = tempHome();
     homes.push(t);
     await run(t.home, ["init", "--relay", RELAY, "--name", name]);
-    const pairing = await run(t.home, ["pair", "--no-qr"]);
+    const pairing = await run(t.home, ["pair", "--v2", "--no-qr"]);
     assert.equal(pairing.version, 2);
     const phone = createFakePhone({ relayUrl: RELAY, name: `${name} iPhone` });
     await phone.pair(pairing.uri);

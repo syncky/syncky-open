@@ -6,7 +6,7 @@ import { createThinInbound } from "./thin-inbound.js";
 import { retryHomeLock, retryReceiverLock } from "./thin-lock.js";
 import { startThinFastPoll } from "./thin-pairing.js";
 import { abortableSleep } from "./transport-time.js";
-import { maintainPairingAccess } from './pairing-access.js';
+import { maintainPairingAccess, PAIRING_REPLY_MS } from './pairing-access.js';
 import { hasResponseWait, latestCommandWaitStart, maintainResponseWaits, responseWaitUntil } from "./response-waits.js";
 
 const MAX_TIMER_MS = 2 ** 31 - 1;
@@ -21,8 +21,20 @@ function inheritedRetry(transport) {
     transport.poll_progress?.retry_at ?? 0, transport.poll_retry_after_until ?? 0, transport.ack_retry_after_until ?? 0, legacyPoll, legacyAck);
 }
 const nextPollAt = transport => transport.next_poll_at ?? transport.poll_progress?.next_poll_at ?? 0;
+// A 429 for a poll sent before the join can land after it; the relay admits polls inside join grace.
+const joinedSince = ({ members, transport }, attemptedAt, at) => transport.fast_poll?.until > at
+  && transport.fast_poll.devices?.some(id => Date.parse(members[id]?.joined_at) >= attemptedAt);
 const canResumePage = transport => transport.pagination_after !== undefined && transport.pagination_after === transport.cursor;
 const hubUnavailable = transport => [true, "1"].includes(transport.hub_revoked) || [true, "1"].includes(transport.hub_deleted);
+function pickDeadline({ pairings, members }) {
+  let until = 0;
+  for (const row of Object.values(pairings)) {
+    if (row.version === 3 && row.pick_answer !== undefined && members[row.member_id]?.state === "joined") {
+      until = Math.max(until, Date.parse(row.expires_at) + PAIRING_REPLY_MS);
+    }
+  }
+  return until;
+}
 function connectionUntil(current) {
   const { pairings, transport } = current;
   if (hubUnavailable(transport)) return 0;
@@ -31,7 +43,7 @@ function connectionUntil(current) {
   for (const row of Object.values(pairings)) {
     if (row.status === "pending") until = Math.max(until, Date.parse(row.expires_at));
   }
-  return Math.max(until, responseWaitUntil(current));
+  return Math.max(until, responseWaitUntil(current), pickDeadline(current));
 }
 
 async function cancellable(work, signal) {
@@ -68,7 +80,7 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
     return fast?.devices?.length && fast.until > at ? FAST_POLL_S : undefined;
   }
   function cadence(current, at = now().getTime(), last = at) {
-    return fastPollInterval(current, at, last) ?? (hasResponseWait(current, at) ? POLL_INTERVAL_MIN_S : intervalS);
+    return fastPollInterval(current, at, last) ?? (hasResponseWait(current, at) || pickDeadline(current) > at ? POLL_INTERVAL_MIN_S : intervalS);
   }
   function floorAt(current, at = now().getTime()) {
     const t = current.transport, last = t.last_poll_at ?? t.poll_progress?.last_poll_at;
@@ -84,6 +96,7 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
   function pollBackoffAt(current, at) {
     const t = current.transport, checkpoint = t.poll_retry_checkpoint;
     if (checkpoint && latestCommandWaitStart(current, at) > checkpoint.attempted_at) return 0;
+    if (checkpoint?.reason === "poll_floor" && joinedSince(current, checkpoint.attempted_at, at)) return 0;
     return t.poll_retry_at ?? 0;
   }
   function retryAfterAt(current, at) {
@@ -167,6 +180,25 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
     if (err.status === 429 && !refusedBypass) t.poll_retry_after_until = Math.max(t.poll_retry_after_until, t.poll_retry_at);
     if (hasRetryAfter) t.poll_retry_after_until = Math.max(t.poll_retry_after_until, at + err.retryAfterS * 1000);
   }
+  function recordRelayPollError(err, attemptedAt, priorAttempt, bypassed = false) {
+    return mutate(s => {
+      recordRetry(s, err, now().getTime(), { bypassed, attemptedAt });
+      if (err.status !== 429) s.transport.poll_attempt_at = now().getTime();
+      else if (priorAttempt === undefined) delete s.transport.poll_attempt_at;
+      else s.transport.poll_attempt_at = priorAttempt;
+      if (err.code === "invalid_token") s.transport.hub_revoked = true;
+    });
+  }
+  async function removeFailedPicks(context, priorAttempt) {
+    const at = now().getTime();
+    try { await inbound.removeFailedPicks(context); }
+    catch (err) {
+      if (err.status === 429 || err.status === 0 || err.status >= 500 || err.code === "invalid_token") {
+        await recordRelayPollError(err, at, priorAttempt);
+      }
+      throw err;
+    }
+  }
   async function ack(seq, { signal, deadline, operator = false } = {}) {
     const context = { signal, deadline };
     signal?.throwIfAborted();
@@ -213,8 +245,14 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
     await inbound.reconcile(context);
     const maintained = await maintain(context);
     onMaintenance?.(maintained);
-    const authoritative = retryDeferral(await state(context), now().getTime(), operator);
+    const openingState = await state(context), atStart = now().getTime();
+    const authoritative = retryDeferral(openingState, atStart, operator);
     if (authoritative) return authoritative;
+    const backoff = pollBackoffAt(openingState, atStart);
+    if (backoff > atStart && Object.values(openingState.members).some(m => m.state === "joined" && m.pick_failed)) {
+      return { deferred: true, reason: "backoff", next_poll_at: backoff };
+    }
+    await removeFailedPicks(context, openingState.transport.poll_attempt_at);
     try { await inbound.releaseHeld(context); }
     catch (err) {
       if (err.status === 429 || err.status === 0 || err.status >= 500) await mutate(s => { recordRetry(s, err, now().getTime()); });
@@ -244,13 +282,7 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
         });
       }
       catch (err) {
-        await mutate(s => {
-          recordRetry(s, err, now().getTime(), { bypassed: bypassed && pages === 0, attemptedAt: at });
-          if (err.status !== 429) s.transport.poll_attempt_at = now().getTime();
-          else if (poll_attempt_at === undefined) delete s.transport.poll_attempt_at;
-          else s.transport.poll_attempt_at = poll_attempt_at;
-          if (err.code === "invalid_token") s.transport.hub_revoked = true;
-        });
+        await recordRelayPollError(err, at, poll_attempt_at, bypassed && pages === 0);
         throw err;
       }
       const fetchedAt = now().getTime(), poison = [];
@@ -259,9 +291,9 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
       if (!Array.isArray(page?.messages)) throw invalid();
       const rows = page.messages.filter(row => Number.isSafeInteger(row?.seq) && row.seq >= 0);
       if (page.messages.length && !rows.length) throw invalid();
+      let capacityError;
       if (rows.length) {
         let previous = -1;
-        let capacityError;
         for (const row of rows) {
           if (row.seq <= previous) throw invalid();
           previous = row.seq;
@@ -282,8 +314,9 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
           if (result.status === "poison" || result.status === "metadata") poison.push({ seq: row.seq, status: result.status, code: result.code });
           fetched++;
         }
-        if (capacityError) throw capacityError;
       }
+      await removeFailedPicks(context, poll_attempt_at);
+      if (capacityError) throw capacityError;
       signal?.throwIfAborted();
       await mutate(s => {
         if (rows.length) {
@@ -398,7 +431,8 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
           },
         });
         watchWindowEnd();
-        const retryAt = Math.max(retryAfterAt(current, at), pairingRetryAt);
+        // The poll floor does not limit the hint socket, which reports the join that lifts it.
+        const retryAt = Math.max(inheritedRetry(current.transport), pairingRetryAt);
         connection.deferRetriesUntil(retryAt);
         if (at >= retryAt) connection.start();
       }

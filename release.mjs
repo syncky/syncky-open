@@ -18,7 +18,7 @@ const execute = (command, args, cwd, stdio = ["ignore", "pipe", "pipe"], encodin
   try { return execFileSync(command, args, { cwd, encoding, stdio, maxBuffer: 8 * 1024 * 1024, timeout: 120_000 }); }
   catch (error) {
     const program = basename(command);
-    const subcommand = { npm: ["pack", "view", "publish"], gh: ["api", "release"], "mcp-publisher": ["login", "publish"] }[program]?.includes(args[0]) ? ` ${args[0]}` : "";
+    const subcommand = { npm: ["pack", "view", "publish", "dist-tag"], gh: ["api", "release"], "mcp-publisher": ["login", "publish"] }[program]?.includes(args[0]) ? ` ${args[0]}` : "";
     const reason = error.code === "ETIMEDOUT" ? "timed out" : error.signal ? `signal ${error.signal}` : Number.isInteger(error.status) ? `exit ${error.status}` : "";
     error.message = `local command failed: ${program}${subcommand}${reason ? ` (${reason})` : ""}`;
     throw error;
@@ -44,11 +44,17 @@ export function installPublisher(root, installDir, env = process.env, publisher 
   if (env.GITHUB_PATH) appendFileSync(env.GITHUB_PATH, `${output}\n`);
 }
 
+export function releaseChannel(env, pkg) {
+  if (env.GITHUB_REF_TYPE === "branch" && env.GITHUB_REF_NAME === "next") return "next";
+  ensure(env.GITHUB_REF_TYPE === "tag", "release requires a version tag or the next branch");
+  ensure(env.GITHUB_REF_NAME === `v${pkg.version}`, "tag/package version mismatch");
+  return "latest";
+}
+
 export function validateManifests(root, env) {
   ensure(env.GITHUB_REPOSITORY === REPOSITORY, "release repository mismatch");
-  ensure(env.GITHUB_REF_TYPE === "tag", "release requires a tag");
   const pkg = readJSON(join(root, "agent/package.json"));
-  ensure(env.GITHUB_REF_NAME === `v${pkg.version}`, "tag/package version mismatch");
+  releaseChannel(env, pkg);
   ensure(pkg.repository?.type === "git" && pkg.repository.url === `git+https://github.com/${REPOSITORY}.git` && pkg.repository.directory === "agent", "package repository mismatch");
   ensure(pkg.private === undefined && pkg.license === "Apache-2.0", "package publication metadata mismatch");
   const lock = readJSON(join(root, "agent/package-lock.json"));
@@ -150,6 +156,12 @@ function remoteJSON(command, args, root, missing, emptyIsMissing = false) {
   }
 }
 
+const npmDistTags = (root, pkg) => {
+  const tags = remoteJSON("npm", ["view", pkg.name, "dist-tags", "--json", "--prefer-online"], root, () => false);
+  ensure(tags !== null && typeof tags === "object" && !Array.isArray(tags), "npm dist-tags response mismatch");
+  return tags;
+};
+
 const npmVersion = (root, pkg) => remoteJSON("npm", ["view", `${pkg.name}@${pkg.version}`, "version", "dist.integrity", "--json", "--prefer-online"], root, (value) => value.error?.code === "E404", true);
 
 function verifyNpm(published, tarball, pkg) {
@@ -166,20 +178,56 @@ export function npmWaitDelays(env) {
   return Array.from({ length: attempts - 1 }, (_, i) => Math.min(limit, seconds * 2 ** Math.min(i, 30)));
 }
 
+const pause = (seconds) => { if (seconds > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, seconds * 1000); };
+const waited = (delays) => Number(delays.reduce((sum, delay) => sum + delay, 0).toFixed(3));
+
 function waitForNpm(root, tarball, pkg, env) {
   const delays = npmWaitDelays(env);
   for (let attempt = 0; attempt <= delays.length; attempt++) {
     const published = npmVersion(root, pkg);
     if (published !== null) { verifyNpm(published, tarball, pkg); return; }
-    if (delays[attempt] > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delays[attempt] * 1000);
+    pause(delays[attempt]);
   }
-  const waited = Number(delays.reduce((sum, delay) => sum + delay, 0).toFixed(3));
-  throw new Error(`npm ${pkg.name}@${pkg.version} not visible after ${delays.length + 1} attempts (${waited}s waited)`);
+  throw new Error(`npm ${pkg.name}@${pkg.version} not visible after ${delays.length + 1} attempts (${waited(delays)}s waited)`);
+}
+
+function waitForDistTag(root, pkg, env, tag, latest = null) {
+  const delays = npmWaitDelays(env);
+  for (let attempt = 0; attempt <= delays.length; attempt++) {
+    const tags = npmDistTags(root, pkg);
+    if (latest !== null) ensure(tags.latest === latest, `npm latest dist-tag moved off ${latest}`);
+    if (tags[tag] === pkg.version) return;
+    pause(delays[attempt]);
+  }
+  throw new Error(`npm dist-tag ${tag} is not ${pkg.version} after ${delays.length + 1} attempts (${waited(delays)}s waited)`);
+}
+
+const plainVersion = (value) => {
+  const parts = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(typeof value === "string" ? value : "");
+  ensure(parts, `cannot compare npm versions: ${JSON.stringify(value ?? null)} is not x.y.z`);
+  return parts.slice(1).map(Number);
+};
+
+export function isNewerVersion(candidate, current) {
+  const [a, b] = [plainVersion(candidate), plainVersion(current)];
+  const index = a.findIndex((part, i) => part !== b[i]);
+  return index !== -1 && a[index] > b[index];
+}
+
+function promoteLatest(root, pkg, env) {
+  const { latest } = npmDistTags(root, pkg);
+  if (!isNewerVersion(pkg.version, latest)) {
+    process.stdout.write(`npm latest stays at ${latest}; ${pkg.version} is not newer\n`);
+    return;
+  }
+  execute("npm", ["dist-tag", "add", `${pkg.name}@${pkg.version}`, "latest"], root);
+  waitForDistTag(root, pkg, env, "latest");
 }
 
 export function publishRelease(root, releaseDir, env = process.env) {
   const receipt = verifyRelease(root, releaseDir, env);
   const pkg = readJSON(join(root, "agent/package.json"));
+  ensure(releaseChannel(env, pkg) === "latest", "publish requires a version tag");
   const tarball = join(releaseDir, receipt.tarball);
   const published = npmVersion(root, pkg);
   if (published === null) {
@@ -193,6 +241,7 @@ export function publishRelease(root, releaseDir, env = process.env) {
     }
     waitForNpm(root, tarball, pkg, env);
   } else verifyNpm(published, tarball, pkg);
+  promoteLatest(root, pkg, env);
 
   const tag = env.GITHUB_REF_NAME;
   let release = remoteJSON("gh", ["api", `repos/${REPOSITORY}/releases/tags/${tag}`], root, (value) => value.status === "404");
@@ -222,10 +271,25 @@ export function publishRelease(root, releaseDir, env = process.env) {
   if (release.draft) execute("gh", ["release", "edit", tag, "--repo", REPOSITORY, "--draft=false"], root);
 }
 
+export function publishNext(root, releaseDir, env = process.env) {
+  const receipt = verifyRelease(root, releaseDir, env);
+  const pkg = readJSON(join(root, "agent/package.json"));
+  ensure(releaseChannel(env, pkg) === "next", "publish-next requires the next branch");
+  const tarball = join(releaseDir, receipt.tarball);
+  const { latest } = npmDistTags(root, pkg);
+  ensure(typeof latest === "string", "npm latest dist-tag missing");
+  ensure(npmVersion(root, pkg) === null, `npm ${pkg.name}@${pkg.version} already exists; bump the agent version for a new candidate`);
+  execute("npm", ["publish", tarball, "--tag", "next", "--access", "public", "--provenance", "--ignore-scripts", "--json"], root);
+  waitForNpm(root, tarball, pkg, env);
+  waitForDistTag(root, pkg, env, "next", latest);
+}
+
 export function publishRegistry(root, releaseDir, env = process.env) {
   const output = resolve(releaseDir);
   const receipt = verifyRelease(root, output, env);
-  waitForNpm(root, join(output, receipt.tarball), readJSON(join(root, "agent/package.json")), env);
+  const pkg = readJSON(join(root, "agent/package.json"));
+  ensure(releaseChannel(env, pkg) === "latest", "registry requires a version tag");
+  waitForNpm(root, join(output, receipt.tarball), pkg, env);
   const file = join(output, "server.json");
   const { name, version } = readJSON(file);
   const url = `https://registry.modelcontextprotocol.io/v0/servers/${encodeURIComponent(name)}/versions/${encodeURIComponent(version)}`;
@@ -247,8 +311,8 @@ export function publishRegistry(root, releaseDir, env = process.env) {
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
     const [command, output] = process.argv.slice(2);
-    ensure(process.argv.length === 4 && ["prepare", "verify", "publish", "install-publisher", "registry"].includes(command), "usage: node release.mjs <prepare|verify|publish|install-publisher|registry> <output-dir>");
-    ({ prepare: prepareRelease, verify: verifyRelease, publish: publishRelease, "install-publisher": installPublisher, registry: publishRegistry })[command](ROOT, resolve(output));
+    ensure(process.argv.length === 4 && ["prepare", "verify", "publish", "publish-next", "install-publisher", "registry"].includes(command), "usage: node release.mjs <prepare|verify|publish|publish-next|install-publisher|registry> <output-dir>");
+    ({ prepare: prepareRelease, verify: verifyRelease, publish: publishRelease, "publish-next": publishNext, "install-publisher": installPublisher, registry: publishRegistry })[command](ROOT, resolve(output));
   } catch (error) {
     process.stderr.write(`release: ${error instanceof SyntaxError ? "invalid JSON response" : error.message}\n`);
     process.exitCode = 1;

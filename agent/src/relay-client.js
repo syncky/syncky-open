@@ -280,8 +280,24 @@ export function createRelayClient({
       );
     },
 
-    createPairing: (pairingScopeBlob) => bodyOf(request("POST", "/v1/pairings", pairingScopeBlob === undefined
-      ? { body: "{}" } : { body: json({ pairing_scope_blob: pairingScopeBlob }), secrets: [pairingScopeBlob] })),
+    createPairing(pairingScopeBlob, { public: isPublic } = {}) {
+      if (isPublic) {
+        if (pairingScopeBlob !== undefined) throw new TypeError("public pairing cannot carry an encrypted scope");
+        return bodyOf(request("POST", "/v1/pairings", { body: json({ public: true }) }));
+      }
+      return bodyOf(request("POST", "/v1/pairings", pairingScopeBlob === undefined
+        ? { body: "{}" } : { body: json({ pairing_scope_blob: pairingScopeBlob }), secrets: [pairingScopeBlob] }));
+    },
+    async createPairLink({ pairingId, agentName, salt, fingerprint }) {
+      try {
+        const body = json({ pairing_id: pairingId, agent_name: agentName, salt, fingerprint });
+        const { status } = await request("POST", "/v1/pair-links", {
+          body, attempts: 1, requestTimeoutMs: Math.min(timeoutMs, 3000), quiet: true,
+          secrets: [salt, fingerprint],
+        });
+        return status === 201;
+      } catch { return false; }
+    },
     getPairing: (pairingId, { signal, deadline, onRetryAfter } = {}) => bodyOf(request("GET", `/v1/pairings/${encodeURIComponent(pairingId)}`, { signal, deadline, onRetryAfter })),
     listMembers: ({ retry: retrying = true, signal, deadline, onRetryAfter } = {}) => bodyOf(request("GET", "/v1/members", { attempts: retrying ? retry.maxAttempts : 1, signal, deadline, onRetryAfter })),
     getHubState: ({ attempts = 1, quiet, signal, deadline } = {}) => bodyOf(request("GET", "/v1/hub/state", { attempts, quiet, signal, deadline })),
@@ -292,8 +308,8 @@ export function createRelayClient({
     deleteSelf: async () => {
       await request("DELETE", "/v1/members/me");
     },
-    revokeMember: async (memberId) => {
-      await request("DELETE", `/v1/members/${encodeURIComponent(memberId)}`);
+    revokeMember: async (memberId, options) => {
+      await request("DELETE", `/v1/members/${encodeURIComponent(memberId)}`, options);
     },
 
     async postMessage(rawBodyString, { beforeRetry, attempts, signal, deadline } = {}) {

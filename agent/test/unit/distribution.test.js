@@ -87,7 +87,21 @@ describe("carried distributions", () => {
   }
 
   const launch = (leaf, args, extraEnv, input, onOutput) => child(join(leaf, "syncky-agent"), args, extraEnv, input, onOutput);
-  const onboard = (leaf, extraEnv) => child("/bin/sh", ["-c", recipe(leaf)], { SYNCKY_RUNNER: join(leaf, "syncky-agent"), ...extraEnv });
+  async function onboard(leaf, extraEnv) {
+    const skill = readFileSync(join(leaf, "SKILL.md"), "utf8");
+    const run = command => child("/bin/sh", ["-c", `${recipe(leaf)}\n${command}`], {
+      SYNCKY_RUNNER: join(leaf, "syncky-agent"), ...extraEnv,
+    });
+    const selftest = await run("syncky_run selftest");
+    if (selftest.code !== 0) return selftest;
+    const init = skill.match(/`(syncky_run init [^`]+)`/)?.[1];
+    assert.ok(init, "fresh-home command missing");
+    assert.match(skill, /With `already_initialized`, reuse the home and saved relay\./);
+    const result = await run(init);
+    if (result.code !== 0 && !/"error":"already_initialized"/.test(result.stderr)) return result;
+    assert.match(skill, /run `syncky_run pair` with no flags in its own terminal call/);
+    return run("syncky_run pair");
+  }
   const copyLeaf = (name) => {
     const target = join(root, name);
     cpSync(leaves[0].leaf, target, { recursive: true });
@@ -96,7 +110,7 @@ describe("carried distributions", () => {
   const hasPair = (run) => run.code === 0 && !run.timedOut
     && /^https:\/\/[^\s]+\/pair#\S+$/m.test(run.stdout)
     && /^```text\n[^`]*[▀▄█][^`]*\n```$/m.test(run.stdout)
-    && /^Pairing code: \d{3} \d{3} \d{3}$/m.test(run.stdout)
+    && /^Pairing code(?: \(for the owner: show it in this chat, they pick it on the iPhone\))?: \d{3} \d{3} \d{3}$/m.test(run.stdout)
     && /^Link expires_at: \d{4}-\d{2}-\d{2}T\S+$/m.test(run.stdout);
 
   it("contains only the promised trees, archives, release payload, MCPB and checksum inventory", () => {
@@ -326,7 +340,7 @@ describe("carried distributions", () => {
       relay.failNext("getPairing", 404);
       const run = await onboard(leaves[0].leaf, { SYNCKY_AGENT_HOME: join(root, "default name home"), SYNCKY_RELAY_URL: relay.url, SYNCKY_INVITE: "test-invite" });
       assert.ok(hasPair(run), "default-name onboarding failed");
-      assert.ok([...relay.state.hub().members.values()].every((m) => m.name === "Syncky agent"));
+      assert.ok([...relay.state.hub().members.values()].every((m) => m.name === "My agent"));
     } finally { await relay.stop(); }
   });
 

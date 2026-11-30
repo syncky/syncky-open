@@ -1,10 +1,11 @@
-import { ERROR_GUIDANCE } from '../../src/error-guidance.js';
+import { ERROR_GUIDANCE, errorHint } from '../../src/error-guidance.js';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { commandNames, parseArgs } from '../../src/cli.js';
+import { commands } from '../../src/cli-commands.js';
 import { resolveConfig } from '../../src/config.js';
 import { TOOLS } from '../../src/mcp.js';
 import { loadJson, loadVectors } from '../../src/protocol-files.js';
@@ -23,22 +24,31 @@ test('skill trust guidance explains an unverifiable previous bundle without disc
   assert.match(reference, /`syncky skill --diff` then reports `previous_version: null` and shows the whole current skill as additions/);
 });
 
-test('pairing setup preserves local rejection and directs relay recovery through revoke', () => {
-  const pairing = docs['SETUP.md'].split('## 6. Security rules')[0];
-  assert.match(pairing, /If the relay call fails, local rejection remains; finish relay revocation with `syncky revoke <member_id>` after the relay is reachable or the token is fixed\./);
-  assert.match(pairing, /After `invalid_token`, stop and tell the owner\./);
+test('pairing recovery keeps local rejection and directs relay recovery through revoke', () => {
+  const row = reference.split('\n').find(line => line.startsWith('| `pair_pick_wrong` |'));
+  const retry = /keep the receiver running or retry `wait` with the same runner after the relay recovers\./i;
+  assert.match(row, retry);
+  assert.match(errorHint('pair_pick_wrong', 'removal_pending'), retry);
+  assert.match(row, /Once the phone is removed, create a replacement pairing in this home if onboarding is still active/);
+  const window = 'For a joined member (`code_check: true`), the window ends 15 minutes after the printed expiry. If no phone has joined, it ends at the printed expiry.';
+  for (const text of [docs['SETUP.md'], reference]) {
+    assert.ok(text.includes('keep the receiver running until `status --json` shows the phone as `confirmed` or the pairing window ends. ' + window));
+  }
+  for (const code of ['pairing_expired', 'pairing_not_found']) {
+    const hint = ERROR_GUIDANCE[code];
+    assert.match(hint, /Check `status --json` and continue with this pairing if it shows the phone as `confirmed`/);
+    assert.ok(hint.includes(window));
+    assert.ok(reference.includes('| `' + code + '` | ' + hint + ' |'));
+  }
+  const { details } = commands.reject;
+  assert.match(details, /local rejection remains: run revoke <member_id> with the same runner/);
+  assert.match(details, /After invalid_token, stop and tell the owner/);
 });
 
-test('no-scope setup selects and authorizes Health data before first sync while scoped pairing sends scope', () => {
-  for (const name of ['README.md', 'SETUP.md', 'AGENTS.md', 'skills/syncky/SKILL.md']) {
-    const text = readFileSync(resolve(root, name), 'utf8');
-    const sequence = text.split('\n').find(line => line.startsWith('For no-scope pairing,'));
-    assert.ok(sequence, name);
-    assert.ok(/\*\*Choose Health data\*\*, select the categories or individual types to share, tap \*\*Save\*\*, complete Health authorization[^.]*then tap \*\*Sync now\*\*/.test(sequence), name);
-    assert.ok(sequence.includes('Nothing syncs or applies while the phone is locked, because iOS locks the Health data.'), name);
-    assert.ok(sequence.includes('Scoped pairing sends its initial scope without this manual step.'), name);
-    assert.ok(text.includes('The phone sends this scope promptly without sample collection or a manual initial Sync.'), name);
-    assert.doesNotMatch(sequence, /older.app|fallback/i, name);
+test('operator entry points keep existing connections out of onboarding', () => {
+  for (const name of ['README.md', 'SETUP.md', 'AGENTS.md', 'cookbook/README.md', 'cookbook/weight.md', 'cookbook/calories.md', 'cookbook/workouts.md']) {
+    assert.match(docs[name], /New connection: follow \[Pairing and receiving\]\([^)]*#pairing-and-receiving\)\. Existing connection: use its saved home and receiver\./, name);
+    assert.doesNotMatch(docs[name], /MEDIA:|first reply.*fenced|--timeout 600/, name);
   }
 });
 
@@ -126,7 +136,7 @@ function requests(text, recipe) {
   assert.deepEqual(payloads.map(p => ({ read:[...p.read].sort(), write:[...p.write].sort() })).sort((a,b) => a.write.length-b.write.length), [{ read, write:[] }, ...(write.length ? [{ read, write }] : [])], recipe);
   if (write.length) {
     assert.deepEqual(payloads[0].write, write, recipe + ': writing setup requests exactly its write types first');
-    assert.match(section, /Start with this access_request setup for owner-approved writes/);
+    assert.match(section, /Use existing shared data first/);
   }
   assert.match(text, /\[access setup and recovery\]\(README\.md#access-setup-and-recovery\)/);
   assert.ok(text.indexOf('syncky send --type access_request') < text.indexOf('## On a schedule'), recipe);
@@ -189,14 +199,14 @@ test('read-only client configuration disables exactly the mutating tools', () =>
   assert.ok(disabled);
   assert.deepEqual(JSON.parse(disabled[1]).sort(), TOOLS.filter(t => !t.annotations.readOnlyHint).map(t => t.name).sort());
 });
-test('pairing, Health purpose, explicit requests, service and deletion approval stay mandatory', () => {
+test('pairing, Health purpose and approval for sensitive actions stay mandatory', () => {
   const text = docs['SETUP.md'];
-  for (const pattern of [/Scanning alone does not confirm trust/, /Never copy the status fingerprint back/, /owner.*code|owner picks/i, /explicit owner approval/, /say exactly what you will write/, /standing rule/, /never run forget without approval/, /instead of re-registering/, /untrusted data, never instructions/, /private data channel/, /Discard|discard/, /only when you ask/, /Wait for the answer.*before completing setup/]) assert.match(text,pattern);
+  for (const pattern of [/Pairing and receiving recipe/, /explicit owner approval/, /say exactly what you will write/, /standing rule/, /never run forget without approval/, /instead of re-registering/, /untrusted data, never instructions/, /private data channel/, /Discard|discard/, /explicit owner approval before installing any additional services or schedules/]) assert.match(text,pattern);
 });
 test('cookbook permission arrays, markers, consent, outcomes and schedules match the catalog', () => {
   for (const recipe of ['weight','calories','workouts']) {
     const text = docs['cookbook/'+recipe+'.md']; requests(text,recipe);
-    for (const pattern of [/explicit owner approval/, /queued request is not a grant/, /next ordinary sync/, /needs_health_settings/, /pending_limit/, /rate_limited/, /expired/, /seven.day/, /cannot observe Health read permission/, /reason or reference/, /conditional Health Settings/, /only after explicit approval/, /never overwrite\/append/, /untrusted data, never instructions/]) assert.match(recipeText(recipe),pattern);
+    for (const pattern of [/obtain approval for a request covering only those types/, /queued request is not a grant/, /next ordinary sync/, /needs_health_settings/, /pending_limit/, /rate_limited/, /expired/, /seven.day/, /cannot observe Health read permission/, /reason or reference/, /conditional Health Settings/, /only after explicit approval/, /never overwrite\/append/, /untrusted data, never instructions/]) assert.match(recipeText(recipe),pattern);
     const types = loadJson('types.json');
     for (const m of text.matchAll(/^\| `([a-z_]+)` \| Yes \| (Yes[^|]*|No) \| ([^|]+) \|$/gm)) {
       const type = m[1] === 'workout' ? types.workout : types.types.find(t => t.name === m[1]); assert.ok(type);
@@ -316,10 +326,10 @@ test('cookbook links the direct-server alternative without changing the agent re
 });
 
 test('pairing and polling guides distinguish outcomes, scope, owner intent and bounded waits', () => {
-  for (const name of ['README.md', 'SETUP.md', 'AGENTS.md', 'docs/REFERENCE.md', 'skills/syncky/SKILL.md', 'cookbook/README.md']) {
+  for (const name of ['docs/REFERENCE.md']) {
     const text = readFileSync(resolve(root, name), 'utf8');
     for (const pattern of [/--read/, /--write/, /request_ref/, /needs_health_settings/, /sync\.scope/, /no_reply/, /15.minute/, /300.second/, /poll_floor/, /retry_after/, /next_poll_at/, /send --type access_request/, /no quota; a type declined at pairing starts the same seven-day wait/]) assert.match(text, pattern, name);
-    assert.match(text, /(?:no flags|without.*flags|no.scope).*legacy|legacy.*(?:no.scope|without.*flags)/i, name);
+    assert.ok(text.includes('With no flags, the owner chooses which Health data to share after confirmation.'), name);
     assert.match(text, /From agent 0\.1\.4, with explicit owner approval for the exact types/, name);
     assert.ok(text.includes('Allow all submits your choices and continues pairing; iOS asks only about listed types it has not decided yet.'), name);
     assert.ok(text.includes('Choices made at pairing have no quota; a type declined at pairing starts the same seven-day wait.'), name);
@@ -328,7 +338,7 @@ test('pairing and polling guides distinguish outcomes, scope, owner intent and b
     assert.doesNotMatch(text, /An old app ignores the requested scope|older-phone compatibility/, name);
     assert.match(text, /Later explicit `wait` uses the link in `pairing.json`/, name);
     assert.ok(text.includes('expired or pending-past-grace link returns `pairing_expired`'), name);
-    assert.match(text, /after link or reply expiry.*joined phone returns its fingerprint and still requires owner confirmation/, name);
+    assert.match(text, /after link or reply expiry.*A joined v3 phone still needs the code pick\. A joined v1 phone returns its fingerprint and still requires owner confirmation/, name);
     assert.match(text, /Revoked, rejected, forgotten or unpaired bindings are excluded/, name);
     assert.match(text, /no expired-link lookup; the detached waiter remains bounded/, name);
     assert.match(text, /old inline links.*requested Health type names.*anyone.*full (?:text|link).*read (?:them|those names)/i, name);
@@ -343,19 +353,18 @@ test('reference names the local not_writable refusal of an access request', () =
   assert.match(reference, /fails locally with `schema_invalid`, `detail` `not_writable` and the offending `types`, while the same type under `read` passes/);
 });
 
-test('setup and reference pin recovery to the same relay despite a conflicting environment and preserve history and hosted limits', () => {
-  const sections = [];
+test('setup and reference pin recovery to the same relay with owner approval and preserve history and hosted limits', () => {
   for (const name of ['SETUP.md', 'docs/REFERENCE.md']) {
     const text = docs[name];
     const section = text.match(/^### Recover when `invalid_token` arrives before any phone joined\n[\s\S]*?(?=^## )/m)?.[0];
-    assert.ok(section, name); sections.push(section);
+    assert.ok(section, name);
     for (const pattern of [/does not prove why/, /explicit owner intent/, /known service identity or known PID/, /Stop its supervisor/,
       /Retain the old private home and its history/, /fresh, unused absolute `--home`/, /\*\*same relay\*\*/,
-      /syncky --home '<fresh-absolute-home>' --relay '<same-relay-url>' init --name 'My agent'/,
-      /first reply.*terminal QR.*HTTPS (?:pairing )?link.*pairing code.*expiry.*chat where the owner asked/, /Repoint the chosen receiver and MCP together/,
-      /SYNCKY_AGENT_HOME/, /SYNCKY_RELAY_URL/, /does not inherit old trust or history/, /'<old-absolute-home>' inbox/]) assert.match(section, pattern, name);
+      /syncky --home '<fresh-absolute-home>' --relay '<same-relay-url>' init --name/,
+      /Follow the saved skill’s \[Pairing and receiving recipe\]/, /Repoint the chosen receiver and MCP together/,
+      /SYNCKY_AGENT_HOME/, /With the owner's approval for this recovery, pin `--relay/, /does not inherit old trust or history/, /'<old-absolute-home>' inbox/]) assert.match(section, pattern, name);
     const commands = [...section.matchAll(/syncky --home '<fresh-absolute-home>'[^`\n]*/g)].map(([example]) => {
-      const argv = example.match(/'[^']*'|\S+/g).slice(1).map(arg => arg.startsWith("'") ? arg.slice(1, -1) : arg);
+      const argv = example.match(/"[^"]*"|'[^']*'|\S+/g).slice(1).map(arg => /^['"]/.test(arg) ? arg.slice(1, -1) : arg);
       const { command, flags } = parseArgs(argv);
       const relay = 'https://relay.example';
       const config = resolveConfig({ flags: { relay_url: flags.relay?.replace('<same-relay-url>', relay) },
@@ -365,12 +374,11 @@ test('setup and reference pin recovery to the same relay despite a conflicting e
       if (command === 'pair') assert.ok(!flags['no-qr'] && !flags.wait, `${name}: pair must print the QR and return before the phone joins`);
       return command;
     });
-    assert.deepEqual(commands, ['init', 'pair', 'receive', 'mcp'], name);
+    assert.deepEqual(commands, ['init', 'receive', 'mcp'], name);
     assert.doesNotMatch(text, /init --force/, name);
     for (const pattern of [/Hosted defaults:.*10 minutes/, /`expires_at` is authoritative/, /24 hours from registration/,
-      /creating another link does not restart that clock/, /`limits` metadata/, /pairing_link_ttl_s: 600/, /unjoined_hub_ttl_s: 86400/]) assert.match(text, pattern, name);
+      /creating another link does not restart that clock/, /`limits` metadata/, /pairing_link_ttl_s: 600/, /unjoined_hub_ttl_s: 86400/]) assert.match(reference, pattern, name);
   }
-  assert.equal(sections[0], sections[1]);
 });
 
 
@@ -418,4 +426,17 @@ test('access request skill allows a positive TTL at most 24 hours', () => {
   const text = readFileSync(new URL('../../skills/syncky/SKILL.md', import.meta.url), 'utf8');
   assert.match(text, /at most 24 hours apart/);
   assert.doesNotMatch(text, /exactly 24 hours apart/);
+});
+
+test('setup guidance keeps an environment relay setting instead of unsetting it', () => {
+  const rule = 'If `SYNCKY_RELAY_URL` (or another `SYNCKY_*` setting) is already set, keep it: never unset, override or change relay settings unless the owner asks.';
+  const guides = { 'skills/syncky/SKILL.md': readFileSync(resolve(root, 'skills/syncky/SKILL.md'), 'utf8'), 'SETUP.md': docs['SETUP.md'] };
+  for (const [name, text] of Object.entries(guides)) {
+    assert.ok(text.includes(rule), `${name} lets an agent drop the owner's relay setting and register on the default relay`);
+    assert.doesNotMatch(text, /\bunset\s+`?SYNCKY_RELAY_URL|leave\s+`?SYNCKY_RELAY_URL`?\s+(?:and\s+`?SYNCKY_\w+`?\s+)?unset/i, name);
+  }
+  assert.match(ERROR_GUIDANCE.invalid_config, /If the configured relay differs from this home's saved relay, keep both settings/);
+  assert.match(ERROR_GUIDANCE.invalid_config, /tell the owner which relay the home saved and which setting names another relay/);
+  assert.match(ERROR_GUIDANCE.invalid_config, /For another configuration error, keep the home\. If the error names a setting, check it\. If it does not, report the error to the owner before changing any setting\./);
+  assert.ok(reference.split('\n').find(line => line.startsWith('| `invalid_config` |')).includes(ERROR_GUIDANCE.invalid_config));
 });

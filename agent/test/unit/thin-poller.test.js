@@ -115,6 +115,113 @@ for (const retryAfterS of [4, undefined]) test(`a refused early poll respects ${
   } finally { await loop.stop(); }
 });
 
+function floorRefusalFixture(t, { reason, retryAfterS, pairing = true, restarted = false, held }) {
+  const polls = [], refusal = { status: 429, retryAfterS, details: reason && { reason } };
+  let pick = [];
+  const relay = { async getMessages() {
+    polls.push(clock.now());
+    if (polls.length === 1 && !restarted) { await held; throw refusal; }
+    const messages = pick; pick = [];
+    return { messages, next_after: messages.at(-1)?.seq };
+  }, ack: async () => {} };
+  const homeFixture = { home: fixture(t), transport: createThinTransport({ tablePath }) };
+  createHomeState(homeFixture.home, identity);
+  const { home, clock, steps, sockets, poller } = receiverFixture(t, relay, homeFixture);
+  const at = clock.now(), answer = '123';
+  updateHomeState(home, s => {
+    s.transport.last_poll_at = s.transport.poll_attempt_at = at - 1800000;
+    if (restarted) Object.assign(s.transport, { poll_retry_at: at + retryAfterS * 1000, poll_retry_after_until: 0,
+      poll_retry_checkpoint: { attempted_at: at - 10000, reason: 'poll_floor' } });
+    if (pairing) s.pairings[pairingId] = { pairing_id: pairingId, status: 'pending', version: 3, pick_answer: answer,
+      expires_at: new Date(at + 600000).toISOString() };
+  });
+  async function phonePicks() {
+    const message = await delivery(homeFixture.transport, 1, { v: 1, type: 'pair_pick', choice: answer });
+    createThinPairing(home, { now: () => new Date(clock.now()) }).join({ member_id: keys.dev1.member_id, role: 'device',
+      public_key: keys.dev1.pk, pairing_id: pairingId, joined_at: new Date(clock.now()).toISOString() }, { verified: true });
+    pick = [message];
+  }
+  async function advanceTo(target) {
+    while (clock.now() < target) {
+      const paused = await steps.next();
+      clock.advance(Math.min(paused.ms, target - clock.now()));
+      paused.resume();
+    }
+  }
+  return { home, clock, steps, sockets, poller, polls, at, phonePicks, advanceTo };
+}
+
+test('a pick after a poll-floor refusal is received within one fast-poll tick instead of after the Retry-After', async t => {
+  const f = floorRefusalFixture(t, { reason: 'agent_poll_floor', retryAfterS: 290 });
+  const loop = f.poller.start();
+  try {
+    await f.steps.next().then(step => step.resume());
+    assert.deepEqual(f.polls, [f.at]);
+    await f.advanceTo(f.at + 60000);
+    await f.phonePicks();
+    await f.advanceTo(f.at + 60000 + 25000);
+    assert.equal(f.polls.length, 2, 'the join did not lift the poll-floor deferral');
+    assert.ok(f.polls[1] <= f.at + 60000 + 25000);
+    assert.equal(readHomeState(f.home).members[keys.dev1.member_id].state, 'confirmed');
+  } finally { await loop.stop(); }
+});
+
+test('a poll-floor refusal that arrives after the join cannot delay the pick by its Retry-After', async t => {
+  const response = Promise.withResolvers();
+  const f = floorRefusalFixture(t, { reason: 'agent_poll_floor', retryAfterS: 290, held: response.promise });
+  const loop = f.poller.start();
+  try {
+    await waitFor(() => f.polls.length === 1, { what: 'the first poll' });
+    f.clock.advance(1000);
+    await f.phonePicks();
+    response.resolve();
+    await f.advanceTo(f.at + 1000 + 25000);
+    assert.equal(f.polls.length, 2, 'the late refusal restored the poll-floor deferral');
+    assert.equal(readHomeState(f.home).members[keys.dev1.member_id].state, 'confirmed');
+  } finally { response.resolve(); await loop.stop(); }
+});
+
+test('a receiver restarted inside a poll-floor wait opens the pairing hint socket and polls on the join hint', async t => {
+  const f = floorRefusalFixture(t, { retryAfterS: 290, restarted: true });
+  const loop = f.poller.start();
+  try {
+    await f.steps.next().then(step => step.resume());
+    assert.equal(f.sockets.length, 1, 'the hint socket waited for the poll floor');
+    f.sockets[0].open();
+    await f.advanceTo(f.at + 60000);
+    await f.phonePicks();
+    f.sockets[0].message('changed');
+    await waitFor(() => readHomeState(f.home).members[keys.dev1.member_id].state === 'confirmed', { what: 'the pick confirmation' });
+    assert.deepEqual(f.polls, [f.at + 60000]);
+  } finally { await loop.stop(); }
+});
+
+test('a join does not lift a token-rate Retry-After', async t => {
+  const f = floorRefusalFixture(t, { reason: 'token_rate', retryAfterS: 120 });
+  const loop = f.poller.start();
+  try {
+    await f.steps.next().then(step => step.resume());
+    await f.advanceTo(f.at + 60000);
+    await f.phonePicks();
+    await f.advanceTo(f.at + 119999);
+    assert.deepEqual(f.polls, [f.at]);
+    await f.advanceTo(f.at + 121000);
+    assert.deepEqual(f.polls, [f.at, f.at + 120000]);
+  } finally { await loop.stop(); }
+});
+
+test('outside a pairing window a poll-floor refusal still waits its full Retry-After', async t => {
+  const f = floorRefusalFixture(t, { reason: 'agent_poll_floor', retryAfterS: 290, pairing: false });
+  const loop = f.poller.start();
+  try {
+    await f.steps.next().then(step => step.resume());
+    await f.advanceTo(f.at + 289999);
+    assert.deepEqual(f.polls, [f.at]);
+    await f.advanceTo(f.at + 291000);
+    assert.deepEqual(f.polls, [f.at, f.at + 290000]);
+  } finally { await loop.stop(); }
+});
+
 test('receiver spends one retry budget across overlapping windows and renews it after eligibility ends', async t => {
   const polls = [], relay = { async getMessages() { polls.push(clock.now()); return { messages: [] }; } };
   const { home, clock, steps, sockets, poller } = receiverFixture(t, relay);
@@ -1192,7 +1299,7 @@ test('scoped one-shot receive holds before proof and learns scope only from an e
     ack: async seq => { acked = seq; },
   };
   const service = () => createPairingService({ home, relay, publicKey: identity.public_key, agentName: 'Lab', now: clock });
-  await service().startPairing({ read: ['steps'], write: ['body_mass'] });
+  await service().startPairing({ v2: true, read: ['steps'], write: ['body_mass'] });
   const credentials = readPairingFile(home), request = credentials.requested_scope;
   rows = [{ seq: 1, kind: 'system', event: 'member_joined', body: member },
     await delivery(transport, 2, { ...resolvedReply(), request_ref: request.request_ref })];

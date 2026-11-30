@@ -1,5 +1,5 @@
 import nodeFs from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import QRCode from 'qrcode-terminal/vendor/QRCode/index.js';
 import QRErrorCorrectLevel from 'qrcode-terminal/vendor/QRCode/QRErrorCorrectLevel.js';
@@ -57,6 +57,56 @@ export function qrSvg(matrix) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size * 8}" height="${size * 8}" viewBox="0 0 ${size} ${size}" shape-rendering="crispEdges"><path fill="#fff" d="M0 0h${size}v${size}H0z"/><path fill="#000" d="${paths.join('')}"/></svg>\n`;
 }
 
+export function isInsideDirectory(parent, path, { fs = nodeFs } = {}) {
+  const real = path => {
+    for (let at = resolve(path), rest = ''; ; rest = join(basename(at), rest), at = dirname(at)) {
+      try { return join(fs.realpathSync.native(at), rest); } catch { if (at === dirname(at)) return resolve(path); }
+    }
+  };
+  const rel = relative(real(parent), real(path));
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+// Hermes delivers a reply line `MEDIA:<path>` as an attachment and always accepts files under its cache/images.
+export function hermesImageDirectory(env = {}, home, { fs = nodeFs } = {}) {
+  const directory = path => { try { return isAbsolute(path) && fs.statSync(path).isDirectory() ? path : null; } catch { return null; } };
+  const scratch = typeof env.HERMES_SCRATCH_DIR === 'string' && isAbsolute(env.HERMES_SCRATCH_DIR) && /[/\\]cache[/\\]scratch[/\\]?$/.test(env.HERMES_SCRATCH_DIR) ? dirname(dirname(resolve(env.HERMES_SCRATCH_DIR))) : '';
+  const root = directory(env.HERMES_HOME ?? '') ?? directory(scratch) ?? (env.HERMES_REAL_HOME ? directory(join(env.HERMES_REAL_HOME, '.hermes')) : null);
+  if (!root) return null;
+  const images = join(root, 'cache', 'images');
+  return isInsideDirectory(home, images, { fs }) ? null : images;
+}
+
+export function createHostQrImage(doc, displayedUri, target, { publicLink = false, fs = nodeFs } = {}) {
+  let absolute, bytes, created = false;
+  try {
+    if (!publicLink || typeof target !== 'string' || !isAbsolute(target) || !isPairingId(doc.pairing_id)) return null;
+    const directory = /\.png$/i.test(target) ? null : resolve(target);
+    absolute = directory ? join(directory, `${doc.pairing_id}.png`) : resolve(target);
+    bytes = qrPng(pairingQr(displayedUri));
+    if (directory) fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const fd = fs.openSync(absolute, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+    created = true;
+    try { fs.fchmodSync(fd, 0o600); writeAll(fd, bytes, { fs }); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    return absolute;
+  } catch {
+    try {
+      if (created) fs.unlinkSync(absolute);
+      else if (bytes) {
+        const stat = fs.lstatSync(absolute);
+        if (stat.isFile() && stat.size === bytes.length) {
+          const existing = Buffer.alloc(bytes.length + 1);
+          const fd = fs.openSync(absolute, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+          try {
+            if (fs.readSync(fd, existing, 0, existing.length, 0) === bytes.length && existing.subarray(0, bytes.length).equals(bytes)) return absolute;
+          } finally { fs.closeSync(fd); }
+        }
+      }
+    } catch {}
+    return null;
+  }
+}
+
 export function cleanupPairingQr(home, liveId, { fs = nodeFs } = {}) {
   try {
     privateStat(home, { fs, directory: true });
@@ -73,12 +123,12 @@ export function cleanupPairingQr(home, liveId, { fs = nodeFs } = {}) {
   } catch {}
 }
 
-export function createPairingQrFiles(home, doc, { qrPng: png, qrSvg: svg } = {}, { fs = nodeFs } = {}) {
+export function createPairingQrFiles(home, doc, displayedUri, { qrPng: png, qrSvg: svg } = {}, { fs = nodeFs } = {}) {
   if (![png, svg].every(flag => flag === undefined || typeof flag === 'boolean') || !isPairingId(doc.pairing_id)) throw new LocalStateError('invalid_input', 'QR images require boolean flags and a valid pairing');
   if (!png && !svg) return {};
   const directory = privateDirectory(resolve(home, 'pairing-qr'), { fs }), files = {};
   try {
-    const matrix = pairingQr(doc.uri);
+    const matrix = pairingQr(displayedUri);
     for (const [format, enabled] of [['png', png], ['svg', svg]]) {
       if (!enabled) continue;
       const absolute = join(directory, `${doc.pairing_id}.${format}`);

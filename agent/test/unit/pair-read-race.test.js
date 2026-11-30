@@ -103,7 +103,7 @@ for (const stage of ['access maintenance', 'join', 'expiry', 'join cleanup']) {
       baseUrl: 'http://127.0.0.1:8787', createPairing: async () => ({ hub_id: identity.hub_id,
         pairing_id: pairingId, pairing_token: `pt_${'P'.repeat(43)}`, expires_at: '2026-11-08T00:05:00Z', pairing_scope_stored: true }),
     } });
-    await pairing.startPairing({ read: ['steps'] });
+    await pairing.startPairing({ v2: true, read: ['steps'] });
     updateHomeState(home, s => {
       const row = s.pairings[pairingId];
       if (stage === 'access maintenance' || stage === 'expiry') {
@@ -170,7 +170,7 @@ for (const stage of ['access maintenance', 'expiry']) test(`waiter startup clean
     baseUrl: 'http://127.0.0.1:8787', createPairing: async () => ({ hub_id: identity.hub_id,
       pairing_id: pairingId, pairing_token: `pt_${'P'.repeat(43)}`, expires_at: '2026-11-08T00:05:00Z', pairing_scope_stored: true }),
   } });
-  await pairing.startPairing({ read: ['steps'] });
+  await pairing.startPairing({ v2: true, read: ['steps'] });
   updateHomeState(home, s => {
     s.pairings[pairingId].status = 'expired';
     if (stage === 'expiry') s.pairings[pairingId].access.state = 'cancelled';
@@ -198,7 +198,7 @@ test('receive --once retries state renames after watching a scoped pairing', asy
     baseUrl: 'http://127.0.0.1:8787', createPairing: async () => ({ hub_id: identity.hub_id,
       pairing_id: `p_${'A'.repeat(22)}`, pairing_token: `pt_${'P'.repeat(43)}`, expires_at: '2026-11-08T00:05:00Z', pairing_scope_stored: true }),
   } });
-  await pairing.startPairing({ read: ['steps'] });
+  await pairing.startPairing({ v2: true, read: ['steps'] });
   let polls = 0, refreshes = 0;
   const runtime = createRuntime({ home, env: {}, now, fetch: async url => {
     const path = new URL(url).pathname;
@@ -320,7 +320,7 @@ for (const completed of [false, true]) test(`pairing refresh retries member stat
     getPairing: async () => { refreshes++; return { status: 'completed', member_id: member.member_id, public_key: member.public_key }; },
     listMembers: async () => { listings++; race.arm(1); return { members: [member] }; },
   } });
-  await pairing.startPairing({ read: ['steps'] });
+  await pairing.startPairing({ v2: true, read: ['steps'] });
   if (completed) {
     updateHomeState(home, s => {
       s.members[member.member_id] = member;
@@ -470,7 +470,7 @@ for (const stage of ['current pairing', 'member state']) test(`pair-waiter survi
     baseUrl: 'http://127.0.0.1:8787', createPairing: async () => ({ hub_id: identity.hub_id,
       pairing_id: `p_${'A'.repeat(22)}`, pairing_token: `pt_${'P'.repeat(43)}`, expires_at: '2026-11-08T00:05:00Z' }),
   } });
-  const started = await pairing.startPairing(), race = replaceDuringRead(t, home), timers = new Set();
+  const started = await pairing.startPairing({ v2: true }), race = replaceDuringRead(t, home), timers = new Set();
   let stderr = '', requests = 0, sleeps = 0;
   const code = await main(['--home', home, 'pair-waiter', started.pairing_id], {
     env: {}, now, WebSocket: null, stdout: { write: () => assert.fail('unexpected stdout') },

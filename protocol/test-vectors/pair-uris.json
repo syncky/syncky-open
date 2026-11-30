@@ -447,8 +447,8 @@
       }
     },
     {
-      "name": "unsupported_version_3",
-      "uri": "syncky://pair?v=3&r=relay.example.test&h=hub_AAAAAAAAAAAAAAAAAAAAAA&t=pt_3gPoOIYU79WNUntyiFCMAh9dM8jn9EGrq6qbPfZCB54&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac",
+      "name": "unsupported_version_4",
+      "uri": "syncky://pair?v=4&r=relay.example.test&h=hub_AAAAAAAAAAAAAAAAAAAAAA&t=pt_3gPoOIYU79WNUntyiFCMAh9dM8jn9EGrq6qbPfZCB54&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac",
       "allow_insecure": false,
       "expect": {
         "ok": false,
@@ -484,7 +484,7 @@
     },
     {
       "name": "unsupported_version_before_missing_params",
-      "uri": "syncky://pair?v=3",
+      "uri": "syncky://pair?v=4",
       "allow_insecure": false,
       "expect": {
         "ok": false,
@@ -1292,8 +1292,8 @@
       }
     },
     {
-      "name": "https_unsupported_version_3",
-      "uri": "https://syncky.app/pair#v=3&r=relay.example.test&h=hub_AAAAAAAAAAAAAAAAAAAAAA&t=pt_3gPoOIYU79WNUntyiFCMAh9dM8jn9EGrq6qbPfZCB54&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac",
+      "name": "https_unsupported_version_4",
+      "uri": "https://syncky.app/pair#v=4&r=relay.example.test&h=hub_AAAAAAAAAAAAAAAAAAAAAA&t=pt_3gPoOIYU79WNUntyiFCMAh9dM8jn9EGrq6qbPfZCB54&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac",
       "allow_insecure": false,
       "expect": {
         "ok": false,
@@ -1329,7 +1329,7 @@
     },
     {
       "name": "https_unsupported_version_before_missing_params",
-      "uri": "https://syncky.app/pair#v=3",
+      "uri": "https://syncky.app/pair#v=4",
       "allow_insecure": false,
       "expect": {
         "ok": false,
@@ -3131,7 +3131,7 @@
     },
     {
       "name": "scope_v1_envelope_0_encoding_before_version",
-      "uri": "syncky://pair?v=3&r=relay.example.test&h=hub_AAAAAAAAAAAAAAAAAAAAAA&t=pt_3gPoOIYU79WNUntyiFCMAh9dM8jn9EGrq6qbPfZCB54&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac&read=%ZZ",
+      "uri": "syncky://pair?v=4&r=relay.example.test&h=hub_AAAAAAAAAAAAAAAAAAAAAA&t=pt_3gPoOIYU79WNUntyiFCMAh9dM8jn9EGrq6qbPfZCB54&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac&read=%ZZ",
       "allow_insecure": false,
       "expect": {
         "ok": false,
@@ -4148,7 +4148,7 @@
     },
     {
       "name": "scope_v1_envelope_3_encoding_before_version",
-      "uri": "https://syncky.app/pair#v=3&r=relay.example.test&h=hub_AAAAAAAAAAAAAAAAAAAAAA&t=pt_3gPoOIYU79WNUntyiFCMAh9dM8jn9EGrq6qbPfZCB54&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac&read=%ZZ",
+      "uri": "https://syncky.app/pair#v=4&r=relay.example.test&h=hub_AAAAAAAAAAAAAAAAAAAAAA&t=pt_3gPoOIYU79WNUntyiFCMAh9dM8jn9EGrq6qbPfZCB54&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac&read=%ZZ",
       "allow_insecure": false,
       "expect": {
         "ok": false,
@@ -5170,7 +5170,7 @@
     },
     {
       "name": "scope_v2_envelope_0_encoding_before_version",
-      "uri": "syncky://pair?v=3&r=relay.example.test&h=hub_AAAAAAAAAAAAAAAAAAAAAA&t=pt_3gPoOIYU79WNUntyiFCMAh9dM8jn9EGrq6qbPfZCB54&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac&c=xDNCXlrg0ZFTMxtF17uicg&read=%ZZ",
+      "uri": "syncky://pair?v=4&r=relay.example.test&h=hub_AAAAAAAAAAAAAAAAAAAAAA&t=pt_3gPoOIYU79WNUntyiFCMAh9dM8jn9EGrq6qbPfZCB54&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac&c=xDNCXlrg0ZFTMxtF17uicg&read=%ZZ",
       "allow_insecure": false,
       "expect": {
         "ok": false,
@@ -6212,7 +6212,7 @@
     },
     {
       "name": "scope_v2_envelope_3_encoding_before_version",
-      "uri": "https://syncky.app/pair#v=3&r=relay.example.test&h=hub_AAAAAAAAAAAAAAAAAAAAAA&t=pt_3gPoOIYU79WNUntyiFCMAh9dM8jn9EGrq6qbPfZCB54&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac&c=xDNCXlrg0ZFTMxtF17uicg&read=%ZZ",
+      "uri": "https://syncky.app/pair#v=4&r=relay.example.test&h=hub_AAAAAAAAAAAAAAAAAAAAAA&t=pt_3gPoOIYU79WNUntyiFCMAh9dM8jn9EGrq6qbPfZCB54&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac&c=xDNCXlrg0ZFTMxtF17uicg&read=%ZZ",
       "allow_insecure": false,
       "expect": {
         "ok": false,
@@ -6458,6 +6458,204 @@
         "ok": false,
         "error": "invalid_uri",
         "param": "a"
+      }
+    },
+    {
+      "name": "valid_v3",
+      "uri": "syncky://pair?v=3&r=relay.example.test&h=hub_AAAAAAAAAAAAAAAAAAAAAA&p=p_JAddP_0nTolbZO30xDAilg&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac",
+      "allow_insecure": false,
+      "expect": {
+        "ok": true,
+        "relay_base": "https://relay.example.test",
+        "hub_id": "hub_AAAAAAAAAAAAAAAAAAAAAA",
+        "pairing_id": "p_JAddP_0nTolbZO30xDAilg",
+        "agent_public_key": "--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU",
+        "agent_name": "Kitchen Mac"
+      }
+    },
+    {
+      "name": "valid_v3_https",
+      "uri": "https://syncky.app/pair#v=3&r=relay.example.test&h=hub_AAAAAAAAAAAAAAAAAAAAAA&p=p_JAddP_0nTolbZO30xDAilg&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac",
+      "allow_insecure": false,
+      "expect": {
+        "ok": true,
+        "relay_base": "https://relay.example.test",
+        "hub_id": "hub_AAAAAAAAAAAAAAAAAAAAAA",
+        "pairing_id": "p_JAddP_0nTolbZO30xDAilg",
+        "agent_public_key": "--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU",
+        "agent_name": "Kitchen Mac"
+      }
+    },
+    {
+      "name": "v3_missing_p",
+      "uri": "syncky://pair?v=3&r=relay.example.test&h=hub_AAAAAAAAAAAAAAAAAAAAAA&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac",
+      "allow_insecure": false,
+      "version": 3,
+      "expect": {
+        "ok": false,
+        "error": "invalid_uri",
+        "param": "p"
+      }
+    },
+    {
+      "name": "v3_bad_p",
+      "uri": "syncky://pair?v=3&r=relay.example.test&h=hub_AAAAAAAAAAAAAAAAAAAAAA&p=short&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac",
+      "allow_insecure": false,
+      "version": 3,
+      "expect": {
+        "ok": false,
+        "error": "invalid_uri",
+        "param": "p"
+      }
+    },
+    {
+      "name": "v3_duplicate_p",
+      "uri": "syncky://pair?v=3&r=relay.example.test&h=hub_AAAAAAAAAAAAAAAAAAAAAA&p=p_JAddP_0nTolbZO30xDAilg&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac&p=p_JAddP_0nTolbZO30xDAilg",
+      "allow_insecure": false,
+      "version": 3,
+      "expect": {
+        "ok": false,
+        "error": "invalid_uri",
+        "param": "p"
+      }
+    },
+    {
+      "name": "v3_bare_p",
+      "uri": "syncky://pair?v=3&r=relay.example.test&h=hub_AAAAAAAAAAAAAAAAAAAAAA&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac&p",
+      "allow_insecure": false,
+      "version": 3,
+      "expect": {
+        "ok": false,
+        "error": "invalid_uri",
+        "param": "p"
+      }
+    },
+    {
+      "name": "v3_with_t",
+      "uri": "syncky://pair?v=3&r=relay.example.test&h=hub_AAAAAAAAAAAAAAAAAAAAAA&p=p_JAddP_0nTolbZO30xDAilg&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac&t=pt_3gPoOIYU79WNUntyiFCMAh9dM8jn9EGrq6qbPfZCB54",
+      "allow_insecure": false,
+      "version": 3,
+      "expect": {
+        "ok": false,
+        "error": "invalid_uri",
+        "param": "t"
+      }
+    },
+    {
+      "name": "v3_with_c",
+      "uri": "syncky://pair?v=3&r=relay.example.test&h=hub_AAAAAAAAAAAAAAAAAAAAAA&p=p_JAddP_0nTolbZO30xDAilg&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac&c=xDNCXlrg0ZFTMxtF17uicg",
+      "allow_insecure": false,
+      "version": 3,
+      "expect": {
+        "ok": false,
+        "error": "invalid_uri",
+        "param": "c"
+      }
+    },
+    {
+      "name": "v3_with_a",
+      "uri": "syncky://pair?v=3&r=relay.example.test&h=hub_AAAAAAAAAAAAAAAAAAAAAA&p=p_JAddP_0nTolbZO30xDAilg&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac&a=1",
+      "allow_insecure": false,
+      "version": 3,
+      "expect": {
+        "ok": false,
+        "error": "invalid_uri",
+        "param": "a"
+      }
+    },
+    {
+      "name": "v3_with_request_ref",
+      "uri": "syncky://pair?v=3&r=relay.example.test&h=hub_AAAAAAAAAAAAAAAAAAAAAA&p=p_JAddP_0nTolbZO30xDAilg&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac&request_ref=0123456789abcdef0123456789abcdef",
+      "allow_insecure": false,
+      "version": 3,
+      "expect": {
+        "ok": false,
+        "error": "invalid_uri",
+        "param": "request_ref"
+      }
+    },
+    {
+      "name": "v3_with_read",
+      "uri": "syncky://pair?v=3&r=relay.example.test&h=hub_AAAAAAAAAAAAAAAAAAAAAA&p=p_JAddP_0nTolbZO30xDAilg&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac&read=%5B%5D",
+      "allow_insecure": false,
+      "version": 3,
+      "expect": {
+        "ok": false,
+        "error": "invalid_uri",
+        "param": "read"
+      }
+    },
+    {
+      "name": "v3_with_write",
+      "uri": "syncky://pair?v=3&r=relay.example.test&h=hub_AAAAAAAAAAAAAAAAAAAAAA&p=p_JAddP_0nTolbZO30xDAilg&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac&write=%5B%5D",
+      "allow_insecure": false,
+      "version": 3,
+      "expect": {
+        "ok": false,
+        "error": "invalid_uri",
+        "param": "write"
+      }
+    },
+    {
+      "name": "v3_bare_t",
+      "uri": "syncky://pair?v=3&r=relay.example.test&h=hub_AAAAAAAAAAAAAAAAAAAAAA&p=p_JAddP_0nTolbZO30xDAilg&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac&t",
+      "allow_insecure": false,
+      "version": 3,
+      "expect": {
+        "ok": false,
+        "error": "invalid_uri",
+        "param": "t"
+      }
+    },
+    {
+      "name": "v3_badly_encoded_c_fails_in_the_first_pass",
+      "uri": "syncky://pair?v=3&r=relay.example.test&h=hub_AAAAAAAAAAAAAAAAAAAAAA&p=p_JAddP_0nTolbZO30xDAilg&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac&c=%ZZ",
+      "allow_insecure": false,
+      "version": 3,
+      "expect": {
+        "ok": false,
+        "error": "invalid_uri",
+        "param": "encoding"
+      }
+    },
+    {
+      "name": "v3_unknown_key_ignored",
+      "uri": "syncky://pair?v=3&r=relay.example.test&h=hub_AAAAAAAAAAAAAAAAAAAAAA&p=p_JAddP_0nTolbZO30xDAilg&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac&x=%ZZ",
+      "allow_insecure": false,
+      "expect": {
+        "ok": true,
+        "relay_base": "https://relay.example.test",
+        "hub_id": "hub_AAAAAAAAAAAAAAAAAAAAAA",
+        "pairing_id": "p_JAddP_0nTolbZO30xDAilg",
+        "agent_public_key": "--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU",
+        "agent_name": "Kitchen Mac"
+      }
+    },
+    {
+      "name": "v2_with_malformed_p_ignored",
+      "uri": "syncky://pair?v=2&r=relay.example.test&h=hub_AAAAAAAAAAAAAAAAAAAAAA&t=pt_3gPoOIYU79WNUntyiFCMAh9dM8jn9EGrq6qbPfZCB54&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac&c=xDNCXlrg0ZFTMxtF17uicg&p=%ZZ",
+      "allow_insecure": false,
+      "expect": {
+        "ok": true,
+        "relay_base": "https://relay.example.test",
+        "hub_id": "hub_AAAAAAAAAAAAAAAAAAAAAA",
+        "pairing_token": "pt_3gPoOIYU79WNUntyiFCMAh9dM8jn9EGrq6qbPfZCB54",
+        "agent_public_key": "--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU",
+        "agent_name": "Kitchen Mac",
+        "pair_secret": "xDNCXlrg0ZFTMxtF17uicg"
+      }
+    },
+    {
+      "name": "v1_with_duplicate_p_ignored",
+      "uri": "syncky://pair?v=1&r=relay.example.test&h=hub_AAAAAAAAAAAAAAAAAAAAAA&t=pt_3gPoOIYU79WNUntyiFCMAh9dM8jn9EGrq6qbPfZCB54&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac&p=p_JAddP_0nTolbZO30xDAilg&p=p_JAddP_0nTolbZO30xDAilg",
+      "allow_insecure": false,
+      "expect": {
+        "ok": true,
+        "relay_base": "https://relay.example.test",
+        "hub_id": "hub_AAAAAAAAAAAAAAAAAAAAAA",
+        "pairing_token": "pt_3gPoOIYU79WNUntyiFCMAh9dM8jn9EGrq6qbPfZCB54",
+        "agent_public_key": "--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU",
+        "agent_name": "Kitchen Mac"
       }
     },
     {
@@ -7437,6 +7635,137 @@
         "scope_on_relay": true
       },
       "uri": "https://syncky.app/pair#v=2&r=127.0.0.1%3A8787&h=hub_AAAAAAAAAAAAAAAAAAAAAA&t=pt_3gPoOIYU79WNUntyiFCMAh9dM8jn9EGrq6qbPfZCB54&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac&c=xDNCXlrg0ZFTMxtF17uicg&a=1&s=http"
+    },
+    {
+      "name": "build_v3_https",
+      "input": {
+        "relay_base": "https://relay.example.test",
+        "hub_id": "hub_AAAAAAAAAAAAAAAAAAAAAA",
+        "pairing_id": "p_JAddP_0nTolbZO30xDAilg",
+        "agent_public_key": "--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU",
+        "agent_name": "Kitchen Mac"
+      },
+      "uri": "https://syncky.app/pair#v=3&r=relay.example.test&h=hub_AAAAAAAAAAAAAAAAAAAAAA&p=p_JAddP_0nTolbZO30xDAilg&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac"
+    },
+    {
+      "name": "short_valid",
+      "uri": "https://syncky.app/pair#v=3AAECAwQFBgcICQoLDA0ODw",
+      "allow_insecure": false,
+      "expect": {
+        "ok": true,
+        "short": true,
+        "site": "syncky.app",
+        "fingerprint": "AAECAwQFBgcICQoLDA0ODw"
+      }
+    },
+    {
+      "name": "short_wrong_length",
+      "uri": "https://syncky.app/pair#v=3AAECAwQFBgcICQoLDA0OD",
+      "allow_insecure": false,
+      "expect": {
+        "ok": false,
+        "error": "unsupported_version"
+      }
+    },
+    {
+      "name": "short_bad_alphabet",
+      "uri": "https://syncky.app/pair#v=3AAECAwQFBgcICQoLDA0OD+",
+      "allow_insecure": false,
+      "expect": {
+        "ok": false,
+        "error": "unsupported_version"
+      }
+    },
+    {
+      "name": "short_non_canonical_last_character",
+      "uri": "https://syncky.app/pair#v=3AAECAwQFBgcICQoLDA0ODB",
+      "allow_insecure": false,
+      "expect": {
+        "ok": false,
+        "error": "invalid_uri",
+        "param": "link"
+      }
+    },
+    {
+      "name": "short_on_legacy_scheme_refused",
+      "uri": "syncky://pair?v=3AAECAwQFBgcICQoLDA0ODw",
+      "allow_insecure": false,
+      "expect": {
+        "ok": false,
+        "error": "unsupported_version"
+      }
+    },
+    {
+      "name": "short_on_foreign_site_refused",
+      "uri": "https://other.example/pair#v=3AAECAwQFBgcICQoLDA0ODw",
+      "allow_insecure": false,
+      "expect": {
+        "ok": false,
+        "error": "invalid_uri",
+        "param": "link"
+      }
+    },
+    {
+      "name": "long_v3_unchanged",
+      "uri": "https://syncky.app/pair#v=3&r=relay.example.test&h=hub_AAAAAAAAAAAAAAAAAAAAAA&p=p_JAddP_0nTolbZO30xDAilg&k=--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU&n=Kitchen%20Mac",
+      "allow_insecure": false,
+      "expect": {
+        "ok": true,
+        "relay_base": "https://relay.example.test",
+        "hub_id": "hub_AAAAAAAAAAAAAAAAAAAAAA",
+        "pairing_id": "p_JAddP_0nTolbZO30xDAilg",
+        "agent_public_key": "--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU",
+        "agent_name": "Kitchen Mac"
+      }
+    },
+    {
+      "name": "empty_fragment_unchanged",
+      "uri": "https://syncky.app/pair#",
+      "allow_insecure": false,
+      "expect": {
+        "ok": false,
+        "error": "invalid_uri",
+        "param": "v"
+      }
+    },
+    {
+      "name": "bare_v3_unchanged",
+      "uri": "https://syncky.app/pair#v=3",
+      "allow_insecure": false,
+      "expect": {
+        "ok": false,
+        "error": "invalid_uri",
+        "param": "r"
+      }
+    },
+    {
+      "name": "v30_unchanged",
+      "uri": "https://syncky.app/pair#v=30",
+      "allow_insecure": false,
+      "expect": {
+        "ok": false,
+        "error": "unsupported_version"
+      }
+    },
+    {
+      "name": "v3_percent_unchanged",
+      "uri": "https://syncky.app/pair#v=3%",
+      "allow_insecure": false,
+      "expect": {
+        "ok": false,
+        "error": "invalid_uri",
+        "param": "encoding"
+      }
+    },
+    {
+      "name": "compat_0_2_reading_of_a_short_link",
+      "uri": "https://syncky.app/pair#v=3AAECAwQFBgcICQoLDA0ODw",
+      "allow_insecure": false,
+      "emulation": "0.2",
+      "expect": {
+        "ok": false,
+        "error": "unsupported_version"
+      }
     }
   ]
 }

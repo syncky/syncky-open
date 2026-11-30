@@ -1,9 +1,11 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
+import { Readable } from "node:stream";
 
 import { b64uEncode, formatTimestamp, isB64u } from "../../src/encoding.js";
 import { validateEnvelopeText } from "./envelope.js";
-import { HUB_ID_RE, PAIRING_TOKEN_RE, TOKEN_RE, uuidv7 } from "../../src/ids.js";
+import { HUB_ID_RE, PAIRING_ID_RE, PAIRING_TOKEN_RE, TOKEN_RE, uuidv7 } from "../../src/ids.js";
+import { isShortName, linkFingerprint } from "../../src/pair-link.js";
 
 const STATUS_CODES = {
   invalid_request: 400,
@@ -19,6 +21,8 @@ const STATUS_CODES = {
   method_not_allowed: 405,
   msg_id_conflict: 409,
   hub_full: 409,
+  pairing_in_use: 409,
+  pair_link_exists: 409,
   pairing_expired: 410,
   payload_too_large: 413,
   unsupported_media_type: 415,
@@ -45,6 +49,8 @@ const ROUTES = [
   { name: "register", method: "POST", re: /^\/v1\/agents\/register$/, auth: false },
   { name: "createPairing", method: "POST", re: /^\/v1\/pairings$/, auth: true },
   { name: "getPairing", method: "GET", re: /^\/v1\/pairings\/([^/]+)$/, auth: true },
+  { name: "createPairLink", method: "POST", re: /^\/v1\/pair-links$/, auth: true },
+  { name: "getPairLink", method: "GET", re: /^\/v1\/pair-links\/([A-Za-z0-9_-]{22})$/, auth: false },
   { name: "pair", method: "POST", re: /^\/v1\/pair$/, auth: false },
   { name: "listMembers", method: "GET", re: /^\/v1\/members$/, auth: true },
   { name: "updateWebhook", method: "PATCH", re: /^\/v1\/members\/me$/, auth: true },
@@ -175,11 +181,14 @@ export async function startRelayDouble({
   now = () => Date.now(),
   allowHttpWebhooks = true,
   pairingTtlS = 600,
+  publicPairing = true,
+  pairLinks = false,
   messageTtlS = 604_800,
   maxMembers = 8,
   maxPageBytes = 8 * 1024 * 1024,
   webhookBatch = 50,
   plans = "off",
+  inProcess = false,
 } = {}) {
   const iso = (ms) => formatTimestamp(new Date(ms));
   const state = {
@@ -203,6 +212,8 @@ export async function startRelayDouble({
   const failures = new Map();
   const delays = new Map();
   const gates = new Map(), releases = new Set();
+  const links = new Map();
+  const routes = pairLinks ? ROUTES : ROUTES.filter(r => r.name !== "createPairLink" && r.name !== "getPairLink");
 
   const activeMembers = (hub) =>
     [...hub.members.values()].filter((m) => m.revokedAt === null).sort((a, b) => a.joinedAt - b.joinedAt || (a.memberId < b.memberId ? -1 : 1));
@@ -369,10 +380,12 @@ export async function startRelayDouble({
 
     createPairing: ({ hub, member, text }) => {
       requireAgent(member);
-      const { pairing_scope_blob: pairingScopeBlob } = parseObject(text, 'invalid_request');
+      const { pairing_scope_blob: pairingScopeBlob, public: requestedPublic } = parseObject(text, 'invalid_request');
+      const publicJoin = publicPairing && requestedPublic === true;
+      if (publicJoin && pairingScopeBlob !== undefined) throw invalid("pairing_scope_blob");
       const pairing = {
         pairingId: `p_${b64uRandom(16)}`,
-        token: `pt_${b64uRandom(32)}`,
+        token: publicJoin ? null : `pt_${b64uRandom(32)}`,
         createdBy: member.memberId,
         expiresAt: now() + pairingTtlS * 1000,
         completedAt: null,
@@ -384,7 +397,7 @@ export async function startRelayDouble({
       hub.pairings.set(pairing.pairingId, pairing);
       return {
         status: 201,
-        body: { pairing_id: pairing.pairingId, pairing_token: pairing.token, expires_at: iso(pairing.expiresAt), hub_id: hub.hubId,
+        body: { pairing_id: pairing.pairingId, ...(publicJoin ? { public_join: true } : { pairing_token: pairing.token }), expires_at: iso(pairing.expiresAt), hub_id: hub.hubId,
           ...(pairingScopeBlob !== undefined && { pairing_scope_stored: true }) },
       };
     },
@@ -406,15 +419,43 @@ export async function startRelayDouble({
       return { status: 200, body };
     },
 
+    createPairLink: ({ hub, member, text }) => {
+      requireAgent(member);
+      const body = parseObject(text, "invalid_request");
+      const { pairing_id: pairingId, agent_name: agentName, salt, fingerprint } = body;
+      if (Object.keys(body).length !== 4 || !isShortName(agentName) || !isB64u(salt, { length: 16 })) throw invalid("pair_link");
+      const pairing = hub.pairings.get(pairingId);
+      if (!pairing || pairing.createdBy !== member.memberId || pairing.token !== null
+        || pairing.completedAt !== null || now() >= pairing.expiresAt) throw new ApiError("pairing_not_found");
+      const agentPublicKey = member.publicKey;
+      if (fingerprint !== linkFingerprint({ agentPublicKey, hubId: hub.hubId, pairingId, agentName, salt })) throw invalid("fingerprint");
+      if (pairing.fingerprint && pairing.fingerprint !== fingerprint) throw new ApiError("pair_link_exists");
+      pairing.fingerprint = fingerprint;
+      const expires_at = iso(pairing.expiresAt);
+      links.set(fingerprint, { hub_id: hub.hubId, pairing_id: pairingId, agent_name: agentName, agent_public_key: agentPublicKey, salt, expires_at });
+      return { status: 201, body: { expires_at } };
+    },
+
+    getPairLink: ({ params }) => {
+      const record = links.get(params[0]);
+      const headers = { "Cache-Control": "no-store" };
+      if (!record || Date.parse(record.expires_at) + 900_000 <= now()) throw new ApiError("pairing_not_found", undefined, headers);
+      if (Date.parse(record.expires_at) <= now()) throw new ApiError("pairing_expired", undefined, headers);
+      return { status: 200, body: record, headers };
+    },
+
     pair: ({ text }) => {
       const json = parseObject(text, "invalid_request");
       if (typeof json.hub_id !== "string" || !HUB_ID_RE.test(json.hub_id)) throw invalid("hub_id");
-      if (typeof json.pairing_token !== "string" || !PAIRING_TOKEN_RE.test(json.pairing_token)) throw invalid("pairing_token");
+      const byId = Object.hasOwn(json, "pairing_id");
+      if (byId && (Object.hasOwn(json, "pairing_token") || typeof json.pairing_id !== "string" || !PAIRING_ID_RE.test(json.pairing_id))) throw invalid("pairing_id");
+      if (!byId && (typeof json.pairing_token !== "string" || !PAIRING_TOKEN_RE.test(json.pairing_token))) throw invalid("pairing_token");
       const publicKey = validatePublicKey(json.public_key, "public_key");
       const deviceName = validateName(json.device_name, "device_name");
       const hub = state.hubs.get(json.hub_id);
-      const pairing = hub && [...hub.pairings.values()].find((p) => p.token === json.pairing_token);
-      if (!pairing) throw new ApiError("pairing_not_found");
+      const pairing = byId ? hub?.pairings.get(json.pairing_id) : hub && [...hub.pairings.values()].find((p) => p.token === json.pairing_token);
+      if (!pairing || (byId && pairing.token !== null)) throw new ApiError("pairing_not_found");
+      if (byId && pairing.completedAt !== null) throw new ApiError("pairing_in_use");
       if (pairing.completedAt !== null || now() >= pairing.expiresAt) throw new ApiError("pairing_expired");
       if (activeMembers(hub).length >= maxMembers) throw new ApiError("hub_full");
       const device = addMember(hub, { role: "device", name: deviceName, publicKey });
@@ -549,7 +590,7 @@ export async function startRelayDouble({
     const url = new URL(req.url, "http://relay.double");
     const raw = await readBody(req);
     const text = raw.toString("utf8");
-    const byPath = ROUTES.filter((r) => r.re.test(url.pathname));
+    const byPath = routes.filter((r) => r.re.test(url.pathname));
     const route = byPath.find((r) => r.method === req.method);
     state.requests.push({
       route: route?.name ?? null,
@@ -598,13 +639,38 @@ export async function startRelayDouble({
     }
   }
 
-  const server = createServer((req, res) => {
-    handle(req, res).catch(() => {
-      if (!res.headersSent) sendError(res, "internal_error");
+  let server;
+  let url = "https://relay.syncky.app";
+  if (!inProcess) {
+    server = createServer((req, res) => {
+      handle(req, res).catch(() => {
+        if (!res.headersSent) sendError(res, "internal_error");
+      });
     });
-  });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address();
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    url = `http://127.0.0.1:${server.address().port}`;
+  }
+
+  async function fetchInProcess(input, options) {
+    const request = new Request(input, options);
+    request.signal.throwIfAborted();
+    const { origin, pathname, search } = new URL(request.url);
+    if (origin !== url) throw new Error("unexpected relay origin");
+    const body = Buffer.from(await request.arrayBuffer());
+    const req = Object.assign(Readable.from([body]), {
+      url: pathname + search,
+      method: request.method,
+      headers: Object.fromEntries(request.headers),
+      socket: { destroy() { throw new TypeError("relay connection reset"); } },
+    });
+    let status, headers, response;
+    await handle(req, {
+      writeHead(code, fields) { status = code; headers = fields; },
+      end(text) { response = new Response(text ?? null, { status, headers }); },
+    });
+    request.signal.throwIfAborted();
+    return response;
+  }
 
   async function deliverTo(hub, member) {
     const results = [];
@@ -646,11 +712,13 @@ export async function startRelayDouble({
   }
 
   return {
-    url: `http://127.0.0.1:${port}`,
+    url,
+    ...(inProcess && { fetch: fetchInProcess }),
     state,
 
     stop: () => {
       for (const release of releases) release();
+      if (!server) return;
       return new Promise((resolve) => {
         server.closeAllConnections?.();
         server.close(() => resolve());

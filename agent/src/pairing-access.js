@@ -14,7 +14,7 @@ export function validV1Scope(scope) {
 
 export function validV1Intent(row) {
   if (row.v1_scope === undefined) return row.v1_confirmation === undefined && row.v1_request === undefined && row.v1_cancelled === undefined;
-  if (row.version !== 1 || row.requested_scope !== undefined || !validV1Scope(row.v1_scope)
+  if (![1, 3].includes(row.version) || row.requested_scope !== undefined || !validV1Scope(row.v1_scope)
     || (row.v1_cancelled !== undefined && row.v1_cancelled !== true)) return false;
   if (row.v1_confirmation !== undefined && (row.status !== 'completed' || !isUuidV7(row.v1_confirmation)
     || !isMemberId(row.member_id) || !row.member_id.startsWith('m_dev_') || !isB64u(row.public_key, { length: 32 }))) return false;
@@ -29,7 +29,8 @@ export function v1AccessMember(state, row) {
   if (!row?.v1_scope || row.v1_cancelled || row.status !== 'completed' || !row.v1_confirmation
     || [true, '1'].includes(state.transport.hub_revoked) || [true, '1'].includes(state.transport.hub_deleted)) return null;
   const member = state.members[row.member_id];
-  return member?.role === 'device' && member.state === 'confirmed' && member.confirmation_method === 'fingerprint'
+  const method = row.version === 3 ? 'pick' : 'fingerprint';
+  return member?.role === 'device' && member.state === 'confirmed' && member.confirmation_method === method
     && member.pairing_id === row.pairing_id && member.public_key === row.public_key && member.unpair_reason == null ? member : null;
 }
 

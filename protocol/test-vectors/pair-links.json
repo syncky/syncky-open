@@ -1,0 +1,101 @@
+{
+  "format": 1,
+  "generated_by": "syncky-core GenerateProtocolArtifacts",
+  "cases": [
+    {
+      "name": "plain_name",
+      "agent_public_key": "--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU",
+      "hub_id": "hub_AAAAAAAAAAAAAAAAAAAAAA",
+      "pairing_id": "p_JAddP_0nTolbZO30xDAilg",
+      "salt": "AAECAwQFBgcICQoLDA0ODw",
+      "agent_name": "Kitchen Mac",
+      "site": "syncky.app",
+      "fingerprint": "UmPwHjOfaVKdVoSC-UoFMA",
+      "uri": "https://syncky.app/pair#v=3UmPwHjOfaVKdVoSC-UoFMA"
+    },
+    {
+      "name": "non_ascii_name",
+      "agent_public_key": "--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU",
+      "hub_id": "hub_AAAAAAAAAAAAAAAAAAAAAA",
+      "pairing_id": "p_JAddP_0nTolbZO30xDAilg",
+      "salt": "AAECAwQFBgcICQoLDA0ODw",
+      "agent_name": "台所‍Mac",
+      "site": "syncky.app",
+      "fingerprint": "WTI4Tw8vwV3KjcKiOjXeuw",
+      "uri": "https://syncky.app/pair#v=3WTI4Tw8vwV3KjcKiOjXeuw"
+    },
+    {
+      "name": "pipe_in_name",
+      "agent_public_key": "--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU",
+      "hub_id": "hub_AAAAAAAAAAAAAAAAAAAAAA",
+      "pairing_id": "p_JAddP_0nTolbZO30xDAilg",
+      "salt": "AAECAwQFBgcICQoLDA0ODw",
+      "agent_name": "Kitchen|Mac",
+      "site": "syncky.app",
+      "fingerprint": "gYLl0FXO8AoFqyZLfdlpEw",
+      "uri": "https://syncky.app/pair#v=3gYLl0FXO8AoFqyZLfdlpEw"
+    },
+    {
+      "name": "trailing_whitespace",
+      "agent_public_key": "--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU",
+      "hub_id": "hub_AAAAAAAAAAAAAAAAAAAAAA",
+      "pairing_id": "p_JAddP_0nTolbZO30xDAilg",
+      "salt": "AAECAwQFBgcICQoLDA0ODw",
+      "agent_name": "Kitchen Mac ",
+      "site": "syncky.app",
+      "fingerprint": "uw0xwNmJC2wcJaPW3fQ2ZQ",
+      "uri": "https://syncky.app/pair#v=3uw0xwNmJC2wcJaPW3fQ2ZQ"
+    },
+    {
+      "name": "decomposed_accent",
+      "agent_public_key": "--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU",
+      "hub_id": "hub_AAAAAAAAAAAAAAAAAAAAAA",
+      "pairing_id": "p_JAddP_0nTolbZO30xDAilg",
+      "salt": "AAECAwQFBgcICQoLDA0ODw",
+      "agent_name": "Café",
+      "site": "syncky.app",
+      "fingerprint": "qXbolta97gwKp8ooS-J6kA",
+      "uri": "https://syncky.app/pair#v=3qXbolta97gwKp8ooS-J6kA"
+    },
+    {
+      "name": "supplementary_at_64_units",
+      "agent_public_key": "--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU",
+      "hub_id": "hub_AAAAAAAAAAAAAAAAAAAAAA",
+      "pairing_id": "p_JAddP_0nTolbZO30xDAilg",
+      "salt": "AAECAwQFBgcICQoLDA0ODw",
+      "agent_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa🚀",
+      "site": "syncky.app",
+      "fingerprint": "pFSktUO3B_lQXWu-lCoO9g",
+      "uri": "https://syncky.app/pair#v=3pFSktUO3B_lQXWu-lCoO9g"
+    },
+    {
+      "name": "lone_surrogate",
+      "agent_public_key": "--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU",
+      "hub_id": "hub_AAAAAAAAAAAAAAAAAAAAAA",
+      "pairing_id": "p_JAddP_0nTolbZO30xDAilg",
+      "salt": "AAECAwQFBgcICQoLDA0ODw",
+      "agent_name": [
+        55296
+      ],
+      "site": "syncky.app"
+    },
+    {
+      "name": "name_at_65_units",
+      "agent_public_key": "--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU",
+      "hub_id": "hub_AAAAAAAAAAAAAAAAAAAAAA",
+      "pairing_id": "p_JAddP_0nTolbZO30xDAilg",
+      "salt": "AAECAwQFBgcICQoLDA0ODw",
+      "agent_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa🚀",
+      "site": "syncky.app"
+    },
+    {
+      "name": "control_character",
+      "agent_public_key": "--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU",
+      "hub_id": "hub_AAAAAAAAAAAAAAAAAAAAAA",
+      "pairing_id": "p_JAddP_0nTolbZO30xDAilg",
+      "salt": "AAECAwQFBgcICQoLDA0ODw",
+      "agent_name": "KitchenMac",
+      "site": "syncky.app"
+    }
+  ]
+}

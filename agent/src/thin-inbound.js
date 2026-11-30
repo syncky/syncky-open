@@ -6,6 +6,7 @@ import { EnvelopeError } from "./thin-transport.js";
 import { cipherEntries, createCipherFiles, readHomeState, STATE_FILE, updateHomeState, validateHomeState } from "./home-state.js";
 import { appendInboxLocked, admissionInboxSequence, createInboxAdmission, refreshInboxAdmission, iterateInbox, inboxMetadata, INBOX_SEEN_RETENTION_MS, INBOX_SEEN_CLOCK_SKEW_MS, INBOX_SEEN_MAX_IDS, INBOX_SEEN_PROTECTED_MS, INBOX_SEEN_MAX_RECENT_IDS } from "./inbox.js";
 import { isMemberId, isUuidV7, uuidv7, uuidv7Timestamp } from "./ids.js";
+import { isPairChoice } from "./pair-code.js";
 import { createThinPairing, validateMemberPairing } from "./thin-pairing.js";
 import { retryHomeLock } from "./thin-lock.js";
 import { recordPairingReply } from './pairing-access.js';
@@ -14,6 +15,9 @@ import { atomicPrivateWrite, privateDirectory, privateStat, removePrivateFile, s
 import metadata from "../package.json" with { type: "json" };
 
 export const THIN_HELD_LIMITS = Object.freeze({ rows: 2000, bytes: 64 * 1024 * 1024 });
+const isPairProof = inner => inner?.type === "pair_proof" && inner.v === 1 && isB64u(inner.proof, { length: 32 });
+const isPairPick = inner => inner?.type === "pair_pick" && inner.v === 1 && isPairChoice(inner.choice) && Object.keys(inner).length === 3;
+const pairPickReceipt = Object.freeze({ v: 1, type: "pair_pick" });
 
 export function createThinInbound({ home, transport, self, relay, fs, now = () => new Date(), heldLimits = THIN_HELD_LIMITS, onRecord, version = metadata.version }) {
   const options = { fs }, held = createCipherFiles(home, "held", options), outbox = createCipherFiles(home, "outbox", options), pairing = createThinPairing(home, { fs, now });
@@ -61,7 +65,7 @@ export function createThinInbound({ home, transport, self, relay, fs, now = () =
   const bindingOf = record => `${record.from}:${record.public_key}`;
   function trusted(state, record) {
     const member = state.members[record.from];
-    return member?.public_key === record.public_key && (member.state === "confirmed" || member.state === "joined" && !member.proof_invalidated)
+    return member?.public_key === record.public_key && !member.pick_failed && (member.state === "confirmed" || member.state === "joined" && !member.proof_invalidated)
       && ![true, "1"].includes(state.transport.hub_revoked) && ![true, "1"].includes(state.transport.hub_deleted);
   }
   function seenIds(state, record, receivedAt) {
@@ -87,11 +91,26 @@ export function createThinInbound({ home, transport, self, relay, fs, now = () =
     (state.transport.inbox_seen_floor ??= {})[binding] = Math.max(state.transport.inbox_seen_floor?.[binding] ?? -1, floor);
     for (const id of Object.keys(ids)) if (uuidv7Timestamp(id) <= floor) delete ids[id];
   }
+  function admitPairingControl(state, { inner, from, kind, accepted_at }) {
+    if (kind === "control" && isPairPick(inner)) {
+      return pairing.confirmPickInState(state, from, inner.choice, new Date(accepted_at)) ? null : "pair_pick_wrong";
+    }
+    if (kind === "control" && isPairProof(inner)) {
+      return pairing.confirmProofInState(state, from, inner.proof, new Date(accepted_at)) ? null : "pair_proof_invalid";
+    }
+    return "unknown_sender";
+  }
   function applyRecord(state, record) {
     const { inner, from, public_key, seq, accepted_at } = record, member = state.members[from];
     if (member.state === "joined") {
-      if (inner.type !== "pair_proof" || inner.v !== 1 || !isB64u(inner.proof, { length: 32 })) throw new LocalStateError("invalid_state", "inbox sender is unconfirmed");
-      if (!pairing.confirmProofInState(state, from, inner.proof, new Date(accepted_at))) return false;
+      if (record.kind === "control" && inner.type === "pair_pick" && inner.v === 1 && Object.keys(inner).length === 2) {
+        // Only a verified match creates a receipt, so recovery needs no copy of the answer.
+        const answer = state.pairings[member.pairing_id]?.pick_answer;
+        if (!pairing.confirmPickInState(state, from, answer, new Date(accepted_at))) return false;
+      } else {
+        if (!isPairProof(inner)) throw new LocalStateError("invalid_state", "inbox sender is unconfirmed");
+        if (!pairing.confirmProofInState(state, from, inner.proof, new Date(accepted_at))) return false;
+      }
     }
     if (inner.type === "access_reply") recordPairingReply(state, from, public_key, inner);
     completeResponseWaits(state, from, public_key, inner, accepted_at, record);
@@ -157,12 +176,13 @@ export function createThinInbound({ home, transport, self, relay, fs, now = () =
       const view = createInboxAdmission({ legacy: state.transport.inbox_committed_cursor === undefined });
       reconcileState(state, emitted, Infinity, view);
       if (!trusted(state, record)) return poison("unknown_sender");
-      admissionInboxSequence(home, record, { ...options, view });
+      const receipt = record.type === "pair_pick" ? { ...record, inner: pairPickReceipt } : record;
+      admissionInboxSequence(home, receipt, { ...options, view });
       record = { ...record, accepted_at: now().getTime() };
       const { ids, count, stale } = seenIds(state, record, record.accepted_at), at = state.transport.inbox_seen_at;
       if (stale) return poison("expired");
       if (ids[record.msg_id] !== undefined) {
-        const existing = admissionInboxSequence(home, record, { ...options, view });
+        const existing = admissionInboxSequence(home, receipt, { ...options, view });
         if (existing) syncPrivateFile(join(home, "inbox", existing.name), options);
         ids[record.msg_id] = Math.max(ids[record.msg_id], at);
         return { status: "duplicate", type: record.type };
@@ -171,10 +191,12 @@ export function createThinInbound({ home, transport, self, relay, fs, now = () =
         trimSeenIds(state, record);
         if (Object.keys(ids).length >= INBOX_SEEN_MAX_RECENT_IDS) throw new LocalStateError("inbox_seen_limit", "sender replay protection capacity reached");
       }
-      if (state.members[record.from].state === "joined" && (record.kind !== "control" || record.inner.type !== "pair_proof" || record.inner.v !== 1 || !isB64u(record.inner.proof, { length: 32 }))) return poison("unknown_sender");
-      // A failed proof must invalidate trust without creating an accepted inbox row.
-      if (state.members[record.from].state === "joined" && !pairing.confirmProofInState(state, record.from, record.inner.proof, new Date(record.accepted_at))) return poison("pair_proof_invalid");
-      const appended = appendInboxLocked(home, record, { ...options, innerText, view }), accepted = appended.record;
+      if (state.members[record.from].state === "joined") {
+        const error = admitPairingControl(state, record);
+        if (error) return poison(error);
+      } else if (record.type === "pair_pick") return poison("unknown_sender");
+      const appended = appendInboxLocked(home, { ...receipt, accepted_at: record.accepted_at },
+        { ...options, innerText: record.type === "pair_pick" ? undefined : innerText, view }), accepted = appended.record;
       if (accepted.msg_id !== undefined && accepted.cursor > state.transport.inbox_committed_cursor) {
         applyRecord(state, accepted); emitted.push(accepted);
       }
@@ -276,14 +298,14 @@ export function createThinInbound({ home, transport, self, relay, fs, now = () =
     const { seq, ...envelope } = message;
     if (!isUuidV7(envelope.msg_id) || (await locked(() => transport.validateShape(envelope, { caller: envelope.from, allowUnknown: true }), context)).status !== 201) return poison("malformed");
     const state = await locked(() => readHomeState(home, options), context), member = state.members[envelope.from];
-    if (!member || ["revoked", "rejected"].includes(member.state) || [true, "1"].includes(state.transport.hub_revoked) || [true, "1"].includes(state.transport.hub_deleted)) return poison("unknown_sender");
+    if (!member || member.pick_failed || ["revoked", "rejected"].includes(member.state) || [true, "1"].includes(state.transport.hub_revoked) || [true, "1"].includes(state.transport.hub_deleted)) return poison("unknown_sender");
     let parsed;
     if (member.state === "joined") {
       if (envelope.kind === "control" && !member.proof_invalidated) {
         try { parsed = await locked(() => transport.receive({ envelope, hubId: state.identity.hub_id, self, senderKeyOf: id => id === member.member_id ? b64uDecode(member.public_key) : null }), context); }
         catch (e) { if (!(e instanceof EnvelopeError)) throw e; }
       }
-      if (parsed?.inner.type === "pair_proof" && parsed.inner.v === 1 && isB64u(parsed.inner.proof, { length: 32 })) {
+      if (isPairProof(parsed?.inner) || isPairPick(parsed?.inner)) {
         const result = await admit({ seq, msg_id: envelope.msg_id, public_key: member.public_key, from: envelope.from,
           kind: envelope.kind, type: parsed.inner.type, received_at: receivedAt, inner: parsed.inner }, parsed.innerText, context);
         if (result.status === "stored") await releaseHeld({ ...context, beforeSeq: seq });
@@ -335,5 +357,19 @@ export function createThinInbound({ home, transport, self, relay, fs, now = () =
       await locked(() => held.remove(entry.msg_id), context);
     }
   }
-  return { receive, releaseHeld, reconcile };
+  async function removeFailedPicks(context) {
+    const state = await locked(() => readHomeState(home, options), context);
+    for (const member of Object.values(state.members)) {
+      if (member.state !== "joined" || !member.pick_failed) continue;
+      check(context);
+      try { await relay.revokeMember(member.member_id, { ...context, attempts: 1 }); }
+      catch (err) { if (err.status !== 404) throw err; }
+      await locked(() => {
+        if (readHomeState(home, options).members[member.member_id]?.state === "joined") {
+          pairing.revoke(member.member_id, { rejected: true });
+        }
+      }, context);
+    }
+  }
+  return { receive, releaseHeld, reconcile, removeFailedPicks };
 }

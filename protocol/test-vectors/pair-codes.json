@@ -92,6 +92,58 @@
         "943"
       ],
       "proof": "0V4g8Fz2rWfO1kC66zjIWiAuil3A7D6nIiytgJsV5Qc"
+    },
+    {
+      "name": "v3_leading_zero_group",
+      "version": 3,
+      "hub_id": "hub_AAAAAAAAAAAAAAAAAAAAAA",
+      "pairing_id": "p_bV9loA30HnSj97SXCPac5A",
+      "agent_public_key": "--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU",
+      "shown": "080 791",
+      "choices": [
+        "397",
+        "659",
+        "912"
+      ]
+    },
+    {
+      "name": "v3_second_offset_at_or_above_first",
+      "version": 3,
+      "hub_id": "hub_AAAAAAAAAAAAAAAAAAAAAA",
+      "pairing_id": "p_0c2znO24DT2sR0f7D2IS7g",
+      "agent_public_key": "--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU",
+      "shown": "681 015",
+      "choices": [
+        "111",
+        "391",
+        "398"
+      ]
+    },
+    {
+      "name": "v3_second_offset_below_first",
+      "version": 3,
+      "hub_id": "hub_AAAAAAAAAAAAAAAAAAAAAA",
+      "pairing_id": "p_oaAXFi2hOBO-3dElkgOk1A",
+      "agent_public_key": "--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU",
+      "shown": "085 559",
+      "choices": [
+        "105",
+        "235",
+        "882"
+      ]
+    },
+    {
+      "name": "v3_decoy_wraps_past_999",
+      "version": 3,
+      "hub_id": "hub_AAAAAAAAAAAAAAAAAAAAAA",
+      "pairing_id": "p_dxMbiaX20yy3ce5GrmFwiQ",
+      "agent_public_key": "--gxExbiebFCpy5o1_uW7TgEiI4k3wn_O9EKOctYNBU",
+      "shown": "366 549",
+      "choices": [
+        "281",
+        "315",
+        "528"
+      ]
     }
   ]
 }

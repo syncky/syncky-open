@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
-import { createHash, createHmac, getRandomValues, timingSafeEqual } from "node:crypto";
+import { createHash, getRandomValues, randomInt } from "node:crypto";
 import { chmodSync, linkSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { CipherSuite, HkdfSha256 } from "@hpke/core";
 import { DhkemX25519HkdfSha256 } from "@hpke/dhkem-x25519";
 import { Chacha20Poly1305 } from "@hpke/chacha20poly1305";
-import qrcode from "qrcode-terminal";
+import QRCode from "qrcode-terminal/vendor/QRCode/index.js";
+import QRErrorCorrectLevel from "qrcode-terminal/vendor/QRCode/QRErrorCorrectLevel.js";
 const USAGE = `usage: agent.mjs <command> [options]
   init --relay <url> [--name <name>]
   pair [--wait <seconds>]
@@ -19,11 +20,13 @@ exit codes: 0 ok, 1 relay/protocol error, 2 bad arguments, 3 not initialized`;
 const MEMBER_ID_RE = /^m_(agent|dev)_[1-9][0-9]{0,5}$/;
 const exitError = (exit, message) => Object.assign(new Error(message), { exit });
 const usage = (message) => exitError(2, `${message}\n${USAGE}`);
-// State: one JSON file, readable only by the owner because it holds the bearer token and the private key.
 export function loadState(home) {
   const file = join(home, "state.json");
   try { if (statSync(file).mode & 0o077) throw new Error("state.json must be private (chmod 600)"); } catch (err) { if (err.code === "ENOENT") return null; throw err; }
-  try { return JSON.parse(readFileSync(file, "utf8")); } catch (err) { throw err instanceof SyntaxError ? new Error("state.json is not valid JSON; restore it or remove it and run init again") : err; }
+  let state;
+  try { state = JSON.parse(readFileSync(file, "utf8")); } catch {}
+  if (!state || typeof state !== "object" || Array.isArray(state)) throw new Error("The private state file is unreadable. Stop, keep this home, and tell the owner so they can restore it from a trusted backup.");
+  return state;
 }
 export function saveState(home, state) {
   mkdirSync(home, { recursive: true, mode: 0o700 });
@@ -60,7 +63,6 @@ const randomBytes = (n) => getRandomValues(new Uint8Array(n));
 const nowText = () => new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 const clean = (text) => String(text).slice(0, 64).replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, "?");
 export const b64u = (bytes) => Buffer.from(bytes).toString("base64url");
-// Buffer.from(_, "base64url") is lenient (accepts padding, skips junk), so reject anything that does not re-encode identically.
 export function unb64u(text, length) {
   const bytes = typeof text === "string" && /^[A-Za-z0-9_-]*$/.test(text) ? new Uint8Array(Buffer.from(text, "base64url")) : null;
   if (!bytes || b64u(bytes) !== text || (length !== undefined && bytes.length !== length)) throw fail("malformed", `not base64url${length === undefined ? "" : ` of ${length} bytes`}`);
@@ -80,13 +82,14 @@ export function uuidv7(now = Date.now()) {
   const h = Buffer.from(b).toString("hex");
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
-// Pairing code and proof, both derived from the link's secret c (16 bytes, base64url).
-export function pairCode(c) {
-  const d = createHash("sha256").update(`syncky-code-v2|${c}`).digest();
-  return [0, 2, 4].map((i) => String(d.readUInt16BE(i) % 1000).padStart(3, "0")).join(" ");
+export function publicPairCode(hubId, pairingId, agentPk) {
+  const digest = createHash("sha256").update(`syncky-code-v3|${hubId}|${pairingId}|${agentPk}`).digest();
+  const pad = n => String(n % 1000).padStart(3, "0");
+  const first = 1 + digest.readUInt16BE(6) % 999;
+  let second = 1 + digest.readUInt16BE(8) % 998;
+  if (second >= first) second++;
+  return { shown: `${pad(digest.readUInt16BE(0))} ${pad(digest.readUInt16BE(2))}`, choices: [0, first, second].map(offset => pad(digest.readUInt16BE(4) + offset)).sort() };
 }
-export const pairProof = (c, agentPk, devicePk) => b64u(createHmac("sha256", unb64u(c, 16)).update(`syncky-pair-v2|${agentPk}|${devicePk}`).digest());
-// Envelopes: one random CEK encrypts the inner JSON; each recipient gets the CEK through HPKE Auth mode.
 const CEK_INFO = utf8("syncky-cek-v1");
 export const envelopeAad = (hubId, msgId, from, kind = "data", diagnostics, access) => `syncky-v1|${hubId}|${msgId}|${from}${kind === "control" ? "|control" : ""}${diagnostics === undefined ? "" : `|diagnostics=${diagnostics}`}${access === undefined ? "" : `|access=${access}`}`;
 const validMarker = e => (!Object.hasOwn(e, "access") || !Object.hasOwn(e, "diagnostics") && e.kind === "control" && ["request", "reply"].includes(e.access)) && (!Object.hasOwn(e, "diagnostics") || (e.diagnostics === "archive" ? e.kind === "data" : ["request", "reply"].includes(e.diagnostics) && e.kind === "control"));
@@ -115,7 +118,6 @@ export async function sealEnvelope({ hubId, from, sk, recipients, plaintext, msg
   if (submittedEnvelopeBytes(envelope) > envelopeCap(envelope)) throw fail("invalid_input", "envelope too large");
   return envelope;
 }
-// The sender key comes only from `registry` (confirmed keys, or the joined key for its pair_proof), never from the envelope or the relay.
 export async function openEnvelope(e, { hubId, memberId, sk, registry, kind = "data" }) {
   if (e?.v !== 1 || !["data", "control"].includes(kind) || !validMarker(e) || e.kind !== kind || typeof e.msg_id !== "string" || typeof e.from !== "string") throw fail("malformed", "not an envelope");
   if (!Array.isArray(e.recipients) || e.recipients.length < 1) throw fail("malformed", "no recipients");
@@ -146,63 +148,103 @@ export async function openEnvelope(e, { hubId, memberId, sk, registry, kind = "d
 }
 const PAIR_SCHEME = /^syncky(?:-[a-z][a-z0-9]*(?:-[a-z0-9]+)*)?$/;
 const isPairSchemeAllowed = (scheme, host) => scheme === "syncky" || !/(?:^|\.)syncky\.app\.?$/i.test(host) || host.toLowerCase() === `relay-${scheme.slice(7)}.syncky.app`;
-const PAIR_KEYS = new Set("vrhtkncs");
+const PAIR_KEYS = new Set("vrhpkns");
+const LEGACY_PAIR_KEYS = ["t", "c", "a", "request_ref", "read", "write"];
+const PAIRING_ID_RE = /^p_[A-Za-z0-9_-]{22}$/;
 const isB64u = (v, length) => { try { return !!unb64u(v, length); } catch { return false; } };
 const RELAY_RE = /^(?:[A-Za-z0-9.-]{1,253}|\[[0-9A-Fa-f:.]{2,45}\])(?::([1-9][0-9]{0,4}))?$/;
 const PAIR_CHECKS = {
   r: (v) => { const m = RELAY_RE.exec(v); return !!m && (m[1] === undefined || Number(m[1]) <= 65535); },
   h: (v) => /^hub_[A-Za-z0-9_-]{22}$/.test(v),
-  t: (v) => /^pt_[A-Za-z0-9_-]{43}$/.test(v),
+  p: (v) => PAIRING_ID_RE.test(v),
   k: (v) => isB64u(v, 32),
   n: (v) => v.length >= 1 && v.length <= 64,
 };
-const pctEncode = (v) => encodeURIComponent(v).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+const pctEncode = (v) => encodeURIComponent(String(v).toWellFormed()).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+const pairingSite = (host) => /^relay-[a-z][a-z0-9]*(?:-[a-z0-9]+)*\.syncky\.app$/.test(host) ? host.slice(6) : "syncky.app";
+function pairValue(raw) {
+  try { if (raw?.isWellFormed()) return decodeURIComponent(raw); } catch {}
+}
 export function parsePairUri(uri, allowInsecure = false) {
   const bad = (param) => ({ ok: false, error: "invalid_uri", param });
+  if (typeof uri !== "string") return bad("scheme");
   let payload, legacyScheme;
-  if (typeof uri === "string" && uri.startsWith("https://")) {
-    const rest = uri.slice(8), end = rest.search(/[/?#]/), authorityEnd = end < 0 ? rest.length : end;
-    let site; try { const relay = decodeURIComponent(/(?:^|&)r=([^&]*)/.exec(rest.slice(rest.indexOf("#") + 1))?.[1] ?? ""), r = relay.toLowerCase().split(":")[0]; if (PAIR_CHECKS.r(relay)) site = /^relay-[a-z][a-z0-9]*(?:-[a-z0-9]+)*\.syncky\.app$/.test(r) ? r.replace(/^relay-/, "") : "syncky.app"; } catch {}
-    if (rest.slice(0, authorityEnd) !== "syncky.app" && rest.slice(0, authorityEnd) !== site) return bad("host");
-    const path = rest.slice(authorityEnd).split(/[?#]/, 1)[0], pathEnd = authorityEnd + path.length;
+  if (uri.startsWith("https://")) {
+    const [, site, path, delimiter, body] = /^https:\/\/([^/?#]*)([^?#]*)([?#]?)(.*)$/s.exec(uri);
+    const relay = pairValue(/(?:^|&)r=([^&]*)/.exec(uri.slice(uri.indexOf("#") + 1))?.[1] ?? "");
+    if (site !== "syncky.app" && (!PAIR_CHECKS.r(relay) || site !== pairingSite(relay.split(":")[0].toLowerCase()))) return bad("host");
     if (path !== "/pair") return bad("path");
-    if (rest[pathEnd] === "?") return bad("query");
-    payload = rest.slice(pathEnd + 1);
+    if (delimiter === "?") return bad("query");
+    payload = body;
   } else {
-    const prefix = typeof uri === "string" && /^syncky(?:-[a-z][a-z0-9]*(?:-[a-z0-9]+)*)?:\/\//.exec(uri)?.[0];
-    if (!prefix) return bad("scheme");
-    legacyScheme = prefix.slice(0, -3);
-    const rest = uri.slice(prefix.length), query = rest.search(/[?#]/), end = query < 0 ? rest.length : query;
-    if (rest.slice(0, end) !== "pair") return bad("host");
-    if (rest.includes("#")) return bad("fragment");
-    payload = rest.slice(end + 1);
+    const legacy = /^(syncky(?:-[a-z][a-z0-9]*(?:-[a-z0-9]+)*)?):\/\/([^?#]*)\??(.*)$/s.exec(uri);
+    if (!legacy) return bad("scheme");
+    if (legacy[2] !== "pair") return bad("host");
+    if (legacy[3].includes("#")) return bad("fragment");
+    [, legacyScheme, , payload] = legacy;
   }
-  const p = {};
-  for (const segment of payload.split("&")) {
-    const eq = segment.indexOf("="), key = segment.slice(0, eq);
-    if (eq < 0 || !PAIR_KEYS.has(key)) continue;
+  const segments = payload.split("&").filter(Boolean).map(segment => segment.split(/=(.*)/s, 2));
+  const version = segments.find(([key, raw]) => key === "v" && raw !== undefined);
+  if (["1", "2"].includes(pairValue(version?.[1]))) return { ok: false, error: "unsupported_version" };
+  const p = Object.create(null);
+  for (const [key, raw] of segments) {
+    if (raw === undefined && key === "a") return bad(key);
+    if (key === "p" || raw === undefined || !(PAIR_KEYS.has(key) || LEGACY_PAIR_KEYS.includes(key))) continue;
     if (Object.hasOwn(p, key)) return bad(key);
-    try { p[key] = decodeURIComponent(segment.slice(eq + 1)); } catch { return bad("encoding"); }
-    if (!p[key].isWellFormed()) return bad("encoding");
+    p[key] = pairValue(raw);
+    if (p[key] === undefined) return bad(key === "a" ? key : "encoding");
   }
-  if (p.v === undefined) return bad("v");
-  if (p.v !== "1" && p.v !== "2") return { ok: false, error: "unsupported_version" };
+  if (p.v !== "3") return p.v === undefined ? bad("v") : { ok: false, error: "unsupported_version" };
+  const ids = segments.filter(([key]) => key === "p");
+  if (ids.length && (ids.length !== 1 || ids[0][1] === undefined || (p.p = pairValue(ids[0][1])) === undefined)) return bad("p");
   for (const key of Object.keys(PAIR_CHECKS)) if (p[key] === undefined) return bad(key);
-  if (p.v === "2" && p.c === undefined) return bad("c");
-  for (const [key, check] of Object.entries(PAIR_CHECKS)) if (!check(p[key])) return bad(key);
+  for (const key of LEGACY_PAIR_KEYS) if (segments.some(([name]) => name === key)) return bad(key);
+  for (const [key] of segments) if (!PAIR_KEYS.has(key)) return bad(key);
+  if (!PAIR_CHECKS.r(p.r)) return bad("r");
   if (legacyScheme && !isPairSchemeAllowed(legacyScheme, p.r.split(":")[0])) return bad("scheme");
-  if (p.v === "2" && !isB64u(p.c, 16)) return bad("c");
+  for (const key of ["h", "p", "k", "n"]) if (!PAIR_CHECKS[key](p[key])) return bad(key);
   if (p.s !== undefined && p.s !== "http") return bad("s");
   if (p.s !== undefined && !allowInsecure) return { ok: false, error: "insecure_relay" };
-  return { ok: true, relay_base: `${p.s ? "http" : "https"}://${p.r}`, hub_id: p.h, pairing_token: p.t, agent_public_key: p.k, agent_name: p.n, ...(p.v === "2" && { pair_secret: p.c }) };
+  return { ok: true, relay_base: `${p.s ? "http" : "https"}://${p.r}`, hub_id: p.h, pairing_id: p.p, agent_public_key: p.k, agent_name: p.n };
 }
-export function buildPairUri({ relay_base, hub_id, pairing_token, agent_public_key, agent_name, pair_secret, url_scheme = null }) {
+export function buildPairUri({ relay_base, hub_id, pairing_id, agent_public_key, agent_name, url_scheme = null }) {
+  if (!PAIRING_ID_RE.test(pairing_id)) throw fail("invalid_input", "a v3 pairing id is required");
   if (url_scheme !== null && !(typeof url_scheme === "string" && PAIR_SCHEME.test(url_scheme))) throw fail("invalid_url_scheme", "unsupported URL scheme");
-  const query = { r: relay_base.replace(/^https?:\/\//, ""), h: hub_id, t: pairing_token, k: agent_public_key, n: agent_name, ...(pair_secret && { c: pair_secret }) };
-  const relayHost = query.r.split(":")[0].toLowerCase(), site = url_scheme !== null ? (url_scheme === "syncky" ? "syncky.app" : `${url_scheme.slice(7)}.syncky.app`) : ((/^relay-([a-z][a-z0-9]*(?:-[a-z0-9]+)*)\.syncky\.app$/.exec(relayHost)?.[1]) ? relayHost.replace(/^relay-/, "") : "syncky.app");
+  const query = { r: relay_base.replace(/^https?:\/\//, ""), h: hub_id, p: pairing_id, k: agent_public_key, n: agent_name };
+  const relayHost = query.r.split(":")[0].toLowerCase();
+  const site = url_scheme === null ? pairingSite(relayHost) : url_scheme === "syncky" ? "syncky.app" : `${url_scheme.slice(7)}.syncky.app`;
   if (url_scheme !== null && !isPairSchemeAllowed(url_scheme, relayHost)) throw fail("invalid_url_scheme", "unsupported URL scheme");
   const params = Object.entries(query).map(([key, value]) => `&${key}=${pctEncode(value)}`).join("");
-  return `https://${site}/pair#v=${pair_secret ? 2 : 1}${params}${relay_base.startsWith("http://") ? "&s=http" : ""}`;
+  return `https://${site}/pair#v=3${params}${relay_base.startsWith("http://") ? "&s=http" : ""}`;
+}
+export async function buildDisplayPairUri(input, token, drawSalt = () => b64u(randomBytes(16))) {
+  const longUri = buildPairUri(input), relay = new URL(input.relay_base), site = pairingSite(relay.hostname);
+  const { hub_id, pairing_id, agent_public_key, agent_name } = input;
+  if (relay.protocol !== "https:" || relay.port || (site === "syncky.app" && relay.hostname !== "relay.syncky.app")) return longUri;
+  if (new URL(longUri).hostname !== site || typeof agent_name !== "string" || !PAIR_CHECKS.n(agent_name) || !agent_name.isWellFormed() || /[\u0000-\u001f\u007f-\u009f]/u.test(agent_name)) return longUri;
+  const salt = drawSalt();
+  const fingerprint = b64u(createHash("sha256").update(`syncky-link-v3|${agent_public_key}|${hub_id}|${pairing_id}|${salt}|${agent_name}`).digest().subarray(0, 16));
+  const stored = await createPairLink(relay.origin, token, { pairing_id, agent_name, salt, fingerprint });
+  return stored ? `https://${site}/pair#v=3${fingerprint}` : longUri;
+}
+async function createPairLink(relay, token, record) {
+  try {
+    const response = await fetch(`${relay}/v1/pair-links`, { method: "POST", redirect: "error",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify(record), signal: AbortSignal.timeout(5000),
+    });
+    void response.body?.cancel().catch(() => {});
+    return response.status === 201;
+  } catch { return false; }
+}
+function renderTerminalQr(uri) {
+  const qr = new QRCode(-1, QRErrorCorrectLevel.L);
+  qr.addData(uri); qr.make();
+  const margin = 2, size = qr.modules.length + 2 * margin;
+  const halves = ["█▀", "▄ "];
+  const dark = (x, y) => Number(qr.modules[y - margin]?.[x - margin] === true);
+  const row = (y) => Array.from({ length: size }, (_, x) => halves[dark(x, y)][dark(x, y + 1)]).join("");
+  return Array.from({ length: Math.ceil(size / 2) }, (_, i) => row(i * 2)).join("\n");
 }
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 export async function relayCall(state, method, path, { body, headers = {} } = {}) {
@@ -227,11 +269,10 @@ export async function relayCall(state, method, path, { body, headers = {} } = {}
     if (attempt === 1 && (res.status === 429 || res.status >= 500) && wait <= 60) { await sleep(wait * 1000); continue; }
     const code = typeof json?.error === "string" ? clean(json.error) : "relay_error";
     if (code === "invalid_invite") throw fail("registration_refused", "The relay refused registration. Tell the owner and stop; do not retry.");
-    const hint = code === "invalid_token" ? " (token revoked or the hub was deleted: no plan within 7 days or 7 days after the plan ended; remove state.json, then init and pair again)" : "";
+    const hint = code === "invalid_token" ? " (The relay refused this identity. Stop, keep this home and tell the owner.)" : "";
     throw fail(code, `relay ${res.status} ${code}: ${clean(json?.message ?? "no message")}${hint}`);
   }
 }
-// E1: registration creates a hub and returns this agent's bearer token.
 async function init(home, { relay, invite = process.env.SYNCKY_INVITE, name }) {
   const keys = await generateKeys();
   const reg = await relayCall({ relay }, "POST", "/v1/agents/register", { body: JSON.stringify({ name, public_key: keys.pk }), headers: invite ? { "X-Syncky-Invite": invite } : {} });
@@ -240,69 +281,84 @@ async function init(home, { relay, invite = process.env.SYNCKY_INVITE, name }) {
   saveState(home, { relay, name, hub_id, member_id, token, sk: keys.sk, pk: keys.pk, webhook_url: null, last_seq: 0, acked_seq: 0, members: {}, commands: {} });
   console.log(`Registered ${member_id} in ${hub_id}. Next: pair`);
 }
-// E2 + E3: show the pairing URI with a fresh secret c as a QR code, print its code and wait for the phone to join.
-async function waitForPhone(state, deadline) {
-  const p = await relayCall(state, "POST", "/v1/pairings", { body: "{}" });
-  if (!/^p_[\w-]{22}$/.test(p?.pairing_id) || !/^pt_[\w-]{43}$/.test(p.pairing_token)) throw fail("invalid_response", "malformed pairing");
-  const c = b64u(randomBytes(16));
-  const uri = buildPairUri({ relay_base: state.relay, hub_id: state.hub_id, pairing_token: p.pairing_token, agent_public_key: state.pk, agent_name: state.name, pair_secret: c });
-  // qrcode-terminal 0.12.0 ignores setErrorLevel("M") because M is 0, so set the level directly.
-  qrcode.error = 0;
-  qrcode.generate(uri, { small: true }, (qr) => console.log(qr));
-  console.log(`${uri}\ncode: ${pairCode(c)}\nScan this with the Syncky app; the phone confirms by picking this code. Waiting for the phone...`);
+const PAIRING_REPLY_MS = 900_000;
+async function waitForPhone(home, state, deadline) {
+  const p = await relayCall(state, "POST", "/v1/pairings", { body: '{"public":true}' });
+  if (p?.public_join !== true) throw fail("pairing_public_unsupported", "This relay does not support public pairing links. Update the relay.");
+  const pick_until = Date.parse(p.expires_at) + PAIRING_REPLY_MS;
+  if (!PAIRING_ID_RE.test(p.pairing_id) || p.hub_id !== state.hub_id || !Number.isFinite(pick_until)) throw fail("invalid_response", "malformed pairing");
+  const uri = await buildDisplayPairUri({ relay_base: state.relay, hub_id: state.hub_id, pairing_id: p.pairing_id, agent_public_key: state.pk, agent_name: state.name }, state.token);
+  const { shown, choices } = publicPairCode(state.hub_id, p.pairing_id, state.pk), answer = choices[randomInt(3)];
+  updateState(home, (s) => {
+    for (const m of Object.values(s.members)) if (m.state === "joined") delete m.answer;
+    s.active_pairing = p.pairing_id;
+  });
+  console.log(`\`\`\`text\n${renderTerminalQr(uri)}\n\`\`\`\n${uri}\nPairing code (for the owner: show it in this chat, they pick it on the iPhone): ${shown} ${answer}\nLink expires_at: ${p.expires_at}\nKeep this pair session running. As soon as the QR prints, start or reuse one background poll for the same home unless the owner chose on-request receiving. Check whether the background poll is running, then send the pairing details and tell the owner whether a background poll is running for this home. If they chose on-request receiving, say the pair session is still running to finish pairing.`);
   for (; ; await sleep(2000)) {
     const s = await relayCall(state, "GET", `/v1/pairings/${p.pairing_id}`);
     if (s?.status === "completed") {
       if (!MEMBER_ID_RE.test(s.member_id) || !PAIR_CHECKS.k(s.public_key)) throw fail("invalid_response", "malformed pairing status");
-      return [s.member_id, { name: clean(s.device_name ?? "phone"), pk: s.public_key, state: "joined" }, pairProof(c, state.pk, s.public_key)];
+      return [s.member_id, { name: clean(s.device_name ?? "phone"), pk: s.public_key, state: "joined" }, { answer, pick_until }, p.pairing_id];
     }
     if (s?.status !== "pending") throw fail("pairing_expired", "the pairing expired; run pair again");
-    if (Date.now() >= deadline) throw fail("timeout", "no phone joined in time; run pair again");
+    if (Date.now() >= deadline) throw fail("timeout", "the pair session ended before a phone joined. Run pair again.");
   }
 }
-
-const settle = (home, id, to) => updateState(home, ({ members: { [id]: m } }) => { if (m.state === "joined") m.state = to; delete m.proof; });
-
-// E9: a phone that cannot prove the pairing secret must not stay in the hub, where it would keep receiving the agent's messages.
-async function revoke(home, state, id) {
-  await relayCall(state, "DELETE", `/v1/members/${id}`).catch((err) => err.code === "not_found" || Promise.reject(err));
-  settle(home, id, "rejected");
+async function finishPick(home, state, id, tag = "pairing") {
+  const m = state.members[id];
+  if (m?.state !== "joined" || (!m.pick && m.pick_until !== undefined && m.answer && Date.now() <= m.pick_until)) return;
+  let outcome = "rejected";
+  if (m.pick === "ok") {
+    const envelope = await sealEnvelope({ hubId: state.hub_id, from: state.member_id, sk: state.sk, recipients: [{ member_id: id, pk: m.pk }], plaintext: '{"v":1,"type":"confirmed"}', kind: "control" });
+    outcome = await relayCall(state, "POST", "/v1/messages", { body: JSON.stringify(envelope) }).then(() => "confirmed", err => err.code === "unknown_recipient" ? "revoked" : Promise.reject(err));
+  } else {
+    await relayCall(state, "DELETE", `/v1/members/${id}`).catch((err) => err.code === "not_found" || Promise.reject(err));
+  }
+  const updated = updateState(home, ({ members: { [id]: current } }) => { if (current.state === "joined") Object.assign(current, { state: outcome, answer: undefined }); });
+  if (m.pick) console.log(`${tag}: ${id} ${outcome === "confirmed" ? "picked the right code; confirmed" : outcome === "rejected" ? "picked the wrong code or picked too late; revoked" : "left before confirming"}`);
+  return updated;
 }
-
-// A joined phone without a stored proof joined a link whose secret is gone (an earlier pair ended first): nothing can confirm it.
-async function pair(home, state, { wait = "600" }) {
+async function finishPicks(home, state, discardOlder = false) {
+  const joined = Object.entries(state.members).filter(([, m]) => m.state === "joined");
+  for (const [id, m] of joined) if (m.pick) await finishPick(home, loadState(home), id);
+  const unfinished = joined.filter(([, m]) => !m.pick && m.pick_until === undefined);
+  if (unfinished.length) console.log("This home has an unfinished pairing from an older version. Run pair again.");
+  if (discardOlder) for (const [id] of unfinished) await finishPick(home, loadState(home), id);
+}
+export async function pair(home, state, { wait = "600" }) {
   const deadline = Date.now() + Number(wait) * 1000;
-  for (const [id, m] of Object.entries(state.members)) if (m.state === "joined" && !m.proof) await revoke(home, state, id);
-  const [id, joined, proof] = await waitForPhone(state, deadline);
+  await finishPicks(home, state, true);
+  const [id, joined, pick, pairingId] = await waitForPhone(home, state, deadline);
   updateState(home, (s) => {
     if (Object.hasOwn(s.members, id) && s.members[id].pk !== joined.pk) throw fail("key_conflict", `${id} is known with another key`);
-    Object.assign((s.members[id] ??= joined), { proof });
+    const m = s.members[id] ??= joined;
+    if (m.state !== "joined" || m.pick) return;
+    m.pick_until = pick.pick_until;
+    if (s.active_pairing === pairingId) m.answer = pick.answer;
   });
   console.log(`Device "${joined.name}" (${id}) joined. Waiting for it to pick the code...`);
   for (; ; await sleep(2000)) {
-    await pollOnce(home, true);
+    await pollOnce(home);
     const m = loadState(home).members[id];
-    if (m.state === "confirmed") return console.log(`Confirmed ${id}. Next: poll`);
-    if (m.state === "rejected") throw fail("pair_proof_invalid", `${id} sent a proof that does not match this link and was revoked; run pair again`);
-    if (m.state !== "joined") throw fail("member_revoked", `${id} left (a wrong pick on the phone cancels the pairing); run pair again`);
-    if (Date.now() >= deadline) throw fail("timeout", `${id} has not picked the code in time; poll still confirms it when it does`);
+    if (m.state === "confirmed") return console.log(`Confirmed ${id}.`);
+    if (m.pick === "wrong") throw fail("pair_pick_wrong", `${id} picked the wrong code or picked too late and was revoked; run pair again`);
+    if (m.state !== "joined") throw fail("member_revoked", `${id} left before confirming; run pair again`);
+    if (Date.now() >= Math.min(deadline, m.pick_until)) throw fail("timeout", `${id} has not picked the code. Keep this pairing while its pick window is open. If no poller is running, use poll --once within that window. Start a replacement only after this pairing can no longer finish.`);
   }
 }
-
-// E11 + E12: fetch pages in seq order, process, persist, then ack up to the last processed seq (resent until it succeeds).
 export async function handleMessage(home, state, msg) {
   const tag = `seq ${msg.seq}`;
   const sender = Object.hasOwn(state.members, msg.from) ? state.members[msg.from] : null;
-  const proofCheck = msg.kind === "control" && sender?.state === "joined" && !!sender.proof;
+  const pickCheck = msg.kind === "control" && sender?.state === "joined" && sender.pick_until !== undefined && !sender.pick;
   if (!validMarker(msg)) return console.log(`${tag}: skipped (malformed)`);
-  if (msg.kind === "control" && !proofCheck && !Object.hasOwn(msg, "access")) return console.log(`${tag}: skipped (control message)`);
+  if (msg.kind === "control" && !pickCheck && !Object.hasOwn(msg, "access")) return console.log(`${tag}: skipped (control message)`);
   let inner;
   if (msg.kind !== "system") {
-    const registry = proofCheck ? { [msg.from]: sender.pk } : Object.fromEntries(Object.entries(state.members).filter(([, m]) => m.state === "confirmed").map(([id, m]) => [id, m.pk]));
+    const registry = pickCheck ? { [msg.from]: sender.pk } : Object.fromEntries(Object.entries(state.members).filter(([, m]) => m.state === "confirmed").map(([id, m]) => [id, m.pk]));
     inner = await openEnvelope(msg, { hubId: state.hub_id, memberId: state.member_id, sk: state.sk, registry, kind: msg.kind }).then(JSON.parse).catch((err) => err);
     if (inner instanceof Error) return console.log(`${tag}: skipped (${inner.code ?? "inner_invalid"})`);
     if (Object.hasOwn(msg, "access")) return console.log(`${tag}: skipped (control message)`);
-    if (proofCheck) return checkProof(home, state, msg, sender, inner);
+    if (pickCheck) return checkPick(home, msg.from, sender.pk, inner, tag);
     if (inner?.v !== 1 || inner.type !== "sync" || inner.device !== msg.from) return console.log(`${tag}: skipped (${Number.isInteger(inner?.v) && inner.v !== 1 ? "unsupported_version" : "inner_invalid"})`);
   }
   const members = msg.kind === "system" && msg.event === "member_revoked" ? (await relayCall(state, "GET", "/v1/members"))?.members : [];
@@ -312,9 +368,9 @@ export async function handleMessage(home, state, msg) {
       const b = msg.body ?? {}, known = Object.hasOwn(state.members, b.member_id) ? state.members[b.member_id] : null;
       if (msg.event === "member_joined" && !known && MEMBER_ID_RE.test(b.member_id) && PAIR_CHECKS.k(b.public_key)) {
         state.members[b.member_id] = { name: clean(b.device_name ?? "phone"), pk: b.public_key, state: "joined" };
-        return console.log(`${tag}: ${b.member_id} joined; it is confirmed when it picks the code pair shows`);
+        if (state.active_pairing && PAIRING_ID_RE.test(b.pairing_id) && b.pairing_id !== state.active_pairing) state.members[b.member_id].pick_until = 0;
       }
-      if (msg.event === "member_revoked" && known && !members.some((m) => m.member_id === b.member_id)) known.state = "revoked";
+      if (msg.event === "member_revoked" && known && !members.some((m) => m.member_id === b.member_id)) Object.assign(known, { state: "revoked", answer: undefined });
       for (const c of Object.values(state.commands)) if (msg.event === "message_expired" && c.msg_id === b.msg_id && ["pending", "sent"].includes(c.state)) c.state = "expired";
       return console.log(`${tag}: ${clean(msg.event)}${typeof b.member_id === "string" ? ` ${clean(b.member_id)}` : ""}`);
     }
@@ -330,31 +386,30 @@ export async function handleMessage(home, state, msg) {
     console.log(`${tag}: sync from ${msg.from}: samples ${counts}; deleted ${list(inner.deleted).length}; acks ${list(inner.acks).length}${list(inner.summaries).length ? `; summaries ${list(inner.summaries).length}` : ""}`);
   });
 }
-
-// The one control envelope opened before confirmation: pair_proof from a joined phone, under the key it joined with.
-async function checkProof(home, state, msg, member, inner) {
-  if (inner?.v !== 1 || inner.type !== "pair_proof") return console.log(`seq ${msg.seq}: skipped (control message)`);
-  if (!isB64u(inner.proof, 32) || !timingSafeEqual(unb64u(inner.proof), unb64u(member.proof))) {
-    await revoke(home, state, msg.from);
-    return console.log(`seq ${msg.seq}: ${msg.from} sent a wrong pairing proof; rejected and revoked`);
-  }
-  const envelope = await sealEnvelope({ hubId: state.hub_id, from: state.member_id, sk: state.sk, recipients: [{ member_id: msg.from, pk: member.pk }], plaintext: '{"v":1,"type":"confirmed"}', kind: "control" });
-  await relayCall(state, "POST", "/v1/messages", { body: JSON.stringify(envelope) });
-  settle(home, msg.from, "confirmed");
-  console.log(`seq ${msg.seq}: ${msg.from} picked the right code; confirmed`);
+async function checkPick(home, id, pk, inner, tag) {
+  if (inner?.v !== 1 || inner.type !== "pair_pick" || typeof inner.choice !== "string" || !/^[0-9]{3}$/.test(inner.choice) || Object.keys(inner).length !== 3) return console.log(`${tag}: skipped (control message)`);
+  const state = updateState(home, (s) => {
+    const m = s.members[id];
+    if (m?.state !== "joined" || m.pk !== pk || m.pick || m.pick_until === undefined) return;
+    m.pick = inner.choice === m.answer && Date.now() <= m.pick_until ? "ok" : "wrong";
+    delete m.answer;
+  });
+  if (state.members[id]?.pick) await finishPick(home, state, id, tag);
 }
-async function pollOnce(home, pairing = false) {
+async function pollOnce(home) {
+  await finishPicks(home, loadState(home));
   for (let state = loadState(home); ; state = loadState(home)) {
     const page = await relayCall(state, "GET", `/v1/messages?after=${state.last_seq}&limit=100`);
     if (!Array.isArray(page?.messages)) throw fail("invalid_response", "malformed message page");
     let done = state.last_seq, waiting = null;
     for (const msg of page.messages) {
       if (!Number.isSafeInteger(msg?.seq) || msg.seq <= done) throw fail("invalid_response", "message without an ascending seq");
-      const fresh = loadState(home);
-      // Never ack data from a joined phone (it does not upload it again), nor its pair_proof before pair stored the expected proof. Inside pair only its own phone can still prove a link, so any other joined phone without a proof is revoked.
+      let fresh = loadState(home);
       const m = Object.hasOwn(fresh.members, msg.from) ? fresh.members[msg.from] : null;
-      if (pairing && m?.state === "joined" && !m.proof) await revoke(home, fresh, msg.from);
-      else if (m?.state === "joined" && (msg.kind === "data" || !m.proof)) { waiting = msg.from; break; }
+      if (m?.state === "joined" && (msg.kind === "data" || m.pick_until === undefined)) {
+        fresh = m.pick_until === undefined ? undefined : await finishPick(home, fresh, msg.from);
+        if (!fresh) { waiting = msg.from; break; }
+      }
       await handleMessage(home, fresh, msg);
       done = msg.seq;
     }
@@ -363,7 +418,7 @@ async function pollOnce(home, pairing = false) {
       await relayCall(state, "POST", "/v1/acks", { body: JSON.stringify({ up_to_seq: done }) });
       updateState(home, (s) => (s.acked_seq = Math.max(s.acked_seq ?? 0, done)));
     }
-    if (waiting) return console.log(`Holding messages from ${waiting} until it picks the code pair shows (run pair again if pair has ended)`);
+    if (waiting) return console.log(`Holding messages from ${waiting} until it picks the code pair shows. Keep this pairing while its pick window is open. If no poller is running, use poll --once within that window. Start a replacement only after this pairing can no longer finish.`);
     if (page.has_more !== true || page.messages.length === 0) return;
   }
 }
@@ -375,7 +430,6 @@ async function poll(home, once) {
     try { await pollOnce(home); } catch (err) { if (err.code === "invalid_token") throw err; console.error(`poll failed: ${err.message}`); }
   }
 }
-// E10: one write command, sealed for the target phone only.
 async function sendWater(home, state, { liters, to }) {
   const target = Object.hasOwn(state.members, to) ? state.members[to] : null;
   if (target?.state !== "confirmed") throw exitError(2, `send-water: ${to} is not a confirmed device; run pair first`);
@@ -391,11 +445,6 @@ async function sendWater(home, state, { liters, to }) {
   const res = await relayCall(state, "POST", "/v1/messages", { body: JSON.stringify(envelope) });
   updateState(home, ({ commands: { [command_id]: c } }) => c.state === "pending" && Object.assign(c, { state: "sent", seq: res?.seq }));
   console.log(`Sent ${command_id} to ${to}. The phone applies it on its next sync; poll then shows its ack.`);
-}
-function status(state) {
-  console.log(`relay ${state.relay}\nhub ${state.hub_id}, this agent ${state.member_id} "${clean(state.name)}"\nlast seq ${state.last_seq}`);
-  for (const [id, m] of Object.entries(state.members)) console.log(`member ${id} "${clean(m.name)}": ${m.state === "joined" ? "not confirmed" : m.state}`);
-  for (const [id, c] of Object.entries(state.commands)) console.log(`command ${id} v${c.version} dietary_water to ${c.to}: ${c.state}${c.reason ? ` (${c.reason}${c.detail ? `/${c.detail}` : ""})` : ""}`);
 }
 const COMMANDS = {
   init: { options: { relay: { type: "string" }, invite: { type: "string" }, name: { type: "string" } } },
@@ -432,13 +481,15 @@ export function parseCommand(argv) {
 async function main(argv) {
   const { name, values } = parseCommand(argv);
   const home = resolve(process.env.SYNCKY_HOME || ".syncky-minimal"), state = loadState(home);
-  if (name === "init" && state) throw exitError(2, `already initialized (${join(home, "state.json")}); remove it to register again`);
+  if (name === "init" && state) throw exitError(2, `already initialized (${join(home, "state.json")}); reuse it`);
   if (name === "init") return init(home, values);
   if (!state) throw exitError(3, `not initialized: run init first (state: ${join(home, "state.json")})`);
   if (name === "pair") return pair(home, state, values);
   if (name === "poll") return poll(home, values.once);
   if (name === "send-water") return sendWater(home, state, values);
-  status(state);
+  console.log(`relay ${state.relay}\nhub ${state.hub_id}, this agent ${state.member_id} "${clean(state.name)}"\nlast seq ${state.last_seq}`);
+  for (const [id, m] of Object.entries(state.members)) console.log(`member ${id} "${clean(m.name)}": ${m.state === "joined" ? "not confirmed" : m.state}`);
+  for (const [id, c] of Object.entries(state.commands)) console.log(`command ${id} v${c.version} dietary_water to ${c.to}: ${c.state}${c.reason ? ` (${c.reason}${c.detail ? `/${c.detail}` : ""})` : ""}`);
 }
 if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
   process.umask(0o077);

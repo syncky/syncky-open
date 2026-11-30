@@ -487,7 +487,7 @@ for (const conflict of [false, true]) test(`duplicate freshness turns a cached h
 for (const mode of ['append search', 'duplicate search', 'metadata traversal']) test(`work assertions reject a reintroduced ${mode} with cached indexes`, async t => {
   let changedInbox = inboxSource, changedInbound = fs.readFileSync(inboundUrl, 'utf8');
   if (mode === 'append search') changedInbox = changedInbox.replace('const existing = lookup();', 'const existing = lookup(); findInboxSequence(home, { ...record, inner }, { ...options, view });');
-  if (mode === 'duplicate search') changedInbound = changedInbound.replace('const existing = admissionInboxSequence(home, record, { ...options, view });', 'const existing = admissionInboxSequence(home, record, { ...options, view }); findInboxSequence(home, record, { ...options, view });')
+  if (mode === 'duplicate search') changedInbound = changedInbound.replace('const existing = admissionInboxSequence(home, receipt, { ...options, view });', 'const existing = admissionInboxSequence(home, receipt, { ...options, view }); findInboxSequence(home, receipt, { ...options, view });')
     .replace('appendInboxLocked, admissionInboxSequence,', 'appendInboxLocked, findInboxSequence, admissionInboxSequence,');
   if (mode === 'metadata traversal') changedInbox = changedInbox
     .replace('export function inboxMetadata(home, options = {}) {', 'export function inboxMetadata(home, options = {}) {\n  if (options.view) { work.hit("inboxMetadata"); return [...options.view.indexes].map(([name, index]) => ({ name, index })); }')

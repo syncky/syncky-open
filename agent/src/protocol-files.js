@@ -17,6 +17,7 @@ export const VECTOR_FILES = Object.freeze([
   "series-parts.json",
   "fingerprints.json",
   "pair-uris.json",
+  "pair-links.json",
   "pair-codes.json",
   "pairing-scope.json",
 ]);

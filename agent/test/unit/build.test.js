@@ -1,8 +1,8 @@
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -12,6 +12,7 @@ import { gunzipSync } from "node:zlib";
 
 import { loadJson, loadSchemas, loadVectors, VECTOR_FILES } from "../../src/protocol-files.js";
 import { TOOLS } from "../../src/mcp.js";
+import { captureStream } from "../support/helpers.js";
 import { createValidator } from "../support/validator.js";
 import { startRelayDouble } from "../support/relay-double.js";
 
@@ -202,7 +203,7 @@ describe("release bundle", () => {
     const initial = JSON.parse(Buffer.from(JSON.parse(bootstrap).payload, "base64"));
     const run = await program(`
       import assert from 'node:assert/strict';
-      import { createHash } from 'node:crypto';
+      import { createHash, randomBytes } from 'node:crypto';
       import { mkdirSync, readdirSync } from 'node:fs';
       import { pathToFileURL } from 'node:url';
       const { modules: m } = await import(pathToFileURL(process.env.SYNCKY_TEST_BUNDLE));
@@ -303,8 +304,9 @@ describe("release bundle", () => {
     assert.equal(actual.ok, true);
     assert.deepEqual(actual.files.map(f => f.file), [
       "rfc9180-auth-x25519-sha256-chacha20poly1305.json", "keys.json", "envelopes.json", "envelopes-negative.json",
-      "envelope-shape.json", "fingerprints.json", "pair-uris.json", "pair-codes.json", "pairing-scope.json",
+      "envelope-shape.json", "fingerprints.json", "pair-uris.json", "pair-links.json", "pair-codes.json", "pairing-scope.json",
     ]);
+    assert.ok(actual.files.find(f => f.file === "pair-links.json").cases > 0);
     assert.ok(!existsSync(join(root, "node_modules")) && !existsSync(join(root, "protocol")));
     assert.deepEqual(readdirSync(cwd), []);
   });
@@ -327,11 +329,117 @@ describe("release bundle", () => {
 
   it("renders terminal pairing QR and code from the isolated CLI", async () => {
     await initialized(async ({ localEnv }) => {
-      const pair = await cli(["pair"], localEnv);
+      const pair = await cli(["pair", "--v2"], localEnv);
       assert.ok(pair.code === 0, "isolated terminal pairing failed");
       assert.ok(/[▀▄█]/.test(pair.stdout) && pair.stdout.split("\n").length > 10, "terminal QR missing");
       assert.ok(/code: \d{3} \d{3} \d{3}/.test(pair.stdout), "pairing code missing");
     });
+  });
+
+  function pairingJson(text) {
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new Error("invalid JSON in bundled pairing output or home state");
+    }
+  }
+
+  async function runPairingCommand(args, fetch) {
+    const stdout = captureStream();
+    const code = await bundle.modules["cli.js"].main(args, {
+      env: {}, stdout, stderr: captureStream(), fetch,
+      spawn: () => ({ once() {}, unref() {} }),
+    });
+    assert.equal(code, 0, "bundled CLI command failed");
+    return pairingJson(stdout.text);
+  }
+
+  for (const [relayHost, site] of [
+    ["relay.syncky.app", "syncky.app"],
+    ["relay-alpha.syncky.app", "alpha.syncky.app"],
+  ]) {
+    it("the bundled short link for " + relayHost + " matches its site and the home fingerprint", async () => {
+      const home = join(root, relayHost);
+      const hubId = "hub_" + randomBytes(16).toString("base64url");
+      const pairingId = "p_" + randomBytes(16).toString("base64url");
+      const expiresAt = new Date(Date.now() + 600_000).toISOString();
+      const relay = "https://" + relayHost;
+      let registeredPublicKey, linkRecord;
+      async function fetch(url, { method, body }) {
+        const target = new URL(url);
+        assert.equal(target.origin, relay, "pairing used a different relay");
+        switch (method + " " + target.pathname) {
+          case "POST /v1/agents/register":
+            registeredPublicKey = JSON.parse(body).public_key;
+            return Response.json({
+              hub_id: hubId, member_id: "m_agent_1",
+              token: "sk_" + hubId + "_" + randomBytes(30).toString("base64url"),
+              webhook_secret: "whsec_" + randomBytes(32).toString("base64url"),
+            }, { status: 201 });
+          case "POST /v1/pairings":
+            assert.equal(JSON.parse(body).public, true);
+            return Response.json({ hub_id: hubId, pairing_id: pairingId, public_join: true, expires_at: expiresAt }, { status: 201 });
+          case "POST /v1/pair-links":
+            linkRecord = {
+              ...JSON.parse(body), hub_id: hubId, agent_public_key: registeredPublicKey, expires_at: expiresAt,
+            };
+            return Response.json({ expires_at: expiresAt }, { status: 201 });
+          default:
+            if (method === "GET" && linkRecord && target.pathname === "/v1/pair-links/" + linkRecord.fingerprint) {
+              const { fingerprint, ...record } = linkRecord;
+              return Response.json(record);
+            }
+            return new Response(null, { status: 404 });
+        }
+      }
+
+      await runPairingCommand(["--home", home, "init", "--relay", relay, "--name", "Bundle | Lab"], fetch);
+      const output = await runPairingCommand(["--home", home, "pair", "--json"], fetch);
+      const readHome = file => pairingJson(readFileSync(join(home, file), "utf8"));
+      const pairing = readHome("pairing.json");
+      const { identity } = readHome("state.json");
+      assert.ok(output.link_form === "short" && typeof pairing.short_uri === "string" && output.uri === pairing.short_uri,
+        "bundled pair did not print the home's short link");
+      const short = /^https:\/\/([^/]+)\/pair#v=3([A-Za-z0-9_-]{22})$/.exec(pairing.short_uri);
+      assert.ok(short, "invalid short link in the home");
+      const [, actualSite, fingerprint] = short;
+      assert.equal(actualSite, site, "short link site does not match the relay");
+      const params = new URLSearchParams(pairing.uri.split("#")[1]);
+      const [h, p, k, n] = ["h", "p", "k", "n"].map(key => params.get(key));
+      assert.ok(h === identity.hub_id && k === identity.public_key && p === pairing.pairing_id && p === pairingId,
+        "the long link does not describe the home's identity and pairing");
+      const lookup = await fetch(relay + "/v1/pair-links/" + fingerprint, { method: "GET" });
+      assert.equal(lookup.status, 200, "the short link does not address the E23 record");
+      const record = await lookup.json();
+      assert.ok(record.hub_id === h && record.pairing_id === p && record.agent_public_key === k && record.agent_name === n,
+        "the E23 record differs from the home");
+      const salt = Buffer.from(record.salt, "base64url");
+      assert.ok(salt.length === 16 && salt.toString("base64url") === record.salt, "E23 returned a noncanonical salt");
+      const expected = createHash("sha256").update(["syncky-link-v3", k, h, p, record.salt, n].join("|"), "utf8")
+        .digest().subarray(0, 16).toString("base64url");
+      assert.ok(fingerprint === expected, "the short link does not match the home fingerprint");
+    });
+  }
+
+  it("published agent docs do not claim the short link contains a public key or relay address", async () => {
+    const short = String.raw`\bshort(?:[- ]pairing)?[- ](?:links?|QR(?: codes?)?)\b`;
+    const field = String.raw`\b(?:public[- ]keys?|relay (?:addresses?|URLs?|hosts?|hostnames?))\b`;
+    const subject = short + String.raw`(?:\s+and\s+(?:the\s+)?(?:QR(?: codes?)?|(?:pairing\s+)?links?))?`;
+    const verb = String.raw`\s+(?:only\s+|directly\s+)?(?:contains?|carr(?:y|ies)|holds?|includes?|encodes?|embeds?)\b`;
+    const contents = String.raw`(?:(?!\b(?:which|that|from|otherwise)\b)[^.!?;])*`;
+    const forward = new RegExp(subject + verb + contents + field, "i");
+    const reverse = new RegExp(field + String.raw`\s+(?:is|are)\s+(?:(?:included|encoded|embedded|stored|carried)\s+)?(?:in|by)\s+(?:the\s+|a\s+)?` + short, "i");
+    const files = globSync(["*.md", "docs/**/*.md", "skills/**/*.md", "clawhub/**/*.md", "cookbook/**/*.md"], { cwd: AGENT });
+    const documents = files.map(file => [file, readFileSync(join(AGENT, file), "utf8")]);
+    const shipped = await cli(["skill", "--json"]);
+    assert.equal(shipped.code, 0, "bundled skill could not be read");
+    const { skill } = JSON.parse(shipped.stdout);
+    assert.ok(skill, "bundled skill is empty");
+    documents.push(["bundled skill", skill]);
+    for (const [name, text] of documents) {
+      const prose = text.replace(/[\x60*]/g, "");
+      assert.ok(!forward.test(prose) && !reverse.test(prose), name + " misstates the short link contents");
+    }
   });
 
   it("rejects removed web/server commands without creating files", async () => {

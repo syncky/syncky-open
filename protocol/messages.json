@@ -64,6 +64,10 @@
       },
       "max_envelope_bytes": 4096
     },
+    "pair_pick": {
+      "kind": "control",
+      "max_envelope_bytes": 4096
+    },
     "pair_proof": {
       "kind": "control",
       "max_envelope_bytes": 4096

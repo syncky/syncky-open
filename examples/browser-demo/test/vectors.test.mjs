@@ -97,8 +97,10 @@ describe("seal and open", () => {
   });
 });
 
+const legacyPairingCases = (name) => vectors(name).cases.filter((c) => c.version !== 3 && c.expect?.pairing_id === undefined && c.input?.pairing_id === undefined);
+
 describe("pair-codes.json", () => {
-  const { cases } = vectors("pair-codes");
+  const cases = legacyPairingCases("pair-codes");
   for (const c of cases) {
     it(`${c.name}: code and proof`, async () => {
       assert.equal(await pairCode(c.pair_secret), c.code);
@@ -116,7 +118,7 @@ describe("pair-codes.json", () => {
 });
 
 describe("pair-uris.json", () => {
-  const buildCases = vectors("pair-uris").cases.filter((c) => c.input);
+  const buildCases = legacyPairingCases("pair-uris").filter((c) => c.input);
   it("has v1 and v2 build cases", () => {
     assert.ok(buildCases.some((c) => c.input.pair_secret) && buildCases.some((c) => !c.input.pair_secret));
   });
@@ -197,7 +199,7 @@ describe("access marker authentication", () => {
 
 
 describe("HTTPS producer inference", () => {
-  const input = vectors("pair-uris").cases.find(c => c.input).input;
+  const input = legacyPairingCases("pair-uris").find(c => c.input).input;
   for (const [relay_base, site] of [
     ["https://relay.syncky.app", "syncky.app"],
     ["https://relay-alpha.syncky.app:9443", "alpha.syncky.app"],

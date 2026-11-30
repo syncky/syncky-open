@@ -1,149 +1,48 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 
 const SETUP = readFileSync(new URL("../../SETUP.md", import.meta.url), "utf8");
-const CONTINUOUS = SETUP.match(/^## 4\. Run continuously\n([\s\S]*?)(?=^## 5\.)/m)?.[1];
+const SKILL = readFileSync(new URL("../../skills/syncky/SKILL.md", import.meta.url), "utf8");
+const REFERENCE = readFileSync(new URL("../../docs/REFERENCE.md", import.meta.url), "utf8");
+const CONTINUOUS = SETUP.split("\n## 4. Background receive\n")[1].split("\n## 5.")[0];
+const startupLink = /\[Startup service\]\(skills\/syncky\/SKILL\.md#startup-service\)/;
 
-function plistExample() {
-  const xml = CONTINUOUS.match(/```xml\n([\s\S]*?)\n```/)?.[1];
-  assert.ok(xml, "missing LaunchAgent plist example");
-  assert.match(xml, /^<\?xml version="1\.0" encoding="UTF-8"\?>\n/);
-  assert.match(xml, /<!DOCTYPE plist PUBLIC "-\/\/Apple\/\/DTD PLIST 1\.0\/\/EN" "http:\/\/www\.apple\.com\/DTDs\/PropertyList-1\.0\.dtd">/);
-  const tokens = xml.replace(/<\?xml[^?]*\?>|<!DOCTYPE[^>]*>/g, "").match(/<[^>]+>|[^<]+/g).map((token) => token.trim()).filter(Boolean);
-  let at = 0;
-  const take = (expected) => assert.equal(tokens[at++], expected, `expected ${expected} at token ${at - 1}`);
-  const text = (tag) => {
-    take(`<${tag}>`);
-    const value = tokens[at++];
-    assert.ok(value && !/[<>&]/.test(value), `invalid ${tag} text`);
-    take(`</${tag}>`);
-    return value;
-  };
-  const value = () => {
-    if (tokens[at] === "<dict>") {
-      take("<dict>");
-      const dict = {};
-      while (tokens[at] !== "</dict>") {
-        const key = text("key");
-        assert.ok(!Object.hasOwn(dict, key), `duplicate plist key ${key}`);
-        dict[key] = value();
-      }
-      take("</dict>");
-      return dict;
+describe("setup startup service pointers", () => {
+  it("uses Linux Node inside WSL and points Windows users to the verified background-job path", () => {
+    for (const doc of [SETUP, SKILL, REFERENCE]) {
+      assert.match(doc, /On Windows, run setup, receiving and MCP with Linux Node inside WSL.*Linux filesystem.*same POSIX recipe/);
+      assert.match(doc, /Native Windows Node cannot pass the agent's home permission checks/);
+      assert.doesNotMatch(doc, /node\.exe|PowerShell|Task Scheduler/i);
     }
-    if (tokens[at] === "<array>") {
-      take("<array>");
-      const array = [];
-      while (tokens[at] !== "</array>") array.push(value());
-      take("</array>");
-      return array;
-    }
-    if (tokens[at] === "<string>") return text("string");
-    if (tokens[at] === "<true/>") { take("<true/>"); return true; }
-    if (tokens[at] === "<false/>") { take("<false/>"); return false; }
-    assert.fail(`unexpected plist token ${tokens[at]}`);
-  };
-  take('<plist version="1.0">');
-  assert.equal(tokens[at], "<dict>");
-  const plist = value();
-  take("</plist>");
-  assert.equal(at, tokens.length, "unexpected content after plist");
-  return { xml, plist };
-}
-
-describe("setup background service examples", () => {
-  it("has a balanced XML LaunchAgent plist with a supervised receiver and private log paths", () => {
-    const { xml, plist } = plistExample();
-    assert.equal(plist.Label, "app.syncky.agent");
-    assert.equal(plist.ProgramArguments.length, 3);
-    assert.match(plist.ProgramArguments[0], /^\/[^\s]*\/node$/);
-    assert.match(plist.ProgramArguments[1], /^\/.*\/node_modules\/@syncky\/agent\/dist\/syncky-agent\.mjs$/);
-    assert.deepEqual(plist.ProgramArguments.slice(2), ["receive"]);
-    const home = plist.EnvironmentVariables.SYNCKY_AGENT_HOME;
-    assert.match(home, /^\/Users\/[^/]+\/\.syncky-agent$/);
-    assert.equal(plist.EnvironmentVariables.NODE_NO_WARNINGS, "1");
-    assert.deepEqual(plist.KeepAlive, { SuccessfulExit: false });
-    assert.equal(plist.RunAtLoad, true);
-    assert.equal(plist.StandardOutPath, "/dev/null");
-    for (const key of ["StandardErrorPath"]) {
-      assert.ok(plist[key].startsWith(`${home}/`), `${key} is outside the agent home`);
-      assert.ok(!plist[key].slice(home.length + 1).includes("/"), `${key} is not a log directly in the home`);
-    }
-    assert.notEqual(plist.StandardOutPath, plist.StandardErrorPath);
-    assert.doesNotMatch(xml, /~|\$HOME/);
-    if (process.platform === "darwin" && existsSync("/usr/bin/plutil")) {
-      const dir = mkdtempSync(join(tmpdir(), "syncky-plist-"));
-      try {
-        const path = join(dir, "app.syncky.agent.plist");
-        writeFileSync(path, xml);
-        execFileSync("/usr/bin/plutil", ["-lint", path], { encoding: "utf8" });
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    }
+    assert.match(CONTINUOUS, /On WSL the skill uses the background job instead\./);
+    assert.match(SKILL, /^- WSL, background job verified: “.+”$/m);
   });
 
-  it("runs Windows Task Scheduler at logon with restart on failure and task-local environment", () => {
-    const windows = CONTINUOUS.match(/^### Windows: Task Scheduler\n([\s\S]*?)(?=^### )/m)?.[1];
-    assert.ok(windows);
-    assert.match(windows, /New-ScheduledTaskTrigger\b[^\n]*-AtLogOn\b[^\n]*-User \$user/);
-    const settings = windows.match(/New-ScheduledTaskSettingsSet\b([^\n]*)/)?.[1];
-    assert.ok(settings, "missing Task Scheduler settings");
-    assert.ok(Number(settings.match(/-RestartCount\s+(\d+)\b/)?.[1]) > 0);
-    assert.match(settings, /-RestartInterval\b/);
-    assert.match(settings, /-ExecutionTimeLimit \(\[TimeSpan\]::Zero\)/);
-    const loop = windows.match(/```powershell\n([\s\S]*?)\n```/)?.[1];
-    assert.ok(loop, "missing PowerShell restart loop");
-    assert.match(loop, /^\$env:SYNCKY_AGENT_HOME\s*=\s*'[A-Za-z]:\\[^'\n]+'/m);
-    assert.match(loop, /^\$env:NODE_NO_WARNINGS\s*=\s*'1'/m);
-    assert.match(loop, /while\s*\(\$true\)\s*\{\s*&\s*'[A-Za-z]:\\[^'\n]*\\node\.exe'\s*'[A-Za-z]:\\[^'\n]+\.js'\s+receive\s+1>\$null\s*\n\s*if\s*\(\$LASTEXITCODE\s+-in\s+1\s*,\s*3\)\s*\{\s*break\s*\}\s*\n\s*Start-Sleep\s+-Seconds\s+[1-9]\d*\s*\n\}/);
-    const action = windows.match(/New-ScheduledTaskAction\b[^\n]*/)?.[0];
-    assert.ok(action, "missing Task Scheduler action");
-    assert.match(action, /-Execute\s+"[^"\n]*\\powershell\.exe"/i);
-    const args = action.match(/-Argument\s+'([^'\n]*)'/)?.[1];
-    assert.ok(args, "missing PowerShell arguments");
-    assert.match(args, /(?:^|\s)-NoProfile\b/);
-    assert.match(args, /(?:^|\s)-WindowStyle\s+Hidden\b/i);
-    assert.match(args, /(?:^|\s)-File\s+"[A-Za-z]:\\[^"\n]+\.ps1"/i);
-    for (const command of ["Register", "Start", "Get", "Stop", "Unregister"]) {
-      assert.match(windows, new RegExp(`\\b${command}-ScheduledTask\\b[^\\n]*-TaskName\\s+['"][^'"\\n]+['"]`), command);
-    }
-    assert.match(windows, /Stop-ScheduledTask\b[^\n]*\nGet-CimInstance Win32_Process/);
-    assert.match(windows, /Select-Object ProcessId, ParentProcessId, ExecutablePath, CommandLine/);
-    assert.match(windows, /Stop-Process\s+-Id\s+<ProcessId>\s+-Force\b/);
-    assert.match(windows, /carried package[^\n]*absolute shell path and absolute launcher path/);
+  it("keeps the §4a anchor and points to the canonical offline recipe instead of duplicating service setup", () => {
+    assert.match(CONTINUOUS, /^## 4a\. Keep it running after a restart$/m);
+    assert.match(CONTINUOUS, startupLink);
+    assert.match(CONTINUOUS, /systemd user service with linger, a macOS LaunchAgent and s6-overlay with `\/etc\/services\.d`/);
+    assert.doesNotMatch(CONTINUOUS, /^```|enable --now|launchctl bootstrap|nohup "\$@"/m);
+    assert.match(SKILL, /^## Startup service$/m);
   });
 
-  it("keeps the systemd unit, one receiver per home and status checks", () => {
-    const unit = CONTINUOUS.match(/```ini\n([\s\S]*?)\n```/)?.[1];
-    assert.ok(unit, "missing systemd unit");
-    assert.match(unit, /^\[Service\]$/m);
-    assert.match(unit, /^ExecStart=[^\n]*\breceive$/m);
-    assert.match(unit, /^StandardOutput=null$/m);
-    assert.match(unit, /^Restart=on-failure$/m);
-    assert.deepEqual(unit.match(/^RestartPreventExitStatus=(.*)$/m)?.[1].trim().split(/\s+/).sort(), ["1", "3"]);
-    assert.match(CONTINUOUS, /systemctl --user status syncky-agent/);
-    assert.match(unit, /^KillMode=control-group$/m);
-    assert.doesNotMatch(unit, /npx/);
-    assert.match(CONTINUOUS, /carried package[^\n]*absolute launcher path[^\n]*`ExecStart`/);
-    assert.match(CONTINUOUS, /one `receive` per home/);
-    assert.match(CONTINUOUS, /receiver lease refuses a second loop/);
-    assert.match(CONTINUOUS, /`syncky status`[^\n]*transport metadata[^\n]*last poll[^\n]*30-minute interval/);
+  it("keeps bounded supervisor diagnostics and directs invalid tokens to the recovery anchor", () => {
+    assert.match(CONTINUOUS, /journalctl --user -u <name> -n 30 --no-pager/);
+    assert.ok(CONTINUOUS.includes("`launchctl print gui/$(id -u)/<name> | grep -E '^[[:space:]]*(state|last exit code) = '`"));
+    assert.match(CONTINUOUS, /s6-svstat \/run\/service\/<name>/);
+    assert.match(CONTINUOUS, /Exit 1 means usage\. Exit 3 means `invalid_token`\./);
+    assert.match(CONTINUOUS, /\[recovery section\]\(#recover-when-invalid_token-arrives-before-any-phone-joined\)/);
+    assert.match(SETUP, /^### Recover when `invalid_token` arrives before any phone joined$/m);
   });
 
-  it("asks the owner after pairing, explains stalls and acts only on the answer", () => {
-    const pairing = SETUP.match(/^## 5\.[\s\S]*?(?=^## 6\.)/m)?.[0];
-    assert.ok(pairing);
-    const last = pairing.match(/^### Required last setup step\n([\s\S]*)/m)?.[1];
-    assert.ok(last, "missing required last setup step");
-    assert.match(last, /After the first data arrives, ask the owner \*\*[^\n]*continuously in the background \(recommended\), or only when you ask\?[^\n]*\*\*/);
-    for (const phrase of ["Needs attention", "uploads wait"]) assert.ok(last.includes(phrase), phrase);
-    assert.match(last, /Wait for the answer and act on it before completing setup/);
-    assert.match(last, /Install and start a service for the same home only if the owner chooses continuous receive/);
-    assert.match(last, /For on-demand receive[^\n]*`syncky receive --once` only when asked/);
+  it("preserves removal anchors and points on-request receiving to the pairing stop rule", () => {
+    const turnOff = CONTINUOUS.split("\n### Turn the service off\n")[1].split("\n### ")[0];
+    const onRequest = CONTINUOUS.split("\n### Switch to on-request receiving\n")[1];
+    assert.match(turnOff, startupLink);
+    assert.match(turnOff, /switching to a background job/);
+    assert.match(onRequest, startupLink);
+    assert.match(onRequest, /\[Pairing and receiving\]\(skills\/syncky\/SKILL\.md#pairing-and-receiving\) stop rule/);
+    assert.doesNotMatch(onRequest, /background job/);
   });
 });

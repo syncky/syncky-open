@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { LocalStateError } from "./config.js";
 import { isHubId, isMemberId, isPairingId, isUuidV7 } from "./ids.js";
 import { isB64u } from "./encoding.js";
+import { isPairChoice } from "./pair-code.js";
 import { atomicPrivateWrite, parsePrivateJson, privateDirectory, privateStat, readPrivateFile, removePrivateFile, syncDirectory, syncPrivateFile, withHomeLock } from "./protected-files.js";
 import { rewriteInbox, iterateInbox, inboxMetadata, inboxCursor, validInboxReplay } from "./inbox.js";
 import { validPairingAccess, validV1Intent } from './pairing-access.js';
@@ -34,6 +35,7 @@ export function validateHomeState(state) {
       || !["self", "joined", "confirmed", "rejected", "revoked"].includes(member.state)
       || !["device", "agent"].includes(member.role) || (member.state === "self" && id !== state.identity.member_id)
       || (member.pairing_id != null && !isPairingId(member.pairing_id))
+      || (member.pick_failed !== undefined && member.pick_failed !== true)
       || (member.pair_proof != null && !isB64u(member.pair_proof, { length: 32 }))) throw corrupt();
     if (!validScopeRelease(member.scope_release)) throw corrupt();
     if (member.confirmation != null && (!object(member.confirmation) || !isUuidV7(member.confirmation.msg_id)
@@ -41,7 +43,10 @@ export function validateHomeState(state) {
   }
   for (const [id, pairing] of Object.entries(state.pairings)) {
     if (!isPairingId(id) || !object(pairing) || pairing.pairing_id !== id || !["pending", "completed", "expired"].includes(pairing.status)
-      || !Number.isFinite(Date.parse(pairing.expires_at)) || !validPairingAccess(pairing) || !validV1Intent(pairing)) throw corrupt();
+      || !Number.isFinite(Date.parse(pairing.expires_at)) || !validPairingAccess(pairing) || !validV1Intent(pairing)
+      || (pairing.version !== undefined && ![1, 2, 3].includes(pairing.version))
+      || (pairing.pick_answer !== undefined && (pairing.version !== 3 || !isPairChoice(pairing.pick_answer)))
+      || (pairing.pick_result !== undefined && (pairing.version !== 3 || pairing.pick_result !== "wrong"))) throw corrupt();
     if (pairing.requested_scope && pairing.member_id && (state.members[pairing.member_id]?.role !== 'device'
       || state.members[pairing.member_id].public_key !== pairing.public_key)) throw corrupt();
   }

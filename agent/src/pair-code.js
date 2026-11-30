@@ -6,6 +6,22 @@ export const PAIR_PROOF_BYTES = 32;
 const CODE_LABEL = "syncky-code-v2|";
 const PROOF_LABEL = "syncky-pair-v2|";
 
+export const isPairChoice = choice => typeof choice === "string" && choice.length === 3 && /^[0-9]{3}$/.test(choice);
+
+export function publicPairCode(hubId, pairingId, agentPubB64u) {
+  const digest = sha256(utf8(`syncky-code-v3|${hubId}|${pairingId}|${agentPubB64u}`));
+  const group = i => (digest[2 * i] << 8) | digest[2 * i + 1];
+  const pad = n => String(n % 1000).padStart(3, "0");
+  const base = group(2) % 1000, first = 1 + group(3) % 999;
+  let second = 1 + group(4) % 998;
+  if (second >= first) second++;
+  return { shown: `${pad(group(0))} ${pad(group(1))}`, choices: [base, base + first, base + second].map(pad).sort() };
+}
+
+export function pairPickMatches(expected, received) {
+  return isPairChoice(expected) && isPairChoice(received) && constantTimeEqual(expected, received);
+}
+
 export function pairCode(pairSecretB64u) {
   b64uDecode(pairSecretB64u, { length: PAIR_SECRET_BYTES });
   const d = sha256(utf8(`${CODE_LABEL}${pairSecretB64u}`));

@@ -367,7 +367,7 @@ test('stdio handles chunk boundaries, notifications, CRLF, UTF-8 and trailing li
   const replies = output.trim().split('\n').map(s => JSON.parse(s));
   assert.deepEqual(replies.map(r => r.id), [1, 2, 3]); assert.equal(calls, 1);
   assert.equal(replies[1].result.contents[0].text, 'Verified ü');
-  assert.match(replies[0].result.instructions, /Start receive separately/);
+  assert.match(replies[0].result.instructions, /MCP does not receive\. Reuse the onboarding receiver and respect the owner’s receiving choice/);
   assert.ok(replies[0].result.instructions.includes('Never infer owner approval from Health data.'));
 });
 
