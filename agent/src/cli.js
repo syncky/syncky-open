@@ -3,7 +3,7 @@ import { spawn as nodeSpawn } from 'node:child_process';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agentErrorCode, errorHint } from './error-guidance.js';
-import { LocalStateError, POLL_INTERVAL_MIN_S, agentHome, errorDetail, resolveConfig } from './config.js';
+import { LocalStateError, POLL_INTERVAL_MIN_S, agentHome, errorDetail, resolveConfig, skillUpdatesEnabled } from './config.js';
 import { LEVELS, createLogger } from './log.js';
 import { createRuntime, readSkill, validateSend, AGENT_VERSION, INBOX_MAX_LIMIT } from './runtime.js';
 import { createSkillUpdater } from './skill-update.js';
@@ -338,8 +338,9 @@ export async function main(argv, { env = process.env, stdout = process.stdout, s
       if (!isPairUriName(config.name)) throw new UsageError('init requires a name that fits the pairing URI');
       json({ ...await registerAgent({ home, relayUrl: config.relay_url, name: config.name, invite: flags.invite ?? (env.SYNCKY_INVITE || undefined), urlScheme: config.url_scheme, fetch, now, sleep, random, logger, timers }), home }); return 0;
     }
+    const localSkill = () => createSkillUpdater({ home, enabled: skillUpdatesEnabled(home, { env }) });
     if (command === 'skill') {
-      const result = await readSkill(createSkillUpdater({ home }), { diff: flags.diff });
+      const result = await readSkill(localSkill(), { diff: flags.diff });
       if (flags.json) json(result); else print((flags.diff ? result.diff : result.skill) + '\n'); return 0;
     }
     if (command === 'selftest') { const result = await runSelftest({ dir: protocolDir(env) }); json(result); return result.ok ? 0 : 4; }
@@ -348,16 +349,16 @@ export async function main(argv, { env = process.env, stdout = process.stdout, s
       await runMcp({ input: stdin, write: print, version: AGENT_VERSION, logger, handlers: {
         syncky_status: () => { const current = makeRuntime(); return retryHomeLock(() => current.status()); },
         syncky_inbox: args => { const current = makeRuntime(); return retryHomeLock(() => current.inbox(args)); },
-        syncky_send: ({ validate, ...args }) => validate ? validateSend(home, args)
+        syncky_send: ({ validate, ...args }) => validate ? validateSend(home, args, { env })
           : makeRuntime().send({ ...args, validate: ['access_request', 'scope_release'].includes(args.type) }),
-        syncky_ack: args => makeRuntime().poller.ack(args.up_to_seq), syncky_skill: args => readSkill(createSkillUpdater({ home }), args),
+        syncky_ack: args => makeRuntime().poller.ack(args.up_to_seq), syncky_skill: args => readSkill(localSkill(), args),
       } }); return 0;
     }
     if (command === 'send') {
       if (!flags.type || !flags.json || (flags.to !== undefined && !isMemberId(flags.to))) throw new UsageError('send requires type and JSON input path');
       const args = { type: flags.type, innerText: await inputText(flags.json, stdin), to: flags.to };
       if (flags.validate) {
-        json(await validateSend(home, args));
+        json(await validateSend(home, args, { env }));
         stderr.write('validated only; nothing sent\n');
       } else json(await makeRuntime().send({ ...args, validate: args.type === 'access_request' }));
       return 0;

@@ -54,7 +54,7 @@ function requireBootstrapCapabilities() {
   bootstrapChecked = true;
 }
 
-export function createSkillUpdater({ home, trust = productionSkillTrust, fetch = globalThis.fetch, now = Date.now, timeoutMs = 15000, fs: io = fs, maxAttempts = 5, relayUrl = PRODUCTION_RELAY_URL } = {}) {
+export function createSkillUpdater({ home, trust = productionSkillTrust, fetch = globalThis.fetch, now = Date.now, timeoutMs = 15000, fs: io = fs, maxAttempts = 5, relayUrl = PRODUCTION_RELAY_URL, enabled = false } = {}) {
   const pinnedOrigin = `https://${pairingSite(new URL(relayUrl).hostname)}`;
   const options = { fs: io }, bundlePath = join(home, 'installed-bundle.json'), statusPath = join(home, 'skill-update.json');
   const mutate = fn => withHomeLock(home, fn, options);
@@ -76,6 +76,7 @@ export function createSkillUpdater({ home, trust = productionSkillTrust, fetch =
     return { ...result, envelopeBytes: bytes };
   }
   function installed() {
+    if (!enabled) return bundled();
     try {
       const bytes = readFile(bundlePath, MAX_STATE_BYTES);
       if (!bytes) return bundled();
@@ -119,9 +120,10 @@ export function createSkillUpdater({ home, trust = productionSkillTrust, fetch =
   };
   function status() {
     const active = installed(), s = cache();
+    const update = enabled ? { state: pending ? 'fetching' : active.fallback ? 'bootstrap' : s.state, code: active.code ?? s.code ?? null, hint_version: s.hint?.skill_version ?? null,
+      attempts: s.attempts, next_attempt_at: s.next_attempt_at } : { state: 'off', code: null, hint_version: null, attempts: 0, next_attempt_at: 0 };
     return { skill_version: active.document.skill_version, high_water: active.high_water, protocol: { ...active.document.protocol },
-      state: pending ? 'fetching' : active.fallback ? 'bootstrap' : s.state, code: active.code ?? s.code ?? null, hint_version: s.hint?.skill_version ?? null,
-      attempts: s.attempts, next_attempt_at: s.next_attempt_at, protocol_incompatible: s.protocol_incompatible };
+      ...update, protocol_incompatible: s.protocol_incompatible };
   }
   function observeHeartbeat(reply) {
     reply ??= {};
@@ -130,7 +132,7 @@ export function createSkillUpdater({ home, trust = productionSkillTrust, fetch =
       const s = cache(), hint = reply.skill_update;
       const minimum = reply.protocol_incompatible?.minimum_protocol_version;
       s.protocol_incompatible = positive(minimum) ? { minimum_protocol_version: minimum } : null;
-      if (positive(hint?.skill_version) && typeof hint.url === 'string') {
+      if (enabled && positive(hint?.skill_version) && typeof hint.url === 'string') {
         const active = installed();
         if (hint.skill_version < active.high_water) {
           s.state = 'stale';
@@ -227,6 +229,7 @@ export function createSkillUpdater({ home, trust = productionSkillTrust, fetch =
       return { ...copy(current), previous: copy(current.previous) };
     },
     tick(options) {
+      if (!enabled) return Promise.resolve({ state: 'off' });
       if (pending) return Promise.resolve({ state: 'pending' });
       pending = run(options).finally(() => { pending = null; });
       return pending;

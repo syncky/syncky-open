@@ -1,5 +1,5 @@
 import { maintainResponseWaits, responseWaitView } from "./response-waits.js";
-import { LocalStateError, loadConfig } from './config.js';
+import { LocalStateError, loadConfig, skillUpdatesEnabled } from './config.js';
 import { loadSecrets } from './secrets.js';
 import { readHomeState, detectLegacyFiles, cipherEntries } from './home-state.js';
 import { createInbox } from './inbox.js';
@@ -27,8 +27,8 @@ async function localSchemas(updater) {
   return Object.values((await retryHomeLock(() => updater.read())).document.schemas).map(text => JSON.parse(text));
 }
 
-export async function validateSend(home, { type, inner, innerText = JSON.stringify(inner) }) {
-  return validateSendInput({ type, innerText }, await localSchemas(createSkillUpdater({ home })));
+export async function validateSend(home, { type, inner, innerText = JSON.stringify(inner) }, { env = process.env } = {}) {
+  return validateSendInput({ type, innerText }, await localSchemas(createSkillUpdater({ home, enabled: skillUpdatesEnabled(home, { env }) })));
 }
 
 export async function readSkill(updater, { diff = false } = {}) {
@@ -87,7 +87,7 @@ export function createRuntime({ home, flags = {}, env = process.env, fetch, WebS
   const state = retryHomeLockSync(() => readHomeState(home)), secrets = loadSecrets(home);
   if (state.identity.public_key !== secrets.public_key) throw new LocalStateError('key_mismatch', 'home identity and secrets disagree');
   const config = loadConfig(home, { initialized: true, env, flags: { relay_url: flags.relay, url_scheme: flags['url-scheme'], poll_interval_s: flags['poll-interval'] } });
-  const updater = createSkillUpdater({ home, relayUrl: config.relay_url, fetch, now: () => now().getTime() });
+  const updater = createSkillUpdater({ home, relayUrl: config.relay_url, fetch, now: () => now().getTime(), enabled: config.skill_updates === 'on' });
   let active, activeMessages;
   const latest = () => {
     const messages = updater.read().document.messages;

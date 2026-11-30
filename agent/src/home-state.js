@@ -72,6 +72,7 @@ export function validateHomeState(state) {
     const value = state.transport[key];
     if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) throw corrupt();
   }
+  if (state.transport.poll_retry_due !== undefined && state.transport.poll_retry_due !== true) throw corrupt();
   const retry = state.transport.poll_retry_checkpoint;
   if (retry !== undefined && (!object(retry) || !Number.isSafeInteger(retry.attempted_at) || retry.attempted_at < 0
     || !['poll_floor', 'transient'].includes(retry.reason))) throw corrupt();

@@ -168,7 +168,7 @@ export const hasResponseWait = (state, at = 0) => Object.values(state.transport.
 export function latestCommandWaitStart(state, at) {
   let latest = -1;
   for (const wait of Object.values(state.transport.response_waits ?? {})) {
-    if (wait.kind === 'command' && wait.expires_at > at && unanswered(wait)) latest = Math.max(latest, wait.opened_at);
+    if (wait.kind === 'command' && wait.opened_at <= at && wait.expires_at > at && unanswered(wait)) latest = Math.max(latest, wait.opened_at);
   }
   return latest;
 }

@@ -11,6 +11,7 @@ import { startRelayDouble } from './relay-double.js';
 import { skillExample } from './skill-examples.js';
 
 const agent = fileURLToPath(new URL('../../', import.meta.url));
+const updatesOn = { SYNCKY_SKILL_UPDATES: 'on' };
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const schemaName = 'inner-future-echo.schema.json';
 export const futureEcho = {
@@ -90,9 +91,9 @@ export async function proveSkillExtension(t) {
           assert.equal(new URL(url).origin, relay.url);
           return globalThis.fetch(url, options);
         };
-        async function cli(args, input = '', privateOutput = false) {
+        async function cli(args, input = '', privateOutput = false, env = updatesOn) {
           let stdout = '', stderr = '';
-          const code = await modules['cli.js'].main(['--home', home, ...args], { env: {}, fetch, stdin: Readable.from([input]),
+          const code = await modules['cli.js'].main(['--home', home, ...args], { env, fetch, stdin: Readable.from([input]),
             stdout: { write: s => { stdout += s; } }, stderr: { write: s => { stderr += s; } } });
           logs.push(stderr); if (!privateOutput) logs.push(stdout);
           return { code, json: stdout ? JSON.parse(stdout) : null, error: code !== 0 && stderr.trim() ? JSON.parse(stderr.trim().split('\n').at(-1)).error : undefined };
@@ -107,7 +108,7 @@ export async function proveSkillExtension(t) {
         const phone = createFakePhone({ relayUrl: relay.url }); await phone.pair(pairing.uri);
         const clock = receiverClock();
         let receivedCount = 0;
-        const runtime = modules['runtime.js'].createRuntime({ home, env: {}, fetch,
+        const runtime = modules['runtime.js'].createRuntime({ home, env: updatesOn, fetch,
           onRecord: () => { receivedCount++; },
           createPoller: options => modules['thin-poller.js'].createThinPoller({ ...options, now: clock.now, sleep: clock.sleep, schedulePoll: clock.schedulePoll }) });
         const receiver = runtime.poller.start();
@@ -161,7 +162,10 @@ export async function proveSkillExtension(t) {
           assert.deepEqual(runtime.updater.read().document.schemas, document.schemas);
           assert.ok((await ok(['skill', '--json'], '', true)).skill === document.skill, 'CLI serves the verified skill');
           assert.ok((await ok(['skill', '--diff', '--json'], '', true)).diff.includes('## Future echo'));
+          assert.ok((await cli(['skill', '--json'], '', true, {})).json.skill === initial.skill, 'without the opt-in the CLI serves the bundled skill');
           assert.ok((await rpc('syncky_skill', {}, true)).structuredContent.skill === document.skill, 'MCP serves the verified skill');
+          const offMcp = await cli(['mcp'], JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'syncky_skill', arguments: {} } }) + '\n', true, {});
+          assert.ok(offMcp.json.result.structuredContent.skill === initial.skill, 'without the opt-in MCP serves the bundled skill');
           const example = skillExample('future_echo', {}, runtime.updater.read().document.skill);
           assert.ok(JSON.stringify(example) === JSON.stringify(futureEcho), 'signed skill provides the executable example');
           for (const mcp of [false, true]) {

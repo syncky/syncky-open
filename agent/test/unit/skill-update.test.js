@@ -60,7 +60,7 @@ function signedFixture(t) {
   const trust = skillTrustForTests(Buffer.from(pair.publicKey.export({ format: 'jwk' }).x, 'base64url').toString('base64'));
   const envelope = bytes => encode({ payload: bytes.toString('base64'), signature: sign(null, bytes, pair.privateKey).toString('base64') });
   const doc = version => ({ ...initial, skill_version: version ?? initial.skill_version + 1, skill: '# Updated\n', whats_new: 'Verified changes' });
-  return { home, trust, envelope, doc, feed: version => envelope(encode(doc(version))) };
+  return { home, trust, enabled: true, envelope, doc, feed: version => envelope(encode(doc(version))) };
 }
 async function packageUpdater(home, upgraded) {
   const outfile = join(home, 'upgraded-package.mjs');
@@ -80,16 +80,34 @@ const check = (worker, state, code) => {
 
 test('empty pin serves only package bootstrap offline and refuses before fetch', async t => {
   const home = fixture(t); let fetches = 0;
-  const worker = createSkillUpdater({ home, fetch: async () => { fetches++; assert.fail('empty pin'); } });
+  const worker = createSkillUpdater({ home, enabled: true, fetch: async () => { fetches++; assert.fail('empty pin'); } });
   assert.deepEqual(worker.read().envelopeBytes, bootstrap);
   assert.equal(worker.read().document.skill, initial.skill);
   worker.observeHeartbeat(hint());
   assert.equal((await worker.tick()).code, 'skill_key_unset');
   assert.equal(fetches, 0); check(worker, 'failed', 'skill_key_unset');
   fs.writeFileSync(join(home, 'installed-bundle.json'), bootstrap, { mode: 0o600 });
-  const recovered = createSkillUpdater({ home });
+  const recovered = createSkillUpdater({ home, enabled: true });
   assert.deepEqual(recovered.read().envelopeBytes, bootstrap);
   check(recovered, 'bootstrap', 'skill_state_invalid');
+});
+
+test('without the operator opt-in, heartbeat hints never fetch and an earlier installed update is ignored', async t => {
+  const f = signedFixture(t);
+  const optedIn = createSkillUpdater({ ...f, fetch: async () => new Response(f.feed()) });
+  optedIn.observeHeartbeat(hint()); assert.equal((await optedIn.tick()).state, 'applied');
+  let fetches = 0;
+  const worker = createSkillUpdater({ home: f.home, trust: f.trust, fetch: async () => { fetches++; return new Response(f.feed(initial.skill_version + 2)); } });
+  worker.observeHeartbeat({ ...hint(initial.skill_version + 2), protocol_incompatible: { minimum_protocol_version: 2 } });
+  assert.deepEqual(await worker.tick(), { state: 'off' });
+  assert.equal(fetches, 0);
+  assert.notEqual(JSON.parse(fs.readFileSync(join(f.home, 'skill-update.json'))).hint?.skill_version, initial.skill_version + 2, 'a hint seen while off is not kept for a later opt-in');
+  assert.deepEqual(worker.read().envelopeBytes, bootstrap);
+  assert.equal((await readSkill(worker)).skill, initial.skill);
+  const status = worker.status();
+  assert.equal(status.state, 'off'); assert.equal(status.hint_version, null); assert.equal(status.skill_version, initial.skill_version);
+  assert.deepEqual(status.protocol_incompatible, { minimum_protocol_version: 2 });
+  assert.ok(fs.existsSync(join(f.home, 'installed-bundle.json')), 'opting out keeps the earlier update on disk');
 });
 
 test('a home holding the installed signed 0.2.4 skill (v17) serves this package skill after the upgrade', async t => {
@@ -113,7 +131,7 @@ test('a package bootstrap v3 supersedes installed signed v2 without blocking tra
   old.observeHeartbeat(hint()); assert.equal((await old.tick()).state, 'applied');
   const doc = f.doc(initial.skill_version + 2), upgraded = f.envelope(encode(doc));
   const upgradedUpdater = await packageUpdater(home, upgraded);
-  const worker = upgradedUpdater({ home });
+  const worker = upgradedUpdater({ home, enabled: true });
   assert.equal(worker.status().state, 'bootstrap'); assert.equal(worker.status().code, null);
   assert.equal(worker.status().high_water, doc.skill_version);
   assert.deepEqual(worker.read().envelopeBytes, upgraded);
@@ -139,7 +157,7 @@ for (const [name, offset] of [
   const upgradedUpdater = await packageUpdater(f.home, upgraded);
   let fetches = 0;
   for (let restart = 0; restart < 2; restart++) {
-    const worker = upgradedUpdater({ home: f.home, trust: f.trust, fetch: async () => { fetches++; assert.fail('offline restore'); } });
+    const worker = upgradedUpdater({ home: f.home, trust: f.trust, enabled: true, fetch: async () => { fetches++; assert.fail('offline restore'); } });
     assert.equal(worker.status().state, 'applied'); assert.equal(worker.status().code, null);
     assert.equal(worker.status().skill_version, initial.skill_version + 1);
     assert.equal(worker.status().high_water, initial.skill_version + 1);

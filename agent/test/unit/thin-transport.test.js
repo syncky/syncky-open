@@ -118,10 +118,10 @@ test('an older signed message table remains installed and supports access envelo
   const version = bootstrap.skill_version + 1;
   const payload = Buffer.from(JSON.stringify({ ...bootstrap, skill_version: version, messages: JSON.stringify(legacy) }));
   const signed = { payload: payload.toString('base64'), signature: sign(null, payload, key.privateKey).toString('base64') };
-  const updater = createSkillUpdater({ home, trust, fetch: async () => Response.json(signed) });
+  const updater = createSkillUpdater({ home, trust, enabled: true, fetch: async () => Response.json(signed) });
   updater.observeHeartbeat({ skill_update: { skill_version: version, url: 'https://syncky.app/agent-skill.json', whats_new: 'Legacy table' } });
   await updater.tick();
-  const installed = createSkillUpdater({ home, trust }).read().document;
+  const installed = createSkillUpdater({ home, trust, enabled: true }).read().document;
   assert.equal(installed.skill_version, version);
   const source = JSON.parse(installed.messages);
   assert.equal(source.limits.max_access_envelope_bytes, undefined);

@@ -24,8 +24,12 @@ const nextPollAt = transport => transport.next_poll_at ?? transport.poll_progres
 // A 429 for a poll sent before the join can land after it; the relay admits polls inside join grace.
 const joinedSince = ({ members, transport }, attemptedAt, at) => transport.fast_poll?.until > at
   && transport.fast_poll.devices?.some(id => Date.parse(members[id]?.joined_at) >= attemptedAt);
+// A 429 without Retry-After refuses a bypass for only a second; keeping the bypass would poll every second.
+const retriesEarly = err => err.status === 0 || err.status >= 500
+  || (err.status === 429 && Number.isFinite(err.retryAfterS) && err.retryAfterS >= 0);
 const canResumePage = transport => transport.pagination_after !== undefined && transport.pagination_after === transport.cursor;
 const hubUnavailable = transport => [true, "1"].includes(transport.hub_revoked) || [true, "1"].includes(transport.hub_deleted);
+const retryDue = ({ transport }) => transport.poll_retry_due === true && !hubUnavailable(transport);
 function pickDeadline({ pairings, members }) {
   let until = 0;
   for (const row of Object.values(pairings)) {
@@ -180,9 +184,15 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
     if (err.status === 429 && !refusedBypass) t.poll_retry_after_until = Math.max(t.poll_retry_after_until, t.poll_retry_at);
     if (hasRetryAfter) t.poll_retry_after_until = Math.max(t.poll_retry_after_until, at + err.retryAfterS * 1000);
   }
-  function recordRelayPollError(err, attemptedAt, priorAttempt, bypassed = false) {
+  function recordRelayPollError(err, attemptedAt, priorAttempt, bypassed = false, page) {
     return mutate(s => {
       recordRetry(s, err, now().getTime(), { bypassed, attemptedAt });
+      if (page) {
+        // A refused page was not served, so its continuation stays valid; a lost response may have used it up.
+        if (err.status === 429 && page.after !== undefined) s.transport.pagination_after = page.after;
+        if (page.retryDue) s.transport.poll_retry_due = true;
+        else if (page.retryDue === false) delete s.transport.poll_retry_due;
+      }
       if (err.status !== 429) s.transport.poll_attempt_at = now().getTime();
       else if (priorAttempt === undefined) delete s.transport.poll_attempt_at;
       else s.transport.poll_attempt_at = priorAttempt;
@@ -230,7 +240,7 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
     try { return await receiveCycle(options); }
     catch (err) {
       if (err.code === "invalid_response") await mutate(s => {
-        delete s.transport.pagination_after;
+        delete s.transport.pagination_after; delete s.transport.poll_retry_due;
         delete s.transport.poll_retry_checkpoint;
         s.transport.poll_retry_after_until ??= 0;
         s.transport.poll_retry_at = Math.max(s.transport.poll_retry_at ?? 0, now().getTime() + cadence(s) * 1000);
@@ -263,9 +273,9 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
       const result = await ack(pending.up_to_seq, context);
       if (result.deferred) return eligibility(await state(context), context) ?? result;
     }
-    const opening = await state(context), normal = eligibility(opening, context);
-    const bypassed = hints?.pending(opening)
-      && (normal?.reason === "poll_floor" || normal?.reason === "cadence");
+    const opening = await state(context), normal = eligibility(opening, context), retrying = retryDue(opening);
+    const hinted = hints?.pending(opening) || (!operator && retrying);
+    const bypassed = hinted && (normal?.reason === "poll_floor" || normal?.reason === "cadence");
     const deferred = bypassed ? eligibility(opening, { ...context, hinted: true }) : normal;
     if (deferred) return deferred;
     hints?.consume();
@@ -273,7 +283,7 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
     while (pages < maxPages) {
       signal?.throwIfAborted();
       const current = await state(context), at = now().getTime();
-      const { cursor, poll_attempt_at } = current.transport;
+      const { cursor, poll_attempt_at, pagination_after } = current.transport;
       await mutate(s => { delete s.transport.pagination_after; s.transport.poll_attempt_at = at; });
       let page;
       try {
@@ -282,9 +292,11 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
         });
       }
       catch (err) {
-        await recordRelayPollError(err, at, poll_attempt_at, bypassed && pages === 0);
+        await recordRelayPollError(err, at, poll_attempt_at, bypassed && pages === 0, { after: pagination_after,
+          retryDue: signal?.aborted ? undefined : retriesEarly(err) && (pages > 0 || canResumePage(current.transport) || hinted || retrying) });
         throw err;
       }
+      if (current.transport.poll_retry_due) await mutate(s => { delete s.transport.poll_retry_due; });
       const fetchedAt = now().getTime(), poison = [];
       signal?.throwIfAborted();
       pages++;
@@ -492,7 +504,7 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
             while (!stopped) {
               const current = snapshot.transport, at = now().getTime();
               const next = current.pending_ack ? current.ack_retry_at ?? 0
-                : hints.pending(snapshot) || canResumePage(current) ? 0 : pollDue(snapshot) || fallback;
+                : hints.pending(snapshot) || canResumePage(current) || retryDue(snapshot) ? 0 : pollDue(snapshot) || fallback;
               const due = Math.max(pollBackoffAt(snapshot, at), next, retryAfterAt(snapshot, at));
               if (connectionFailed || at >= due) break;
               await pause(Math.min(1000, due - at));

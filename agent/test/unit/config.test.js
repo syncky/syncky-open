@@ -16,6 +16,7 @@ import {
   readJsonFile,
   resolveConfig,
   saveConfig,
+  skillUpdatesEnabled,
   writeFileAtomic,
 } from "../../src/config.js";
 import { tempHome } from "../support/helpers.js";
@@ -249,6 +250,14 @@ describe("config", () => {
       assert.throws(() => resolveConfig({ env: { SYNCKY_HEARTBEAT: "false" } }), { code: "invalid_config" });
     });
 
+    it("skill updates stay off unless the operator turns them on in the env or config.json", () => {
+      assert.equal(resolveConfig({ env: {} }).skill_updates, "off");
+      assert.equal(resolveConfig({ env: { SYNCKY_SKILL_UPDATES: "on" } }).skill_updates, "on");
+      assert.equal(resolveConfig({ env: {}, file: { skill_updates: true } }).skill_updates, "on");
+      assert.equal(resolveConfig({ env: { SYNCKY_SKILL_UPDATES: "off" }, file: { skill_updates: "on" } }).skill_updates, "off");
+      assert.throws(() => resolveConfig({ env: { SYNCKY_SKILL_UPDATES: "yes" } }), { code: "invalid_config" });
+    });
+
     it("rejects non-string values for string keys", () => {
       assert.throws(() => resolveConfig({ env: {}, file: { relay_url: 42 } }), { code: "invalid_config" });
     });
@@ -292,6 +301,21 @@ describe("config", () => {
       assert.equal(loadConfigFile(t.home).fast_path, "off");
       assert.equal(loadConfig(t.home, { env: {} }).fast_path, "off");
       assert.throws(() => saveConfig(t.home, { fast_path: false }), { code: "invalid_config" });
+    });
+
+    it("reads the skill update opt-in for commands that run before init, keeping it off when config.json is unusable", () => {
+      const missing = join(t.home, "not-initialized");
+      assert.equal(skillUpdatesEnabled(missing, { env: {} }), false);
+      assert.equal(skillUpdatesEnabled(missing, { env: { SYNCKY_SKILL_UPDATES: "on" } }), true);
+      saveConfig(t.home, { skill_updates: "on" });
+      assert.equal(skillUpdatesEnabled(t.home, { env: {} }), true);
+      for (const value of ["enabled", "true", 1, null]) {
+        fs.writeFileSync(join(t.home, CONFIG_FILE), JSON.stringify({ skill_updates: value }));
+        assert.throws(() => skillUpdatesEnabled(t.home, { env: {} }), { code: "invalid_config" }, String(value));
+      }
+      fs.writeFileSync(join(t.home, CONFIG_FILE), "{broken");
+      assert.equal(skillUpdatesEnabled(t.home, { env: {} }), false);
+      assert.throws(() => skillUpdatesEnabled(t.home, { env: { SYNCKY_SKILL_UPDATES: "true" } }), { code: "invalid_config" });
     });
 
     it("loads defaults when config.json is missing", () => {

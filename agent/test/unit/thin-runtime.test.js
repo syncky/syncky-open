@@ -391,9 +391,9 @@ test('plain CLI access requests reject schema violations before queuing and send
   assert.equal(queue.list().length, 1);
 });
 
-async function cli(home, args, input = '', fetch = () => { throw Error('unexpected network'); }) {
+async function cli(home, args, input = '', fetch = () => { throw Error('unexpected network'); }, env = {}) {
   let stdout = '', stderr = '';
-  const code = await main(['--home', home, ...args], { env: {}, now, fetch, stdin: Readable.from([input]),
+  const code = await main(['--home', home, ...args], { env, now, fetch, stdin: Readable.from([input]),
     stdout: { write: s => { stdout += s; } }, stderr: { write: s => { stderr += s; } } });
   return { code, stdout, stderr, json: (() => { try { return JSON.parse(stdout); } catch { return null; } })() };
 }
@@ -449,15 +449,34 @@ test('local status/inbox/skill are offline; initialized init cannot change legac
   assert.deepEqual(fs.readFileSync(join(home, 'agent.db')), old);
 });
 
+test('a bad skill update setting fails skill and syncky_skill visibly with invalid_config', async t => {
+  const request = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'syncky_skill', arguments: {} } }) + '\n';
+  for (const source of ['env', 'config.json']) {
+    const { home } = homeFixture(t), configPath = join(home, 'config.json');
+    if (source === 'config.json') {
+      const saved = fs.existsSync(configPath) ? JSON.parse(fs.readFileSync(configPath, 'utf8')) : {};
+      fs.writeFileSync(configPath, JSON.stringify({ ...saved, skill_updates: 'enabled' }), { mode: 0o600 });
+    }
+    const env = source === 'env' ? { SYNCKY_SKILL_UPDATES: 'yes' } : {};
+    const skill = await cli(home, ['skill'], '', undefined, env);
+    assert.equal(skill.code, 4, source); assert.equal(skill.stdout, '');
+    assert.equal(JSON.parse(skill.stderr.trim().split('\n').at(-1)).error, 'invalid_config');
+    const mcp = await cli(home, ['mcp'], request, undefined, env);
+    assert.equal(mcp.json.result.isError, true, source);
+    assert.equal(mcp.json.result.structuredContent.code, 'invalid_config');
+  }
+});
+
 for (const file of ['installed-bundle.json', 'skill-update.json']) test(`corrupt ${file} reports skill fallback while status, send, receive and ACK remain usable`, async t => {
   const { home, transport } = homeFixture(t);
   fs.writeFileSync(join(home, file), '{BROKEN_PRIVATE_CANARY', { mode: 0o600 });
-  const status = await cli(home, ['status', '--json']);
+  const updatesOn = { SYNCKY_SKILL_UPDATES: 'on' };
+  const status = await cli(home, ['status', '--json'], '', undefined, updatesOn);
   assert.equal(status.code, 0); assert.equal(status.json.skill.code, 'skill_state_invalid');
   assert.ok(!JSON.stringify(status.json).includes('BROKEN_PRIVATE_CANARY'));
   assert.equal((await cli(home, ['inbox'])).code, 0);
   const message = await delivery(transport, 1), calls = [];
-  const runtime = createRuntime({ home, now, env: {}, fetch: async (url, options) => {
+  const runtime = createRuntime({ home, now, env: updatesOn, fetch: async (url, options) => {
     const path = new URL(url).pathname; calls.push([path, options.method]);
     if (path.endsWith('/messages') && options.method === 'GET') return Response.json({ messages: [message], next_after: 1 });
     if (path.endsWith('/messages')) return Response.json({ seq: 2 }, { status: 201 });

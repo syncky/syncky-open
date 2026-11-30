@@ -15,6 +15,7 @@ import { createThinTransport } from "../../src/thin-transport.js";
 import { createThinPairing } from "../../src/thin-pairing.js";
 import { createPairingService, readPairingFile } from "../../src/pairing.js";
 import { createOutbox } from "../../src/outbox.js";
+import { activateResponseWaits } from "../../src/response-waits.js";
 import { acquireHomeLock } from "../../src/protected-files.js";
 import { pairProof } from "../../src/pair-code.js";
 import { b64uDecode } from "../../src/encoding.js";
@@ -141,14 +142,15 @@ function floorRefusalFixture(t, { reason, retryAfterS, pairing = true, restarted
       public_key: keys.dev1.pk, pairing_id: pairingId, joined_at: new Date(clock.now()).toISOString() }, { verified: true });
     pick = [message];
   }
-  async function advanceTo(target) {
-    while (clock.now() < target) {
-      const paused = await steps.next();
-      clock.advance(Math.min(paused.ms, target - clock.now()));
-      paused.resume();
-    }
+  return { home, clock, steps, sockets, poller, polls, at, phonePicks, advanceTo: target => advanceTo(clock, steps, target) };
+}
+
+async function advanceTo(clock, steps, target) {
+  while (clock.now() < target) {
+    const paused = await steps.next();
+    clock.advance(Math.min(paused.ms, target - clock.now()));
+    paused.resume();
   }
-  return { home, clock, steps, sockets, poller, polls, at, phonePicks, advanceTo };
 }
 
 test('a pick after a poll-floor refusal is received within one fast-poll tick instead of after the Retry-After', async t => {
@@ -219,6 +221,188 @@ test('outside a pairing window a poll-floor refusal still waits its full Retry-A
     assert.deepEqual(f.polls, [f.at]);
     await f.advanceTo(f.at + 291000);
     assert.deepEqual(f.polls, [f.at, f.at + 290000]);
+  } finally { await loop.stop(); }
+});
+
+test('a hinted poll refused with Retry-After retries when it ends instead of at the 30-minute cadence', async t => {
+  const polls = [], relay = { async getMessages() {
+    polls.push(clock.now());
+    if (polls.length === 1) throw { status: 429, code: 'rate_limited', retryAfterS: 19 };
+    return { messages: [] };
+  } };
+  const { home, clock, steps, sockets, poller } = receiverFixture(t, relay);
+  const at = clock.now();
+  updateHomeState(home, s => {
+    s.transport.last_poll_at = s.transport.poll_attempt_at = at - 300000;
+    s.pairings[pairingId] = { pairing_id: pairingId, status: 'pending', expires_at: new Date(at + 600000).toISOString() };
+  });
+  const loop = poller.start();
+  try {
+    await steps.next();
+    sockets[0].open();
+    await advanceTo(clock, steps, at + 18999);
+    assert.deepEqual(polls, [at]);
+    await advanceTo(clock, steps, at + 20000);
+    assert.deepEqual(polls, [at, at + 19000]);
+  } finally { await loop.stop(); }
+});
+
+test('a refused follow-up page is retried from its page marker when the Retry-After ends', async t => {
+  const homeFixture = setup(t), message = await delivery(homeFixture.transport, 1), gets = [];
+  const relay = { async getMessages({ after }) {
+    gets.push([after, clock.now()]);
+    if (gets.length === 1) return { messages: [message], next_after: 1, has_more: true };
+    if (gets.length === 2) throw { status: 429, code: 'rate_limited', retryAfterS: 19 };
+    return { messages: [] };
+  }, ack: async () => {} };
+  const { home, clock, steps, poller } = receiverFixture(t, relay, homeFixture);
+  const at = clock.now();
+  updateHomeState(home, s => { s.transport.last_poll_at = s.transport.poll_attempt_at = at - 1800000; });
+  const loop = poller.start();
+  try {
+    await advanceTo(clock, steps, at + 20000);
+    assert.deepEqual(gets, [[0, at], [1, at], [1, at + 19000]]);
+  } finally { await loop.stop(); }
+});
+
+test('a hinted poll lost to a network error retries at its backoff after fast polling ends', async t => {
+  const polls = [], relay = { async getMessages() {
+    polls.push(clock.now());
+    if (polls.length === 1) throw { status: 0, code: 'timeout' };
+    return { messages: [] };
+  } };
+  const { home, clock, steps, sockets, poller } = receiverFixture(t, relay);
+  const at = clock.now();
+  updateHomeState(home, s => {
+    s.transport.last_poll_at = s.transport.poll_attempt_at = at;
+    s.pairings[pairingId] = { pairing_id: pairingId, status: 'pending', expires_at: new Date(at + 600000).toISOString() };
+  });
+  await poller.startFastPoll(keys.dev1.member_id, at + 70000);
+  const loop = poller.start();
+  try {
+    await steps.next();
+    sockets[0].open();
+    await advanceTo(clock, steps, at + 24999);
+    assert.deepEqual(polls, [at]);
+    await advanceTo(clock, steps, at + 26000);
+    assert.deepEqual(polls, [at, at + 25000]);
+  } finally { await loop.stop(); }
+});
+
+test('a follow-up page lost to a network error retries at its backoff after fast polling ends', async t => {
+  const homeFixture = setup(t), message = await delivery(homeFixture.transport, 1), gets = [];
+  const relay = { async getMessages({ after }) {
+    gets.push([after, clock.now()]);
+    if (gets.length === 1) return { messages: [message], next_after: 1, has_more: true };
+    if (gets.length === 2) throw { status: 0, code: 'timeout' };
+    return { messages: [] };
+  }, ack: async () => {} };
+  const { home, clock, steps, poller } = receiverFixture(t, relay, homeFixture);
+  const at = clock.now();
+  updateHomeState(home, s => { s.transport.last_poll_at = s.transport.poll_attempt_at = at - 300000; });
+  await poller.startFastPoll(keys.dev1.member_id, at + 70000);
+  const loop = poller.start();
+  try {
+    await advanceTo(clock, steps, at + 24999);
+    assert.deepEqual(gets, [[0, at], [1, at]]);
+    await advanceTo(clock, steps, at + 26000);
+    assert.deepEqual(gets, [[0, at], [1, at], [1, at + 25000]]);
+  } finally { await loop.stop(); }
+});
+
+test('a hinted poll refused with Retry-After still retries when it ends after the hint socket closed', async t => {
+  const polls = [], relay = { async getMessages() {
+    polls.push(clock.now());
+    if (polls.length === 1) throw { status: 429, code: 'rate_limited', retryAfterS: 19 };
+    return { messages: [] };
+  } };
+  const { home, clock, steps, sockets, poller } = receiverFixture(t, relay);
+  const at = clock.now();
+  updateHomeState(home, s => {
+    s.transport.last_poll_at = s.transport.poll_attempt_at = at - 300000;
+    s.pairings[pairingId] = { pairing_id: pairingId, status: 'pending', expires_at: new Date(at + 10000).toISOString() };
+  });
+  const loop = poller.start();
+  try {
+    await steps.next();
+    sockets[0].open();
+    await advanceTo(clock, steps, at + 18999);
+    assert.equal(sockets[0].closes, 1);
+    assert.deepEqual(polls, [at]);
+    await advanceTo(clock, steps, at + 20000);
+    assert.deepEqual(polls, [at, at + 19000]);
+  } finally { await loop.stop(); }
+});
+
+test('a hinted poll refused without Retry-After waits for a new hint instead of retrying every second', async t => {
+  const polls = [], relay = { async getMessages() {
+    polls.push(clock.now());
+    if (polls.length === 1) throw { status: 429, code: 'rate_limited' };
+    return { messages: [] };
+  } };
+  const { home, clock, steps, sockets, poller } = receiverFixture(t, relay);
+  const at = clock.now();
+  updateHomeState(home, s => {
+    s.transport.last_poll_at = s.transport.poll_attempt_at = at - 300000;
+    s.pairings[pairingId] = { pairing_id: pairingId, status: 'pending', expires_at: new Date(at + 600000).toISOString() };
+  });
+  const loop = poller.start();
+  try {
+    await steps.next();
+    sockets[0].open();
+    await advanceTo(clock, steps, at + 10000);
+    assert.deepEqual(polls, [at]);
+  } finally { await loop.stop(); }
+});
+
+const hangUntilAbort = signal => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+
+test('a retry interrupted by shutdown keeps its early retry for the restarted receiver', async t => {
+  const homeFixture = setup(t), message = await delivery(homeFixture.transport, 1), gets = [], fetching = Promise.withResolvers();
+  const relay = { async getMessages({ after }, { signal }) {
+    gets.push([after, clock.now()]);
+    if (gets.length === 1) return { messages: [message], next_after: 1, has_more: true };
+    if (gets.length === 2) throw { status: 0, code: 'timeout' };
+    if (gets.length === 3) { fetching.resolve(); return hangUntilAbort(signal); }
+    return { messages: [] };
+  }, ack: async () => {} };
+  const { home, clock, steps, poller } = receiverFixture(t, relay, homeFixture);
+  const at = clock.now();
+  updateHomeState(home, s => { s.transport.last_poll_at = s.transport.poll_attempt_at = at - 300000; });
+  await poller.startFastPoll(keys.dev1.member_id, at + 100000);
+  const first = poller.start();
+  const advancing = advanceTo(clock, steps, at + 25000).catch(() => {});
+  await fetching.promise;
+  await first.stop(); await advancing;
+  assert.deepEqual(gets, [[0, at], [1, at], [1, at + 25000]]);
+  const retryAt = readHomeState(home).transport.poll_retry_at;
+  assert.ok(retryAt < at + 300000);
+  const restarted = createThinPoller({ home, transport: homeFixture.transport, self, relay, now: () => new Date(clock.now()),
+    intervalS: 1800, sleep: steps.sleep, timers: clock.timers }).start();
+  try {
+    await advanceTo(clock, steps, retryAt + 1000);
+    assert.deepEqual(gets.slice(3), [[1, retryAt]]);
+  } finally { await restarted.stop(); }
+});
+
+test('a command wait stamped after a clock rollback cannot turn transient failures into back-to-back polls', async t => {
+  const homeFixture = setup(t), polls = [], spinning = Promise.withResolvers();
+  const relay = { async getMessages(query, { signal }) {
+    polls.push(clock.now());
+    if (polls.length > 2) { spinning.resolve(); return hangUntilAbort(signal); }
+    throw { status: 0, code: 'timeout' };
+  } };
+  const { home, clock, steps, poller } = receiverFixture(t, relay, homeFixture);
+  const at = clock.now(), sentAt = at + 3600000;
+  updateHomeState(home, s => {
+    s.transport.last_poll_at = s.transport.poll_attempt_at = at - 1800000;
+    activateResponseWaits(s, [{ state: 'sent', sent_at: new Date(sentAt).toISOString(), response_waits: [{ kind: 'command',
+      member_id: keys.dev1.member_id, public_key: keys.dev1.pk, command_id: 'one', version: 1, opened_at: sentAt, expires_at: null }] }], at);
+  });
+  const loop = poller.start();
+  try {
+    await Promise.race([steps.next(), spinning.promise]);
+    assert.deepEqual(polls, [at]);
   } finally { await loop.stop(); }
 });
 

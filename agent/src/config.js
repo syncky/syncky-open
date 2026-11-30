@@ -16,6 +16,7 @@ export const CONFIG_DEFAULTS = Object.freeze({
   poll_interval_s: 1800,
   heartbeat: "on",
   fast_path: "on",
+  skill_updates: "off",
 });
 
 export const POLL_INTERVAL_MIN_S = 300;
@@ -35,6 +36,7 @@ export const CONFIG_ENV = Object.freeze({
   poll_interval_s: "SYNCKY_POLL_INTERVAL_S",
   heartbeat: "SYNCKY_HEARTBEAT",
   fast_path: "SYNCKY_FAST_PATH",
+  skill_updates: "SYNCKY_SKILL_UPDATES",
 });
 
 export const LOCAL_STATE_ERROR_CODES = Object.freeze([
@@ -171,7 +173,7 @@ export function readJsonFile(path, { fs = nodeFs } = {}) {
   return doc;
 }
 
-const HEARTBEAT_VALUES = new Map([
+const SWITCH_VALUES = new Map([
   [true, "on"],
   ["on", "on"],
   [false, "off"],
@@ -182,9 +184,9 @@ function coerce(key, value, source) {
   if (key === "url_scheme") {
     return value === null && (source === CONFIG_FILE || source === "config") ? null : validateUrlScheme(value);
   }
-  if (key === "heartbeat") {
-    if (!HEARTBEAT_VALUES.has(value)) throw new LocalStateError("invalid_config", `${key} from ${source}: expected "on" or "off"`);
-    return HEARTBEAT_VALUES.get(value);
+  if (key === "heartbeat" || key === "skill_updates") {
+    if (!SWITCH_VALUES.has(value)) throw new LocalStateError("invalid_config", `${key} from ${source}: expected "on" or "off"`);
+    return SWITCH_VALUES.get(value);
   }
   if (key === "fast_path" && value !== "on" && value !== "off") {
     throw new LocalStateError("invalid_config", `${key} from ${source}: expected "on" or "off"`);
@@ -214,20 +216,27 @@ export function relayOrigin(value) {
   return url.origin;
 }
 
-export function resolveConfig({ flags = {}, env = process.env, file = {} } = {}) {
-  const out = {};
-  for (const key of Object.keys(CONFIG_DEFAULTS)) {
-    const envValue = env[CONFIG_ENV[key]];
-    if (pick(flags, key) !== undefined) out[key] = coerce(key, flags[key], "flag");
-    else if (envValue !== undefined && envValue !== "") out[key] = coerce(key, envValue, "env");
-    else if (pick(file, key) !== undefined) out[key] = coerce(key, file[key], CONFIG_FILE);
-    else out[key] = CONFIG_DEFAULTS[key];
-  }
-  return out;
+function resolveKey(key, { flags = {}, env = process.env, file = {} } = {}) {
+  const envValue = env[CONFIG_ENV[key]];
+  if (pick(flags, key) !== undefined) return coerce(key, flags[key], "flag");
+  if (envValue !== undefined && envValue !== "") return coerce(key, envValue, "env");
+  if (pick(file, key) !== undefined) return coerce(key, file[key], CONFIG_FILE);
+  return CONFIG_DEFAULTS[key];
+}
+
+export function resolveConfig(sources = {}) {
+  return Object.fromEntries(Object.keys(CONFIG_DEFAULTS).map(key => [key, resolveKey(key, sources)]));
 }
 
 export function loadConfigFile(home, { fs = nodeFs } = {}) {
   return readJsonFile(join(home, CONFIG_FILE), { fs }) ?? {};
+}
+
+export function skillUpdatesEnabled(home, { env = process.env, fs = nodeFs } = {}) {
+  let file = {};
+  // `skill` must work before init and with an unparseable config.json; a bad skill_updates value still fails below.
+  try { file = loadConfigFile(home, { fs }); } catch {}
+  return resolveKey("skill_updates", { env, file }) === "on";
 }
 
 export function loadConfig(home, { flags = {}, env = process.env, fs = nodeFs, initialized = false } = {}) {

@@ -210,7 +210,7 @@ describe("release bundle", () => {
       const home = process.env.SYNCKY_AGENT_HOME + '-skill';
       mkdirSync(home, { mode: 0o700 });
       let fetches = 0;
-      const updater = m['skill-update.js'].createSkillUpdater({ home, fetch: async () => { fetches++; throw new Error('unexpected fetch'); } });
+      const updater = m['skill-update.js'].createSkillUpdater({ home, enabled: true, fetch: async () => { fetches++; throw new Error('unexpected fetch'); } });
       const initial = updater.read();
       assert.equal(createHash('sha256').update(initial.envelopeBytes).digest('hex'), ${JSON.stringify(digest(bootstrap))});
       assert.equal(initial.document.skill_version, ${initial.skill_version});
