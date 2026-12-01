@@ -1011,3 +1011,20 @@ test('real CLI leaves a detached waiter that confirms the phone and exits with a
   for (const secret of [credentials.pair_secret, credentials.pairing_token, started.uri, started.code]) assert.ok(!log.includes(secret), 'waiter log leaked a pairing credential');
   await phone.fetchCommands(); assert.deepEqual(phone.controlReceived.map(r => r.type), ['confirmed', 'agent_info']);
 });
+
+test('removing a test home first stops a detached pair waiter that is still writing into it', async t => {
+  const tmp = tempHome();
+  fs.mkdirSync(tmp.home, { recursive: true, mode: 0o700 });
+  const writer = 'const { writeFileSync } = process.getBuiltinModule("node:fs"); const home = process.argv[process.argv.indexOf("--home") + 1]; let n = 0; setInterval(() => { try { writeFileSync(home + "/state-" + (n++ % 50) + ".tmp", "x"); } catch {} }, 2); process.stdout.write("ready\\n");';
+  const waiter = spawn(process.execPath, ['-e', writer, '--', '--home', tmp.home, 'pair-waiter', 'pairing-1'], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  t.after(() => { try { process.kill(waiter.pid, 'SIGKILL'); } catch {} });
+  await new Promise((resolve, reject) => {
+    waiter.stdout.once('data', resolve);
+    waiter.once('exit', code => reject(new Error(`fake waiter exited before it was ready (${code})`)));
+    setTimeout(() => reject(new Error('fake waiter did not start')), 10000).unref();
+  });
+  const exited = new Promise(resolve => waiter.once('exit', resolve));
+  assert.doesNotThrow(() => tmp.cleanup());
+  assert.equal(fs.existsSync(tmp.root), false);
+  assert.equal(await Promise.race([exited.then(() => 'exited'), new Promise(resolve => setTimeout(resolve, 2000, 'running'))]), 'exited');
+});

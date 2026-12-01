@@ -6,7 +6,7 @@ license: Apache-2.0
 
 # Syncky
 
-On the npm route, save the Markdown printed by `npx -y @syncky/agent@0.3.1 skill` to a local skill file. With a carried package, run `skill` through the absolute path to the adjacent `syncky-agent` launcher, including spaces. Use the same runner throughout. The npm runner needs Node.js ≥22.15 and npm and may download the package. The carried launcher verifies its local bundle checksum and works offline with Node.js ≥22.15; no upper version cap, clone, package install or download is required. A checksum detects corruption; it cannot protect against someone who can replace the installation. The source-kit fallback is `node <kit>/agent/bin/syncky-agent.js` after the owner's [setup](https://github.com/syncky/syncky-open/blob/main/agent/SETUP.md). Use the same protected home for setup, receive and MCP. Ask where the source kit is only if you are using it and cannot find it.
+On the npm route, save the Markdown printed by `npx -y @syncky/agent@0.3.2 skill` to a local skill file. With a carried package, run `skill` through the absolute path to the adjacent `syncky-agent` launcher, including spaces. Use the same runner throughout. The npm runner needs Node.js ≥22.15 and npm and may download the package. The carried launcher verifies its local bundle checksum and works offline with Node.js ≥22.15; no upper version cap, clone, package install or download is required. A checksum detects corruption; it cannot protect against someone who can replace the installation. The source-kit fallback is `node <kit>/agent/bin/syncky-agent.js` after the owner's [setup](https://github.com/syncky/syncky-open/blob/main/agent/SETUP.md). Use the same protected home for setup, receive and MCP. Ask where the source kit is only if you are using it and cannot find it.
 
 The output of `syncky-agent skill` or `syncky_skill` is authoritative for the installed agent's formats, limits and replies. It is the document bundled in the installed package; a signed skill update replaces it only if the operator enables signed skill updates (off by default). Save it once with the installed agent's same runner/home. Use the saved copy for setup and later operation. Refresh it only after a package update or, with updates on, an accepted signed skill update. This skill's Pairing and receiving recipe is the setup sequence.
 
@@ -21,7 +21,7 @@ syncky_run() {
   if [ -n "${SYNCKY_RUNNER:-}" ]; then
     "$SYNCKY_RUNNER" "$@"
   else
-    npx -y @syncky/agent@0.3.1 "$@"
+    npx -y @syncky/agent@0.3.2 "$@"
   fi
 }
 [ -z "${SYNCKY_RUNNER:-}" ] || export SYNCKY_RUNNER
@@ -33,26 +33,26 @@ Run `syncky_run selftest` and stop if it fails. If any files or links already ex
 On the npm route, install the receiver before pairing:
 
 ```sh
-npm install --prefix "$HOME/.local/share/syncky-agent" "@syncky/agent@0.3.1"
+npm install --prefix "$HOME/.local/share/syncky-agent" "@syncky/agent@0.3.2"
 ```
 
 Then run `syncky_run pair` with no flags in its own terminal call. Read stdout directly. Scope flags require approval for the exact types. If `pair` fails, explain the error without pasting `secrets.json`, tokens or keys.
 
 As soon as `pair` prints, check this home's saved receiving choice first. Keep on-request receiving or a saved background job. Set up a startup service only for a new default or a saved service choice. If the owner turned the service off, keep that choice until they ask to change it. On WSL, never install a service. For background receiving on WSL, reuse a verified job or start one below and verify it, then copy the WSL notice.
 
-For a startup service, record `transport.last_poll_at` from `status --json`, then run the install block from the bundled skill in one terminal call, with the runner and home setup above:
+For a startup service, record `transport.last_poll_at` from `status --json`, then run the service install command in one terminal call, with the runner and home setup above:
 
 ```sh
-syncky_run skill | awk '/^: syncky-service-install-begin$/{f=1} f; /^: syncky-service-install-end$/{exit}' | sh
+syncky_run service install
 ```
 
-This runs the install block in [Startup service](#startup-service) exactly as written. Do not retype the block. If no result line prints, treat it as `service-unavailable none`. Follow the result there and copy the matching notice word for word. If it reports `service-unavailable`, run the scheduled job block the same way before falling back to a background job:
+If it fails or prints no result line, treat it as `service-unavailable none`. Follow the result in [Startup service](#startup-service) and copy the matching notice word for word. If it reports `service-unavailable`, run the scheduled job command before falling back to a background job:
 
 ```sh
-syncky_run skill | awk '/^: syncky-scheduler-begin$/{f=1} f; /^: syncky-scheduler-end$/{exit}' | sh
+syncky_run scheduler install
 ```
 
-If no result line prints, treat it as `scheduler-unavailable none` and follow [Scheduled job](#scheduled-job).
+If it fails or prints no result line, treat it as `scheduler-unavailable none` and follow [Scheduled job](#scheduled-job).
 
 For a background job, check `ps -p <pid> -o args=` for the PID in `receive.pid` and verify that the arguments identify `receive` and this home. If `ps` is missing, use `kill -0 <pid>` to check liveness. Never stop a PID whose home you cannot verify. If you cannot tell whether a receiver is already running, report that uncertainty and send the pairing details. Reuse a verified job or run this block in a POSIX shell to start one.
 
@@ -103,13 +103,14 @@ Choose the matching receiving notice below and copy it word for word.
 
 Save this home's receiving choice in the host's own memory and keep it out of the agent home. The choices are service (the default, including a scheduled job), background job (the service is turned off or unavailable), and on-request. Treat an older “background receiving” choice as background job unless a verified service for this home exists. When saving a background-job choice, remember whether the owner turned the service off or service setup was unavailable, so the next notice gives the right reason. For a scheduled job, also save which gateway (`hermes` or `openclaw`) owns it.
 
-If the owner asks to turn the service off, run the turn-off block from the bundled skill in one terminal call, with the runner and home setup above:
+If the owner asks to turn the service off, run both turn-off commands in one terminal call, with the runner and home setup above:
 
 ```sh
-syncky_run skill | awk '/^: syncky-service-remove-begin$/{f=1} f; /^: syncky-service-remove-end$/{exit}' | sh
+syncky_run service remove
+syncky_run scheduler remove
 ```
 
-This runs the turn-off block in [Startup service](#startup-service) exactly as written. If no result line prints, treat it as `service-remove-failed none`. Then remove a scheduled job with the scheduled job command above, ending in `| sh -s remove` instead of `| sh`. If no result line prints, treat it as `scheduler-remove-failed none`. Run both commands. If either reports a `remove-failed` result, report the failure and stop. Verify that neither a startup service nor a scheduled job remains registered to start this home’s receiver. Reuse the verified receiver left running after scheduled-job removal. If no receiver is running, start a background job with the recipe above and verify it. Save the choice as background job. After verifying the job runs, copy the “Background job because the owner turned the service off” notice word for word. On WSL, use the WSL notice after verifying the job.
+If the first fails or prints no result line, treat it as `service-remove-failed none`. If the second does, treat it as `scheduler-remove-failed none`. If either reports a `remove-failed` result, report the failure and stop. Verify with `syncky_run service verify` and `syncky_run scheduler verify` that neither a startup service nor a scheduled job remains registered to start this home’s receiver. A not-found result means the command found no matching registration in the locations it could inspect. If this home previously used a supervisor or gateway that is unavailable or inaccessible, confirm its registration was removed before declaring startup disabled. Otherwise report that startup registration could not be verified and keep the change pending. Do not repeat removal merely to check. Reuse the verified receiver left running after scheduled-job removal. If no receiver is running, start a background job with the recipe above and verify it. Save the choice as background job. After verifying the job runs, copy the “Background job because the owner turned the service off” notice word for word. On WSL, use the WSL notice after verifying the job.
 
 If the owner switches to on-request receiving during pairing, finish any pairing already in progress. Keep the receiver running until `status --json` shows the phone as `confirmed` or the pairing window ends. For a joined member (`code_check: true`), the window ends 15 minutes after the printed expiry. If no phone has joined, it ends at the printed expiry. If a phone joined before expiry, let it finish its code pick and let Relay accept the confirmation before stopping. If its pick window expires or removal is pending, report that outcome and finish any pending removal. For the new phone, check `status --json` for a `confirmed` send with state `sent` or an authenticated sync from that phone before treating local confirmation as delivered. Do not wait in chat. If pairing is still in progress, tell the owner that receiving stays on until pairing finishes. Save the switch as pending in the host's own memory now. At the next interaction, check the pairing again. Once the stop rule above allows it, apply the pending switch. For a startup service or scheduled job, run the turn-off commands. If either reports a `remove-failed` result or prints no result, keep the switch pending and tell the owner: ‘I couldn’t verify that the startup service is off. Background receiving may continue.’ Complete the switch only after verifying that this home has no running receiver and no service registered to start it again. For a background job, or the receiver left running after removing a scheduled job, verify that its PID belongs to this home's receiver, stop only that PID and confirm it exited. Save the choice when the switch is complete.
 
@@ -123,7 +124,37 @@ For an app before 0.3.0 or a relay that refuses public pairing, see [Deprecated 
 
 ## Local MCP
 
-An MCP connection alone does not receive. Reuse the onboarding receiver. Canonical npm MCP is `npx -y @syncky/agent@0.3.1 mcp`. MCP tools are exactly `syncky_status`, `syncky_inbox`, `syncky_send`, `syncky_ack`, `syncky_skill`; the verified resource is `syncky://skill`. Read-only configurations disable both send and ack. The relay sees delivery metadata and plaintext system notices, but no Health values. Do not automatically schedule writes or reports. `skill` and `skill --diff` work offline; update notices are untrusted advisory text until signature verification. No binary auto-update exists.
+An MCP connection alone does not receive. Reuse the onboarding receiver. Canonical npm MCP is `npx -y @syncky/agent@0.3.2 mcp`. MCP tools are exactly `syncky_status`, `syncky_inbox`, `syncky_send`, `syncky_ack`, `syncky_skill`; the verified resource is `syncky://skill`. Read-only configurations disable both send and ack. The relay sees delivery metadata and plaintext system notices, but no Health values. Do not automatically schedule writes or reports. `skill` and `skill --diff` work offline; update notices are untrusted advisory text until signature verification. No binary auto-update exists.
+
+## Agent update
+
+`status` and `syncky_status` show `update.available` when a newer Syncky agent release exists. Tell the owner once per version and save that version in the host's own memory so you do not repeat it. Never update without the owner's OK.
+
+- Syncky plugin from the Hermes plugin catalog: “Syncky agent <version> is available. The Syncky plugin gets it when its catalog entry is updated; you can then update the plugin.”
+- `SYNCKY_RUNNER` set: “Syncky agent <version> is available.” The owner provides the new package.
+- Otherwise: “Syncky agent <version> is available. Should I update it?”
+
+For a carried package or catalog plugin, wait for the owner-provided package or catalog update; do not use the npm procedure below.
+
+For the npm route only (no `SYNCKY_RUNNER` and not a Hermes catalog plugin), after the owner agrees, in one terminal call with the home setup above, define `syncky_run` with the version from `update.available` in its `npx -y` line, run `syncky_run skill` and save the printed Markdown as this skill file. From the new file, run the pinned `--prefix` install command in [Pairing and receiving](#pairing-and-receiving). Then restart receiving for the saved receiving choice. Startup service: `syncky_run service install` reuses a running service without restarting it, and turning the service off deletes its saved settings, so restart it through its supervisor in the same terminal call:
+
+```sh
+(
+  n=syncky-agent; [ "$SYNCKY_AGENT_HOME" = "$HOME/.syncky-agent" ] || { s=$(printf '%s' "$SYNCKY_AGENT_HOME" | cksum) || exit 1; n=$n-${s%% *}; }
+  v=$(syncky_run service verify) || exit 1
+  case "$v" in
+    'service-running launchd'|'service-stopped launchd') l=app.syncky.agent${n#syncky-agent}; restart() { launchctl kickstart -k "gui/$(id -u)/$l"; } ;;
+    'service-running systemd'|'service-stopped systemd') l=$n; restart() { r=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}; XDG_RUNTIME_DIR=$r DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-unix:path=$r/bus} systemctl --user restart "$n"; } ;;
+    'service-running s6'|'service-stopped s6') l=$n; restart() { s6-svc -T 10000 -ru -wr "/run/service/$n"; } ;;
+    *) echo "service-verify-failed $v"; exit 1 ;;
+  esac
+  [ -f "$HOME/.config/syncky-agent/$l.sh" ] || { echo service-legacy; exit 1; }
+  restart || exit 1
+  syncky_run service verify
+)
+```
+
+Count the restart only if the supervisor restart command succeeded and the final verification reports `service-running`. Otherwise report the failure or uncertainty; do not say Syncky is updated. `service-legacy` means the service comes from an older setup that may run another installation. Tell the owner it may still run the old version. Explain that recreating the service can remove its saved settings, and offer to recreate it while preserving the existing configuration; wait for the owner to accept before doing so. Scheduled or background job: stop the verified receiver in `receive.pid`; with its gateway running, the scheduled job is configured to start the new version on its next one-minute run; verify that receiving resumes. Start a background job again with the nohup block. On-request receiving needs no restart. If this host runs Syncky MCP through a pinned `npx -y` command, change that version too and restart the MCP server. Only after the install succeeds and the saved receiving choice is restored and verified, tell the owner in one sentence that Syncky is updated, instead of the setup notices. If any step fails or cannot be verified, report what completed and what remains.
 
 ## Health JSON in
 
@@ -256,187 +287,12 @@ ACK only after durable processing, through the durable receive checkpoint, using
 
 ## Startup service
 
-Run these blocks only through the install and turn-off commands above, which read them from `syncky_run skill`. Do not retype a block.
+`syncky_run service install` sets up a startup service that runs this home's receiver: a macOS LaunchAgent, a systemd user service with linger enabled, or an s6-overlay service. It prints `service-installed`, `service-reused` or `service-unavailable`, followed by `launchd`, `systemd`, `s6` or `none`. `syncky_run service remove` prints `service-removed`, `service-not-found` or `service-remove-failed`, and leaves linger on. `syncky_run service verify` changes nothing and prints `service-running`, `service-stopped`, `service-not-found` or `service-unverified`.
 For `service-installed` or `service-reused`, copy the matching notice word for word. Use the macOS notice for `launchd`.
-For `service-unavailable`, confirm any service receiver for this home has stopped. Check whether this home still has a startup registration. If a service remains enabled, tell the owner that it may start again after sign-in or restart. If you cannot verify its state, report the uncertainty. Use the fallback notice only after verifying that no startup registration can restart this receiver. Except on WSL, run the scheduled job command next. Only if it reports `scheduler-unavailable`, reuse a verified background job or start one with the nohup block above. Copy the fallback notice after verifying the job.
-
-**Install**
-```sh
-: syncky-service-install-begin
-(
-  set +eux; export LC_ALL=C SYNCKY_AGENT_HOME="${SYNCKY_AGENT_HOME:-$HOME/.syncky-agent}"
-  supervisor=none; user_id=$(id -u); gui=gui/$user_id; name=syncky-agent; live=; registered=; changed_linger=
-  result() { printf '%s %s\n' "$1" "$supervisor" >&3; exit 0; }
-  fail() { [ -z "$changed_linger" ] || timeout 30 loginctl --no-ask-password disable-linger "$user_id"; result service-unavailable; }
-  [ "$SYNCKY_AGENT_HOME" = "$HOME/.syncky-agent" ] || { sum=$(printf '%s' "$SYNCKY_AGENT_HOME" | cksum) || fail; name=$name-${sum%% *}; }
-  export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$user_id}"; export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
-  if [ -n "${SYNCKY_RUNNER:-}" ]; then set -- "$SYNCKY_RUNNER"
-  else set -- "$(command -v node)" "$HOME/.local/share/syncky-agent/node_modules/@syncky/agent/dist/syncky-agent.mjs"; [ -f "$2" ] && [ -r "$2" ] || fail; fi
-  case "$1" in /*) [ -f "$1" ] && [ -x "$1" ] || fail ;; *) fail ;; esac
-  quote() { escaped=$(printf '%s.' "$1" | sed "s/'/'\\\\''/g"); printf "'%s'" "${escaped%.}"; }
-  home_line="export SYNCKY_AGENT_HOME=$(quote "$SYNCKY_AGENT_HOME")"
-  owns_launcher() { [ "$(sed -n '2p' "$launcher")" = "$home_line" ]; }; reserve() { (set -C; : >"$1"); }
-  linger() { loginctl show-user "$user_id" --property=Linger; }; trap fail HUP INT TERM
-  if [ "$(uname -s)" = Darwin ] && launchctl print "$gui"; then
-    supervisor=launchd; name=app.syncky.agent${name#syncky-agent}; definition=$HOME/Library/LaunchAgents/$name.plist
-    if job=$(launchctl print "$gui/$name"); then registered=$(printf '%s\n' "$job" | sed -n 's/^[[:space:]]*path = //p'); [ -n "$registered" ] || fail; fi
-    owns() { if [ "$(plutil -extract ProgramArguments.0 raw -o - "$definition")" = /bin/sh ] && [ "$(plutil -extract ProgramArguments.1 raw -o - "$definition")" = "$launcher" ]; then owns_launcher
-             else [ "$(plutil -extract EnvironmentVariables.SYNCKY_AGENT_HOME raw -o - "$definition")" = "$SYNCKY_AGENT_HOME" ]; fi; }
-    verify() { launchctl print "$gui/$name" | grep -Eq '^[[:space:]]*state = running$'; }
-    start() { if [ -n "$registered" ]; then launchctl kickstart "$gui/$name"; else launchctl bootstrap "$gui" "$definition"; fi; }
-    unregister() { launchctl bootout "$gui/$name"; rm -f "$definition"; }
-    register() { reserve "$definition" || return; registering=yes; xml_path=$(printf '%s' "$launcher" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
-      printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>' "<key>Label</key><string>$name</string>" \
-        "<key>ProgramArguments</key><array><string>/bin/sh</string><string>$xml_path</string></array>" \
-        '<key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict></dict></plist>' >"$definition" && launchctl bootstrap "$gui" "$definition"; }
-  elif command -v systemctl && command -v loginctl; then
-    supervisor=systemd; definition=$HOME/.config/systemd/user/$name.service; unit_exec="ExecStart=/bin/sh %h/.config/syncky-agent/$name.sh"
-    if [ "$(linger)" != Linger=yes ]; then timeout 30 loginctl --no-ask-password enable-linger "$user_id" || fail; changed_linger=yes; fi
-    timeout 10 sh -c 'until systemctl --user is-system-running | grep -Eq "^(running|degraded)$"; do sleep 1; done' || { supervisor=none; fail; }
-    registered=$(systemctl --user show --property=FragmentPath --value "$name") || fail
-    owns() { if [ "$(sed -n '/^ExecStart=/p' "$definition")" = "$unit_exec" ]; then owns_launcher; return; fi
-      saved=$(sed -n -e 's/^[[:space:]]*Environment="SYNCKY_AGENT_HOME=\([^"]*\)"[[:space:]]*$/\1/p' -e 's/^[[:space:]]*Environment=SYNCKY_AGENT_HOME=\([^[:space:]]*\)[[:space:]]*$/\1/p' "$definition")
-      case "$saved" in %h/*) saved=$HOME/${saved#%h/} ;; esac; [ "$saved" = "$SYNCKY_AGENT_HOME" ]; }
-    enabled() { [ "$(systemctl --user is-enabled "$name")" = enabled ]; }; start() { systemctl --user start "$name"; }
-    verify() { [ "$(systemctl --user is-active "$name")" = active ] && enabled && [ "$(linger)" = Linger=yes ]; }
-    unregister() { systemctl --user disable --now "$name"; rm -f "$definition"; systemctl --user daemon-reload; }
-    register() { reserve "$definition" || return; registering=yes; printf '%s\n' '[Service]' "$unit_exec" 'Restart=on-failure' 'RestartPreventExitStatus=1 3' 'RestartSec=10' '[Install]' 'WantedBy=default.target' >"$definition" &&
-        systemctl --user daemon-reload && systemctl --user enable --now "$name"; }
-  elif [ -d /etc/services.d ] && [ -w /etc/services.d ] && [ -d /run/service ] && [ -w /run/service ] && ps -e -o comm= | grep -Eq '(^|[ /])s6-svscan$'; then
-    supervisor=s6; definition=/etc/services.d/$name; live=/run/service/$name; live_created=
-    owns_run() { [ -f "$1/run" ] && grep -Fxq -e "$home_line" -e "export SYNCKY_AGENT_HOME=\"$SYNCKY_AGENT_HOME\"" "$1/run"; }
-    owns() { owns_run "$definition" && owns_run "$live"; }
-    verify() { [ ! -e "$definition/down" ] && [ "$(s6-svstat -o up,wantedup,normallyup "$live")" = 'true true true' ]; }
-    unregister() { if [ -n "$live_created" ]; then s6-svc -d "$live"; rm -rf "$live"; s6-svscanctl -an /run/service; fi; rm -rf "$definition"; }
-    register() { mkdir "$definition" || return; registering=yes; mkdir "$live" || return; live_created=yes
-      ln -s "$launcher" "$definition/run" && ln -s "$launcher" "$live/run" && s6-svscanctl -a /run/service; }
-  else fail; fi
-  definition=${registered:-$definition}
-  launcher=$HOME/.config/syncky-agent/$name.sh; settings=${launcher%.sh}.env; reused=; registering=
-  exists() { [ -e "$1" ] || [ -L "$1" ]; }
-  if exists "$definition" || { [ -n "$live" ] && exists "$live"; } || [ -n "$registered" ]; then
-    { [ "$supervisor" = s6 ] || [ -f "$definition" ]; } && owns || fail; verify && result service-reused
-    case "$supervisor" in systemd) enabled || fail ;; s6) fail ;; esac; reused=yes
-  else ! exists "$launcher" && ! exists "$settings" || fail; fi
-  pid_file=$SYNCKY_AGENT_HOME/receive.pid; pid=$(cat "$pid_file"); stopped=
-  case "$pid" in ''|0*|1|*[!0-9]*) ;; *) if kill -0 "$pid"; then
-    case "$(ps -p "$pid" -o args= -w -w)" in *" --home $SYNCKY_AGENT_HOME receive"|*" receive --home $SYNCKY_AGENT_HOME") ;; *) fail ;; esac
-    kill -TERM "$pid" || fail
-    for attempt in 1 2 3 4 5; do kill -0 "$pid" || break; sleep 1; done
-    kill -0 "$pid" && fail; stopped=$pid
-  fi ;; esac
-  wait_ready() { for attempt in 1 2 3 4 5 6 7 8 9 10; do verify && return; sleep 1; done; verify; }
-  finish() { [ -z "$stopped" ] || [ "$(cat "$pid_file")" != "$stopped" ] || rm -f "$pid_file"; result "$1"; }
-  if [ -n "$reused" ]; then start && wait_ready && finish service-reused;
-    [ "$supervisor" != systemd ] || systemctl --user stop "$name"; fail; fi
-  umask 077; mkdir -p "${launcher%/*}" "${definition%/*}" && chmod 700 "${launcher%/*}" && reserve "$settings" || fail
-  rollback() { [ -z "$registering" ] || unregister; rm -f "$launcher" "$settings"; fail; }
-  trap rollback HUP INT TERM; awk 'BEGIN { q=sprintf("%c",39); for (k in ENVIRON) if (k ~ /^SYNCKY_[A-Za-z0-9_]*$/) { v=ENVIRON[k]; gsub(q,q "\\" q q,v); printf "%s=%s%s%s\n",k,q,v,q } }' >"$settings" || rollback
-  { printf '#!/bin/sh\n%s\numask 077\nset -a\n. %s\nset +a\nexport PATH=%s\nexec' "$home_line" "$(quote "$settings")" "$(quote "$PATH")"
-    for arg do printf ' %s' "$(quote "$arg")"; done
-    printf '%s\n' ' --home "$SYNCKY_AGENT_HOME" receive </dev/null >/dev/null 2>>"$SYNCKY_AGENT_HOME/receive.stderr.log"'
-  } >"$launcher" && chmod 700 "$launcher" || rollback
-  register && wait_ready || rollback; finish service-installed
-) 3>&1 >/dev/null 2>&1
-: syncky-service-install-end
-```
-
-**Turn off**
-```sh
-: syncky-service-remove-begin
-(
-  set +eux; export LC_ALL=C SYNCKY_AGENT_HOME="${SYNCKY_AGENT_HOME:-$HOME/.syncky-agent}"
-  supervisor=none; user_id=$(id -u); gui=gui/$user_id; name=syncky-agent; live=; registered=
-  result() { printf '%s %s\n' "${1:-service-remove-failed}" "$supervisor" >&3; exit 0; }; exists() { [ -e "$1" ] || [ -L "$1" ]; }
-  [ "$SYNCKY_AGENT_HOME" = "$HOME/.syncky-agent" ] || { sum=$(printf '%s' "$SYNCKY_AGENT_HOME" | cksum) || result; name=$name-${sum%% *}; }
-  export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$user_id}"; export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
-  if [ "$(uname -s)" = Darwin ]; then
-    supervisor=launchd; name=app.syncky.agent${name#syncky-agent}; definition=$HOME/Library/LaunchAgents/$name.plist
-    if job=$(launchctl print "$gui/$name"); then registered=$(printf '%s\n' "$job" | sed -n 's/^[[:space:]]*path = //p'); [ -n "$registered" ] || result; fi
-  elif command -v systemctl && command -v loginctl; then
-    systemctl --user is-system-running | grep -Eq '^(running|degraded)$' || { exists "$HOME/.config/systemd/user/$name.service" || result service-not-found; result; }; supervisor=systemd; definition=$HOME/.config/systemd/user/$name.service; registered=$(systemctl --user show --property=FragmentPath --value "$name") || result
-  elif [ -d /etc/services.d ] && [ -w /etc/services.d ] && [ -d /run/service ] && [ -w /run/service ] && ps -e -o comm= | grep -Eq '(^|[ /])s6-svscan$'; then
-    supervisor=s6; definition=/etc/services.d/$name; live=/run/service/$name
-  else result service-not-found; fi
-  case "$registered" in '') exists "$definition" || { [ -n "$live" ] && exists "$live"; } || result service-not-found ;; "$HOME"/*) definition=$registered ;; *) result ;; esac
-  quote() { escaped=$(printf '%s.' "$1" | sed "s/'/'\\\\''/g"); printf "'%s'" "${escaped%.}"; }
-  launcher=$HOME/.config/syncky-agent/$name.sh; settings=${launcher%.sh}.env; home_line="export SYNCKY_AGENT_HOME=$(quote "$SYNCKY_AGENT_HOME")"
-  owns_launcher() { [ "$(sed -n '2p' "$launcher")" = "$home_line" ]; }
-  owns_run() { [ -f "$1/run" ] && grep -Fxq -e "$home_line" -e "export SYNCKY_AGENT_HOME=\"$SYNCKY_AGENT_HOME\"" "$1/run"; }
-  [ "$supervisor" = s6 ] || [ -f "$definition" ] || result; case "$supervisor" in
-    systemd) if [ "$(sed -n '/^ExecStart=/p' "$definition")" = "ExecStart=/bin/sh %h/.config/syncky-agent/$name.sh" ]; then owns_launcher || result; else
-        saved=$(sed -n -e 's/^[[:space:]]*Environment="SYNCKY_AGENT_HOME=\([^"]*\)"[[:space:]]*$/\1/p' -e 's/^[[:space:]]*Environment=SYNCKY_AGENT_HOME=\([^[:space:]]*\)[[:space:]]*$/\1/p' "$definition")
-        case "$saved" in %h/*) saved=$HOME/${saved#%h/} ;; esac; [ "$saved" = "$SYNCKY_AGENT_HOME" ] || result; fi
-      systemctl --user disable --now "$name" && rm -f "$definition" && systemctl --user daemon-reload || result ;;
-    launchd) if [ "$(plutil -extract ProgramArguments.0 raw -o - "$definition")" = /bin/sh ] && [ "$(plutil -extract ProgramArguments.1 raw -o - "$definition")" = "$launcher" ]; then owns_launcher || result
-      else [ "$(plutil -extract EnvironmentVariables.SYNCKY_AGENT_HOME raw -o - "$definition")" = "$SYNCKY_AGENT_HOME" ] || result; fi; { [ -z "$registered" ] || launchctl bootout "$gui/$name"; } && rm -f "$definition" || result ;;
-    s6) { ! exists "$definition" || owns_run "$definition"; } && { ! exists "$live" || { owns_run "$live" && s6-svc -wd -T 5000 -d "$live"; }; } &&
-      rm -rf "$definition" "$live" && s6-svscanctl -an /run/service || result ;;
-  esac; if owns_launcher; then rm -f "$launcher" "$settings" || result; fi; result service-removed
-) 3>&1 >/dev/null 2>&1
-: syncky-service-remove-end
-```
+For `service-unavailable`, confirm any service receiver for this home has stopped. Check whether this home still has a startup registration with `syncky_run service verify`. If a service remains enabled, tell the owner that it may start again after sign-in or restart. If you cannot verify its state, report the uncertainty. Use the fallback notice only after verifying that no startup registration can restart this receiver; a not-found result from a supervisor the command could not inspect does not count as verified. Except on WSL, run the scheduled job command next. Only if it reports `scheduler-unavailable`, reuse a verified background job or start one with the nohup block above. Copy the fallback notice after verifying the job.
 
 ## Scheduled job
 
-Run this block only through the scheduled job commands above, which read it from `syncky_run skill`. Do not retype it.
-It sets up a one-minute job in a running Hermes or OpenClaw gateway that starts this home's receiver when it is not running. It prints `scheduler-installed`, `scheduler-reused` or `scheduler-unavailable`, and with `remove`, `scheduler-removed`, `scheduler-not-found` or `scheduler-remove-failed`, followed by `hermes`, `openclaw` or `none`.
+`syncky_run scheduler install` sets up a one-minute job in a running Hermes or OpenClaw gateway that starts this home's receiver when it is not running. It prints `scheduler-installed`, `scheduler-reused` or `scheduler-unavailable`. `syncky_run scheduler remove` checks both gateways and prints `scheduler-removed`, `scheduler-not-found` or `scheduler-remove-failed`. `syncky_run scheduler verify` changes nothing and prints `scheduler-registered`, `scheduler-not-found` or `scheduler-unverified`. Each result is followed by `hermes`, `openclaw` or `none`.
 For `scheduler-installed` or `scheduler-reused`, copy the matching scheduled job notice word for word. For `scheduler-unavailable`, use the background-job fallback in [Startup service](#startup-service).
 Removing the job leaves a running receiver in place; stop or keep it as the request requires. Use the reused notice only after verifying that an enabled one-minute job in that gateway runs this home's receiver script without chat delivery. If its configuration cannot be verified, report that uncertainty. When a scheduled job is saved for this home, the removal result must name its gateway. If it names another gateway or `none`, or you cannot confirm that the job is gone from the saved gateway, treat it as `scheduler-remove-failed`.
-
-```sh
-: syncky-scheduler-begin
-(
-  set +eux; export LC_ALL=C SYNCKY_AGENT_HOME="${SYNCKY_AGENT_HOME:-$HOME/.syncky-agent}"
-  mode=${1:-install}; host=none; name=syncky-receiver; job=; wrote=
-  result() { printf '%s %s\n' "$1" "$host" >&3; exit 0; }
-  t() { if command -v timeout >/dev/null; then timeout 30 "$@"; else "$@"; fi; }
-  fail() { [ "$mode" != remove ] || result scheduler-remove-failed
-    if [ -n "$wrote" ]; then j=$(list) && job=$j; [ -z "$job" ] || drop; rm -f "$script" "$settings"; fi; result scheduler-unavailable; }
-  [ "$SYNCKY_AGENT_HOME" = "$HOME/.syncky-agent" ] || { sum=$(printf '%s' "$SYNCKY_AGENT_HOME" | cksum) || fail; name=$name-${sum%% *}; }
-  node=$(command -v node) || fail
-  find_job() { t "$@" | "$node" -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const a=JSON.parse(s).jobs;if(!Array.isArray(a))process.exit(1);const f=a.find(x=>x.name===process.argv[1]);if(f)process.stdout.write(f.id+(f.enabled!==false&&[process.argv[1]+".sh",process.argv[2]].includes(f.script||(f.payload||{}).argv?.[1])?"":" stale"))})' "$name" "$script"; }
-  hermes_home=${HERMES_HOME:-$HOME/.hermes}; hermes_dir=$hermes_home/scripts
-  if command -v openclaw && find_job openclaw cron list --json >/dev/null; then
-    host=openclaw; dir=$HOME/.openclaw; list() { find_job openclaw cron list --json; }; drop() { t openclaw cron rm "${job%% *}"; }
-    add() { t openclaw cron add --name "$name" --declaration-key "$name" --every 1m --command-argv "$("$node" -e 'process.stdout.write(JSON.stringify(["/bin/sh",process.argv[1]]))' "$script")" --no-deliver; }
-  elif command -v hermes && [ -d "$hermes_home/cron" ] && t hermes cron status | grep -Fq 'Gateway is running'; then
-    host=hermes; dir=$hermes_dir; list() { [ ! -e "$hermes_home/cron/jobs.json" ] || find_job cat "$hermes_home/cron/jobs.json"; }; drop() { t hermes cron remove "${job%% *}"; }
-    add() { t hermes cron create "every 1m" --name "$name" --script "$name.sh" --no-agent --deliver local && t hermes cron status | grep -Fq 'Gateway is running'; }
-  elif [ "$mode" = remove ]; then
-    for left in "$HOME/.openclaw/$name.sh" "$hermes_dir/$name.sh"; do [ ! -e "$left" ] || fail; done; result scheduler-not-found
-  else fail; fi
-  script=$dir/$name.sh; settings=$HOME/.config/syncky-agent/$name.env
-  quote() { escaped=$(printf '%s.' "$1" | sed "s/'/'\\\\''/g"); printf "'%s'" "${escaped%.}"; }
-  home_line="export SYNCKY_AGENT_HOME=$(quote "$SYNCKY_AGENT_HOME")"
-  exists() { [ -e "$1" ] || [ -L "$1" ]; }; owns() { [ -f "$script" ] && [ "$(sed -n '2p' "$script")" = "$home_line" ]; }
-  alive() { pid=$(cat "$SYNCKY_AGENT_HOME/receive.pid"); case "$pid" in ''|0*|*[!0-9]*) return 1 ;; esac
-    case "$(ps -p "$pid" -o args= -w -w)" in *" --home $SYNCKY_AGENT_HOME receive"|*" receive --home $SYNCKY_AGENT_HOME") ;; *) return 1 ;; esac; }
-  started() { /bin/sh "$script"; for attempt in 1 2 3 4 5 6 7 8 9 10; do alive && return; sleep 1; done; return 1; }
-  job=$(list) || fail
-  if [ "$mode" = remove ]; then
-    [ -n "$job" ] || exists "$script" || result scheduler-not-found
-    ! exists "$script" || owns || fail
-    for attempt in 1 2 3; do [ -z "$job" ] || drop || fail; job=$(list) || fail; done
-    [ -z "$job" ] && rm -f "$script" "$settings" || fail; result scheduler-removed
-  fi
-  if [ -n "$job" ]; then [ "$job" = "${job%% *}" ] && owns && started && result scheduler-reused; result scheduler-unavailable; fi
-  ! exists "$script" || owns || fail; ! exists "$settings" || owns || fail
-  if [ -n "${SYNCKY_RUNNER:-}" ]; then set -- "$SYNCKY_RUNNER"
-  else set -- "$node" "$HOME/.local/share/syncky-agent/node_modules/@syncky/agent/dist/syncky-agent.mjs"; [ -f "$2" ] && [ -r "$2" ] || fail; fi
-  case "$1" in /*) [ -f "$1" ] && [ -x "$1" ] || fail ;; *) fail ;; esac
-  trap fail HUP INT TERM; umask 077; wrote=yes
-  mkdir -p "$dir" "${settings%/*}" && chmod 700 "${settings%/*}" || fail
-  awk 'BEGIN { q=sprintf("%c",39); for (k in ENVIRON) if (k ~ /^SYNCKY_[A-Za-z0-9_]*$/) { v=ENVIRON[k]; gsub(q,q "\\" q q,v); printf "%s=%s%s%s\n",k,q,v,q } }' >"$settings" || fail
-  { printf '#!/bin/sh\n%s\nexec >/dev/null 2>&1\numask 077\nset -a\n. %s\nset +a\nexport PATH=%s\n' "$home_line" "$(quote "$settings")" "$(quote "$PATH")"
-    printf '%s\n' 'ps -e -o pid= -o args= -w -w | while read -r p a; do case " $a" in *" --home $SYNCKY_AGENT_HOME receive"|*" receive --home $SYNCKY_AGENT_HOME")' \
-      '  echo "$p" >"$SYNCKY_AGENT_HOME/receive.pid"; exit 3 ;; esac; done; [ $? -ne 3 ] || exit 0'
-    printf '%s\n' 'log=$SYNCKY_AGENT_HOME/receive.stderr.log; [ ! -f "$log" ] || [ "$(wc -c <"$log")" -le 1048576 ] || : >"$log"'
-    printf '%s' 'if command -v setsid; then set -- setsid nohup; else set -- nohup; fi; "$@"'
-    for arg do printf ' %s' "$(quote "$arg")"; done
-    printf '%s\n' ' --home "$SYNCKY_AGENT_HOME" receive </dev/null >/dev/null 2>>"$SYNCKY_AGENT_HOME/receive.stderr.log" &' 'echo "$!" >"$SYNCKY_AGENT_HOME/receive.pid"'
-  } >"$script" && chmod 700 "$script" || fail
-  add || fail; job=$(list); [ -n "$job" ] || fail; started || fail; result scheduler-installed
-) 3>&1 >/dev/null 2>&1
-: syncky-scheduler-end
-```

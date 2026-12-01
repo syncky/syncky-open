@@ -14,13 +14,39 @@ export const ASSETS = ["syncky-agent.mjs", "syncky-agent.mjs.sha256", "syncky-he
   ...["claude-code", "codex", "clawhub", "clawhub-light", "skills"].map((name) => `syncky-agent-${name}.tar.gz`)].sort();
 const INVENTORY = ["LICENSE", "NOTICE", "README.md", "dist/syncky-agent.mjs", "dist/syncky-agent.mjs.sha256", "package.json"].map((name) => `package/${name}`).sort();
 const digest = (path) => sha256(readFileSync(path));
+const NPM_REGISTRY = "https://registry.npmjs.org";
+const PACKAGE_PATH = /^\/(?:-\/package\/)?@syncky\/agent(?:\/dist-tags(?:\/(?:latest|next))?)?$/;
+
+// npm's prose can carry registry messages, auth URLs, OTPs and account details, so only fixed fields leave the log.
+export function npmDiagnostic(stderr, stdout) {
+  let response = null;
+  try { response = JSON.parse(stdout); } catch {}
+  const npmLines = String(stderr ?? "").split(/\r?\n/).filter((line) => /^npm (?:error|ERR!) /.test(line)).map((line) => line.replace(/^npm (?:error|ERR!) /, "").trim());
+  const lines = [...npmLines, ...[response?.error?.summary, response?.error?.detail].filter((value) => typeof value === "string").flatMap((value) => value.split(/\r?\n/)).map((line) => line.trim())];
+  const valid = (value) => typeof value === "string" && /^E(?:\d{3}|[A-Z][A-Z_]{1,23})$/.test(value);
+  const code = [npmLines.map((line) => /^code (\S+)$/.exec(line)?.[1]).find(Boolean), response?.error?.code].find(valid);
+  let status, endpoint;
+  for (const line of lines) {
+    const request = /^(\d{3})\b.*?\b(GET|PUT|POST|DELETE|PATCH) (\S+)/.exec(line);
+    status ??= request?.[1] ?? /^(\d{3}) [A-Z]/.exec(line)?.[1];
+    if (!request || endpoint) continue;
+    let url, path = "";
+    try { url = new URL(request[3]); path = decodeURIComponent(url.pathname); } catch { continue; }
+    if (url.origin === NPM_REGISTRY) endpoint = `${request[2]} ${NPM_REGISTRY}${PACKAGE_PATH.test(path) ? path : ""}`;
+  }
+  return [code && `npm error code ${code}`, status && `npm error HTTP ${status}`, endpoint && `npm error ${endpoint}`].filter(Boolean);
+}
+
 const execute = (command, args, cwd, stdio = ["ignore", "pipe", "pipe"], encoding = "utf8") => {
   try { return execFileSync(command, args, { cwd, encoding, stdio, maxBuffer: 8 * 1024 * 1024, timeout: 120_000 }); }
   catch (error) {
     const program = basename(command);
     const subcommand = { npm: ["pack", "view", "publish", "dist-tag"], gh: ["api", "release"], "mcp-publisher": ["login", "publish"] }[program]?.includes(args[0]) ? ` ${args[0]}` : "";
     const reason = error.code === "ETIMEDOUT" ? "timed out" : error.signal ? `signal ${error.signal}` : Number.isInteger(error.status) ? `exit ${error.status}` : "";
-    error.message = `local command failed: ${program}${subcommand}${reason ? ` (${reason})` : ""}`;
+    const details = program === "npm" ? npmDiagnostic(error.stderr, error.stdout) : [];
+    if (program === "npm" && args[0] === "dist-tag" && process.env.ACTIONS_ID_TOKEN_REQUEST_URL)
+      details.push("hint: trusted publisher may lack 'Allow npm dist-tag'; check the package's trusted publishing settings on npmjs.com");
+    error.message = [`local command failed: ${program}${subcommand}${reason ? ` (${reason})` : ""}`, ...details].join("\n  ");
     throw error;
   }
 };

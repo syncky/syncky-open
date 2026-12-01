@@ -24,6 +24,7 @@ import { retryHomeLock, retryReceiverLock } from './thin-lock.js';
 import { openPrivateAppend, receiverLockHeld } from './protected-files.js';
 import { pairingAccessView, PAIRING_REPLY_MS } from './pairing-access.js';
 import { commands, globalFlags } from './cli-commands.js';
+import { runServiceScript, SERVICE_MODES } from './service.js';
 export { commandNames } from './cli-commands.js';
 
 export const EXIT = Object.freeze({ ok: 0, usage: 1, relay: 2, invalidToken: 3, local: 4 });
@@ -342,6 +343,13 @@ export async function main(argv, { env = process.env, stdout = process.stdout, s
     if (command === 'skill') {
       const result = await readSkill(localSkill(), { diff: flags.diff });
       if (flags.json) json(result); else print((flags.diff ? result.diff : result.skill) + '\n'); return 0;
+    }
+    if (command === 'service' || command === 'scheduler') {
+      if (!SERVICE_MODES.includes(positionals[0])) throw new UsageError(`${command} requires install, verify or remove`);
+      if (!isAbsolute(home)) throw new UsageError(`${command} requires an absolute agent home`);
+      const outcome = await runServiceScript(command, positionals[0], { env: { ...env, SYNCKY_AGENT_HOME: home } });
+      if (flags.json) json(outcome); else print(`${outcome.result} ${outcome.supervisor ?? outcome.gateway}\n`);
+      return 0;
     }
     if (command === 'selftest') { const result = await runSelftest({ dir: protocolDir(env) }); json(result); return result.ok ? 0 : 4; }
     const makeRuntime = () => createRuntime({ home, flags, env, fetch, WebSocket, now, sleep, random, logger, outboxMaxAttempts: command === 'pair-waiter' ? Infinity : undefined, createPoller, timers, onRecord: command === 'receive' && flags['emit-records'] ? json : undefined });

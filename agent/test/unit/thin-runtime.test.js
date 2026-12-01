@@ -14,7 +14,7 @@ import { readHomeState, updateHomeState, createCipherFiles } from '../../src/hom
 import { saveSecrets } from '../../src/secrets.js';
 import { saveConfig } from '../../src/config.js';
 import { acquireHomeLock } from '../../src/protected-files.js';
-import { createRuntime } from '../../src/runtime.js';
+import { AGENT_VERSION, createRuntime } from '../../src/runtime.js';
 import { activateResponseWaits, responseCorrelations } from '../../src/response-waits.js';
 import { setup, keys, identity, now, delivery, messageId } from '../support/thin-transport.js';
 import { scopedRequest, pairingId, requestedScope, resolvedReply } from '../support/pairing-scope.js';
@@ -399,7 +399,7 @@ async function cli(home, args, input = '', fetch = () => { throw Error('unexpect
 }
 
 test('thin command surface and send input-path flag are unambiguous', () => {
-  assert.deepEqual(commandNames().sort(), ['init','pair','wait','confirm','reject','revoke','forget','status','send','inbox','receive','ack','skill','mcp','selftest','help'].sort());
+  assert.deepEqual(commandNames().sort(), ['init','pair','wait','confirm','reject','revoke','forget','status','send','inbox','receive','ack','skill','mcp','selftest','help','service','scheduler'].sort());
   assert.equal(parseArgs(['send','--type','future','--json','-']).flags.json, '-');
 });
 
@@ -435,6 +435,46 @@ for (const emit of [false, true]) test(`CLI receive --once ${emit ? '--emit-reco
   const request = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'syncky_inbox', arguments: {} } };
   const mcp = await cli(home, ['mcp'], JSON.stringify(request) + '\n');
   assert.equal(mcp.code, 0, mcp.stderr); assert.deepEqual(mcp.json.result.structuredContent.records, [stored]);
+});
+
+function heartbeatRelay(latest, heartbeats) {
+  return async url => {
+    const path = new URL(url).pathname;
+    if (path === '/v1/agents/heartbeat') { heartbeats.push(path); return Response.json({ latest_agent: latest }); }
+    if (path === '/v1/messages') return Response.json({ messages: [] });
+    if (path === '/v1/hub/state') return Response.json({ state: 'active' });
+    assert.fail(`unexpected relay request ${path}`);
+  };
+}
+
+async function statusViews(home, env = {}) {
+  const status = await cli(home, ['status'], '', undefined, env);
+  assert.equal(status.code, 0, status.stderr);
+  const request = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'syncky_status', arguments: {} } };
+  const mcp = await cli(home, ['mcp'], JSON.stringify(request) + '\n', undefined, env);
+  assert.equal(mcp.code, 0, mcp.stderr);
+  return [status.json, mcp.json.result.structuredContent];
+}
+
+for (const [label, latest, expected] of [['a newer version shows the update', '99.0.0', { available: '99.0.0' }],
+  ['the running version shows nothing', AGENT_VERSION, undefined], ['an older version shows nothing', '0.0.1', undefined]]) {
+  test(`status and syncky_status after a heartbeat: ${label}`, async t => {
+    const { home } = homeFixture(t), heartbeats = [];
+    const receive = await cli(home, ['receive', '--once'], '', heartbeatRelay(latest, heartbeats));
+    assert.equal(receive.code, 0, receive.stderr);
+    assert.equal(heartbeats.length, 1);
+    for (const view of await statusViews(home)) assert.deepEqual(view.update, expected);
+  });
+}
+
+test('with the heartbeat off, status hides a newer version even one stored earlier', async t => {
+  const { home } = homeFixture(t), heartbeats = [];
+  assert.equal((await cli(home, ['receive', '--once'], '', heartbeatRelay('99.0.0', heartbeats))).code, 0);
+  for (const view of await statusViews(home, { SYNCKY_HEARTBEAT: 'off' })) assert.equal(view.update, undefined);
+  const fresh = homeFixture(t), none = [];
+  assert.equal((await cli(fresh.home, ['receive', '--once'], '', heartbeatRelay('99.0.0', none), { SYNCKY_HEARTBEAT: 'off' })).code, 0);
+  assert.deepEqual(none, []);
+  for (const view of await statusViews(fresh.home)) assert.equal(view.update, undefined);
 });
 
 test('local status/inbox/skill are offline; initialized init cannot change legacy files', async t => {

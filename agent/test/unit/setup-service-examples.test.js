@@ -36,12 +36,12 @@ describe("setup startup service pointers", () => {
     assert.match(SETUP, /^### Recover when `invalid_token` arrives before any phone joined$/m);
   });
 
-  it("preserves removal anchors and points on-request receiving to the pairing stop rule", () => {
+  it("tells the operator how to remove the service and points on-request receiving to the pairing stop rule", () => {
     const turnOff = CONTINUOUS.split("\n### Turn the service off\n")[1].split("\n### ")[0];
     const onRequest = CONTINUOUS.split("\n### Switch to on-request receiving\n")[1];
-    assert.match(turnOff, startupLink);
+    assert.match(turnOff, /`syncky service remove` and `syncky scheduler remove`/);
     assert.match(turnOff, /switching to a background job/);
-    assert.match(onRequest, startupLink);
+    assert.match(onRequest, /`syncky service remove` and `syncky scheduler remove`/);
     assert.match(onRequest, /\[Pairing and receiving\]\(skills\/syncky\/SKILL\.md#pairing-and-receiving\) stop rule/);
     assert.doesNotMatch(onRequest, /background job/);
   });

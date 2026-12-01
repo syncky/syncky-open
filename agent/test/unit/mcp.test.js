@@ -40,7 +40,8 @@ const RESULT_FIELDS = {
   syncky_skill: ['skill_version', 'skill', 'previous_version', 'diff'],
 };
 
-const resultFields = tool => tool.name === 'syncky_send' ? Object.keys(tool.outputSchema.properties) : RESULT_FIELDS[tool.name];
+const OPTIONAL_RESULT_FIELDS = { syncky_status: ['update'] };
+const resultFields = tool => tool.name === 'syncky_send' ? Object.keys(tool.outputSchema.properties) : [...RESULT_FIELDS[tool.name], ...(OPTIONAL_RESULT_FIELDS[tool.name] ?? [])];
 const SEND_RETRY_GUIDANCE = 'Pending sends retry while receive runs; check `state` and `hint`, then `outbox` counts and `sends` receipts in syncky_status.';
 
 test('MCP result-field allowlists match skill modes', async () => {

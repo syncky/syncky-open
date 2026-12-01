@@ -78,7 +78,7 @@ function manifests(root) {
   for (const pattern of [/As soon as `pair` prints, check this home's saved receiving choice first\./, /Syncky can collect the first sync automatically after you pair\. Once that check ends, it receives only when you ask me to\./, /Promise a later check, report or chat reply only if a running job is configured to perform that specific action/, /receive --once/, /Do not automatically schedule writes or reports/, /explicit owner approval/, /Never overwrite or append/, /permission to write Health values/i]) assert.match(skill,pattern);
   const recipe = skill.split("## Pairing and receiving\n")[1].split("\n## ")[0];
   assert.match(skill, /^## Startup service$/m, "the public skill can omit the offline service recipe");
-  assert.match(recipe, /run the install block from the bundled skill in one terminal call/);
+  assert.match(recipe, /run the service install command in one terminal call/);
   assert.doesNotMatch(recipe, /SETUP\.md#4a/);
   assert.match(recipe, /run `syncky_run pair` with no flags in its own terminal call/);
   assert.doesNotMatch(recipe, /--force|--wait|--no-qr|--v1/);
@@ -351,8 +351,8 @@ const upload = (paths) => {
   }
 };
 if (state.commandFailure === command + ' ' + args[0]) {
-  process.stdout.write('sensitive command stdout');
-  process.stderr.write('sensitive command stderr');
+  process.stdout.write(state.commandStdout ?? 'sensitive command stdout');
+  process.stderr.write(state.commandStderr ?? 'sensitive command stderr');
   if (state.commandSignal) process.kill(process.pid, state.commandSignal);
   process.exit(1);
 }
@@ -814,6 +814,78 @@ if (command === 'npm' && args[0] === 'view' && args[2] === 'dist-tags') {
     assert.doesNotMatch(result.stdout + result.stderr, /sensitive command|syncky-agent-.*\.tgz|--provenance|repos\//);
     assert.equal(calls(fx).at(-1).slice(0, 2).join(" "), "npm publish");
   });
+
+  const plantedSecrets = () => {
+    const token = ["npm", "_", "Q".repeat(36)].join("");
+    const jwt = ["eyJ", "hbGciOiJIUzI1NiJ9", ".", "eyJ", "zdWIiOiJyZWxlYXNlIn0", ".", "c2lnbmF0dXJl"].join("");
+    const values = [token, jwt, "hunter2-password", "basic-user-secret", "0f3c9a1e-5b7d-4c2a-9e8f-1a2b3c4d5e6f", "48213907", "Jane Example", "jane@example.invalid", "dTpw", "M9cLhx0J", "opaqueExampleValue"];
+    const lines = [
+      "npm error code E403",
+      `npm error 403 403 Forbidden - PUT https://registry.npmjs.org/@syncky%2fagent - token ${token} lacks access`,
+      `npm error authorization: Bearer ${jwt}`,
+      "npm error //registry.npmjs.org/:_authToken=hunter2-password",
+      "npm error fetch https://basic-user-secret@registry.npmjs.org/-/whoami",
+      "npm error https://www.npmjs.com/auth/cli/0f3c9a1e-5b7d-4c2a-9e8f-1a2b3c4d5e6f",
+      "npm error npm-otp: 48213907",
+      "npm error user Jane Example <jane@example.invalid> cannot publish",
+      'npm error response headers: ["Authorization", "Basic dTpw"]',
+      "npm error GET https%3A%2F%2Ffeed.example.invalid%2Fa.tgz%3Fsig%3DM9cLhx0J",
+      "npm error x-api-token:",
+      "npm error opaqueExampleValue",
+    ];
+    return { values, lines, stderr: `npm notice Publishing to https://registry.npmjs.org/ with tag latest\n${lines.join("\n")}\nnpm error A complete log of this run can be found in: /home/runner/.npm/_logs/debug-0.log\n` };
+  };
+
+  it("names only npm's error code, HTTP status and the package endpoint when npm publish fails", async (t) => {
+    const fx = await fixture(t);
+    assert.equal((await prepare(fx)).status, 0);
+    const secrets = plantedSecrets();
+    updateRemote(fx, { commandFailure: "npm publish", commandStderr: secrets.stderr });
+    const result = await publish(fx);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, "");
+    assert.equal(result.stderr, "release: local command failed: npm publish (exit 1)\n  npm error code E403\n  npm error HTTP 403\n  npm error PUT https://registry.npmjs.org/@syncky/agent\n");
+  });
+
+  it("prints no npm prose, credential or account detail from stderr or the JSON error", async () => {
+    const { npmDiagnostic } = await import(pathToFileURL(join(PUBLIC, "release.mjs")));
+    const { values, lines, stderr } = plantedSecrets();
+    const prose = lines.map((line) => line.replace(/^npm error /, "")).join("\n");
+    const outputs = [npmDiagnostic(stderr, ""), npmDiagnostic("", JSON.stringify({ error: { code: "E403", summary: prose, detail: prose } }))];
+    for (const output of outputs) {
+      assert.deepEqual(output.slice(0, 2), ["npm error code E403", "npm error HTTP 403"]);
+      for (const line of output) assert.match(line, /^npm error (?:code E[A-Z0-9]+|HTTP \d{3}|(?:GET|PUT|POST|DELETE|PATCH) https:\/\/registry\.npmjs\.org(?:\/(?:-\/package\/)?@syncky\/agent(?:\/dist-tags(?:\/(?:latest|next))?)?)?)$/);
+      for (const value of values) assert.ok(!output.join("\n").includes(value), `private value reached the release log: ${value}`);
+    }
+    assert.deepEqual(npmDiagnostic("npm error code EOTP\nnpm error 401 Unauthorized - GET https://registry.npmjs.org/-/whoami\n", ""),
+      ["npm error code EOTP", "npm error HTTP 401", "npm error GET https://registry.npmjs.org"]);
+    assert.deepEqual(npmDiagnostic("npm error code Bearer-abc\nnpm error something went wrong\n", ""), []);
+    assert.deepEqual(npmDiagnostic("", JSON.stringify({ error: { code: "E403", detail: "code EMPLOYEE734291" } })), ["npm error code E403"]);
+  });
+
+  it("falls back to npm's JSON error code when npm prints no error lines", async (t) => {
+    const fx = await fixture(t);
+    assert.equal((await prepare(fx)).status, 0);
+    const { values: [token] } = plantedSecrets();
+    updateRemote(fx, { commandFailure: "npm publish", commandStderr: "",
+      commandStdout: JSON.stringify({ error: { code: "E422", summary: "Unprocessable Entity", detail: `provenance rejected for token ${token}` } }) });
+    const result = await publish(fx);
+    assert.equal(result.status, 1);
+    assert.equal(result.stderr, "release: local command failed: npm publish (exit 1)\n  npm error code E422\n");
+  });
+
+  for (const oidc of [true, false]) {
+    it(`${oidc ? "adds" : "omits"} the trusted-publisher dist-tag hint when npm dist-tag fails ${oidc ? "under" : "without"} GitHub OIDC`, async (t) => {
+      const fx = await fixture(t);
+      assert.equal((await prepare(fx)).status, 0);
+      updateRemote(fx, { commandFailure: "npm dist-tag", commandStderr: "npm error code E401\nnpm error 401 Unauthorized - PUT https://registry.npmjs.org/-/package/@syncky%2fagent/dist-tags/latest\n" });
+      const env = { ...fx.env, ACTIONS_ID_TOKEN_REQUEST_URL: oidc ? "https://actions.example/token" : "" };
+      const result = await run(["release.mjs", "publish", fx.release], fx.root, env);
+      assert.equal(result.status, 1);
+      assert.equal(result.stderr, `release: local command failed: npm dist-tag (exit 1)\n  npm error code E401\n  npm error HTTP 401\n  npm error PUT https://registry.npmjs.org/-/package/@syncky/agent/dist-tags/latest\n${oidc ? "  hint: trusted publisher may lack 'Allow npm dist-tag'; check the package's trusted publishing settings on npmjs.com\n" : ""}`);
+      assert.equal(calls(fx).at(-1).slice(0, 2).join(" "), "npm dist-tag");
+    });
+  }
 
   it("does not expose a malformed command response in a JSON parse error", async (t) => {
     const fx = await fixture(t);

@@ -6,55 +6,53 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { SKILL_PUBLIC_KEY } from "../../src/skill-document.js";
+import { main } from "../../src/cli.js";
+import { runServiceScript, serviceScript } from "../../src/service.js";
 
 const skill = readFileSync(new URL("../../skills/syncky/SKILL.md", import.meta.url), "utf8");
-const section = skill.split("\n## Startup service\n")[1].split("\n## Scheduled job\n")[0];
-const fencedBlock = /^```sh\n([\s\S]*?)^```(?:\n|$)/gm;
-const blocks = [...section.matchAll(fencedBlock)].map(([, block]) => block);
-assert.equal(blocks.length, 2, "the offline skill needs one install block and one turn-off block");
+const script = serviceScript("service");
 
-test("the skill pipes service blocks from skill output only while no signing key can admit an update", () => {
-  const pipes = /syncky_run skill \| awk [^\n]*\| sh/.test(skill);
-  assert.ok(!(pipes && SKILL_PUBLIC_KEY !== ""), "a signed skill update could run its own shell through the service pipe; extract from the bundled document only before pinning a key");
-});
-
-test("the onboarding commands run the exact blocks the bundled skill prints, so the model never retypes them", () => {
-  const home = mkdtempSync(join(tmpdir(), "syncky-skill-extract-"));
-  try {
-    const runner = new URL("../../bin/syncky-agent.js", import.meta.url).pathname;
-    for (const [index, kind] of ["install", "remove"].entries()) {
-      const command = `syncky_run skill | awk '/^: syncky-service-${kind}-begin$/{f=1} f; /^: syncky-service-${kind}-end$/{exit}' | sh`;
-      assert.ok(skill.split("\n## Startup service\n")[0].includes("```sh\n" + command + "\n```"), `the onboarding lacks the ${kind} command`);
-      const extracted = spawnSync("/bin/sh", ["-c", `syncky_run() { "$SYNCKY_RUNNER" "$@"; }; ${command.replace(/ \| sh$/, "")}`], {
-        encoding: "utf8", env: { ...process.env, SYNCKY_RUNNER: runner, SYNCKY_AGENT_HOME: join(home, "h") },
-      });
-      assert.equal(extracted.status, 0);
-      assert.equal(extracted.stdout, blocks[index], `the ${kind} command runs different bytes than the tested block`);
-      assert.equal(extracted.stderr, "");
-    }
-    assert.deepEqual(readdirSync(home), [], "printing the skill creates agent home files");
-  } finally {
-    rmSync(home, { recursive: true, force: true });
+test("the skill runs the reviewed service and scheduler commands instead of piping shell from its own text", () => {
+  assert.ok(!/\| *sh\b/.test(skill), "a signed skill update could run its own shell through a pipe into sh");
+  for (const command of ["service install", "service verify", "service remove", "scheduler install", "scheduler verify", "scheduler remove"]) {
+    assert.ok(skill.includes("syncky_run " + command), "the skill lacks syncky_run " + command);
   }
 });
 
-test("a runner set without export in the documented setup still reaches the piped block shell", () => {
-  const setup = skill.match(/```sh\n(syncky_run\(\) \{[\s\S]*?)```/)[1];
-  const result = spawnSync("/bin/sh", ["-c", `SYNCKY_RUNNER=/opt/carried/syncky-agent\n${setup}printf x | sh -c 'printf %s "$SYNCKY_RUNNER"'`], {
-    encoding: "utf8", env: { PATH: process.env.PATH, HOME: tmpdir() },
-  });
-  assert.equal(result.stdout, "/opt/carried/syncky-agent", "the install pipeline would fall back to another runner");
+test("the CLI prints exactly one result line or JSON, rejects other modes and refuses a relative home", async t => {
+  const root = mkdtempSync(join(tmpdir(), "syncky-service-cli-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  for (const file of ["cat", "grep", "id", "sed", "sh", "uname", "cksum"]) {
+    const path = ["/usr/bin", "/bin"].map(dir => join(dir, file)).find(existsSync);
+    symlinkSync(path, join(bin, file));
+  }
+  symlinkSync(process.execPath, join(bin, "node"));
+  const env = { PATH: bin, HOME: root, SYNCKY_RUNNER: join(root, "missing runner") };
+  const cli = async (...args) => {
+    let stdout = "", stderr = "";
+    const code = await main(["--home", join(root, "home"), ...args], { env, stdout: { write: s => { stdout += s; } }, stderr: { write: s => { stderr += s; } } });
+    return { code, stdout, stderr };
+  };
+  assert.deepEqual(await cli("service", "install"), { code: 0, stdout: "service-unavailable none\n", stderr: "" });
+  assert.deepEqual(await cli("scheduler", "verify", "--json"), { code: 0, stdout: '{"result":"scheduler-not-found","gateway":"none"}\n', stderr: "" });
+  assert.equal((await cli("service", "start")).code, 1);
+  assert.equal((await cli("service")).code, 1);
+  let stdout = "";
+  assert.equal(await main(["--home", "relative-home", "service", "verify"], { env, stdout: { write: s => { stdout += s; } }, stderr: { write: () => {} } }), 1);
+  assert.equal(stdout, "");
+  assert.deepEqual(readdirSync(root), ["bin"], "a failed install must not create the home or any service file");
 });
 
-test("startup service instructions fit the pairing window line budgets", () => {
-  for (const [index, budget] of [75, 30].entries()) {
-    const lines = blocks[index].slice(0, -1).split("\n").filter(line => !/^: syncky-service-(install|remove)-(begin|end)$/.test(line));
-    assert.ok(lines.length <= budget, "the startup service shell block exceeds " + budget + " lines");
-    assert.ok(!lines.some(line => /^\s*#/.test(line)), "the shell block includes a comment");
-  }
-  const prose = section.replace(fencedBlock, "").replace(/\n$/, "");
-  assert.ok(prose.split("\n").length <= 8, "the startup service prose exceeds 8 lines");
+test("only a clean exit with one known result line counts, and a child holding the output open cannot stall the command", async () => {
+  assert.deepEqual(await runServiceScript("service", "install", { env: {}, script: "echo something-else systemd" }), { result: "service-unavailable", supervisor: "none" });
+  assert.deepEqual(await runServiceScript("scheduler", "remove", { env: {}, script: "printf 'scheduler-removed hermes\\nextra\\n'" }), { result: "scheduler-remove-failed", gateway: "none" });
+  assert.deepEqual(await runServiceScript("service", "install", { env: {}, script: "echo service-installed systemd; exit 1" }), { result: "service-unavailable", supervisor: "none" });
+  const started = Date.now();
+  assert.deepEqual(await runServiceScript("service", "verify", { env: {}, script: "exec 3>&1 >/dev/null 2>&1; /bin/sleep 5 >&3 & echo service-running s6 >&3" }), { result: "service-running", supervisor: "s6" });
+  assert.ok(Date.now() - started < 4000, "a gateway helper left running would hold the agent's terminal call until the timeout");
+  assert.deepEqual(await runServiceScript("service", "install", { env: {}, script: "/bin/sleep 5", timeoutMs: 200 }), { result: "service-unavailable", supervisor: "none" });
 });
 
 const stub = String.raw`#!/bin/sh
@@ -81,8 +79,13 @@ case "$tool" in
         fi
         printf '%s\n' "$TEST_MANAGER"
         [ "$TEST_MANAGER" = running ] ;;
-      show) [ "$2" != --property=FragmentPath ] || [ ! -f "$TEST_STATE/fragment" ] || cat "$TEST_STATE/fragment" ;;
-      is-active) [ -f "$TEST_STATE/active" ] && printf 'active\n' ;;
+      show)
+        [ "$2" != --property=FragmentPath ] || [ ! -f "$TEST_STATE/fragment" ] || cat "$TEST_STATE/fragment"
+        [ "$2" != --property=DropInPaths ] || [ ! -f "$TEST_STATE/dropins" ] || cat "$TEST_STATE/dropins" ;;
+      is-active)
+        if [ -f "$TEST_STATE/active" ]; then printf 'active\n'
+        elif [ -f "$TEST_STATE/activating" ]; then printf 'activating\n'; exit 3
+        else printf 'inactive\n'; exit 3; fi ;;
       is-enabled) [ -f "$TEST_STATE/enabled" ] && printf 'enabled\n' ;;
       enable)
         touch "$TEST_STATE/active" "$TEST_STATE/enabled"
@@ -141,6 +144,7 @@ case "$tool" in
         sed -n 's,.*</string><string>\([^<]*\)</string></array>.*,\1,p' "$6" |
           sed 's/\&lt;/</g; s/\&gt;/>/g; s/\&amp;/\&/g' ;;
       EnvironmentVariables.SYNCKY_AGENT_HOME) sed -n 's/^legacy-home=//p' "$6" ;;
+      ProgramArguments) sed -n 's/^legacy-args=//p' "$6" ;;
       *) exit 2 ;;
     esac ;;
   ps)
@@ -159,7 +163,7 @@ case "$tool" in
   s6-svscanctl) : ;;
   s6-svstat)
     case "$2" in
-      up) printf 'false\n' ;;
+      up) [ "$TEST_FAILURE" != svstat ] || exit 1; printf 'false\n' ;;
       up,wantedup,normallyup)
         if [ "$TEST_FAILURE" = s6-unwanted ]; then printf 'true false true\n'
         else printf 'true true true\n'
@@ -230,15 +234,15 @@ function fixture(t, { supervisor = "systemd", customHome = false, persistent = t
     TEST_PROCESS_ARGS: `runner --home ${agent} receive`,
     ...(customHome ? { SYNCKY_AGENT_HOME: agent } : {}),
   };
-  function run(index, expected, overrides) {
-    const block = blocks[index].replaceAll("/etc/services.d", boot).replaceAll("/run/service", scan);
-    const result = spawnSync("/bin/sh", ["-c", 'kill() { "$TEST_STATE/../bin/kill" "$@"; }\n' + block], {
+  function run(mode, expected, overrides) {
+    const body = script.replaceAll("/etc/services.d", boot).replaceAll("/run/service", scan);
+    const result = spawnSync("/bin/sh", ["-c", 'kill() { "$TEST_STATE/../bin/kill" "$@"; }\n' + body, "syncky-service", mode], {
       env: { ...env, ...overrides }, encoding: "utf8", timeout: 15000,
     });
     assert.equal(result.error, undefined);
-    assert.equal(result.status, 0, "the block must exit successfully for each result");
-    assert.ok(!result.stdout.includes(value) && result.stderr === "", "the block exposed a setting or command diagnostic");
-    assert.ok(result.stdout === expected + "\n", `expected exactly one result line (${expected})`);
+    assert.equal(result.status, 0, "the script must exit successfully for each result");
+    assert.ok(!result.stdout.includes(value) && result.stderr === "", "the script exposed a setting or command diagnostic");
+    assert.ok(result.stdout === expected + "\n", `expected exactly one result line (${expected}), got ${JSON.stringify(result.stdout)}`);
   }
   function setDefinition(text) {
     mkdirSync(dirname(definition), { recursive: true });
@@ -256,8 +260,9 @@ function fixture(t, { supervisor = "systemd", customHome = false, persistent = t
   const calls = () => readState("calls").split("\n").filter(Boolean);
   return {
     home, agent, state, boot, scan, hermes, definition, live, privateDir, launcher, settings, runner, pidFile, value, env,
-    install: (expected, overrides) => run(0, expected, overrides),
-    remove: (expected, overrides) => run(1, expected, overrides),
+    install: (expected, overrides) => run("install", expected, overrides),
+    verify: (expected, overrides) => run("verify", expected, overrides),
+    remove: (expected, overrides) => run("remove", expected, overrides),
     setDefinition, writeState, readState, backgroundJob, healthy, calls,
   };
 }
@@ -322,7 +327,7 @@ test("a successful handoff keeps a replacement PID file", t => {
 
 test("an existing healthy legacy systemd unit is reused without rewriting its definition or settings", t => {
   const f = fixture(t);
-  const unit = '[Service]\nEnvironment="SYNCKY_AGENT_HOME=%h/.syncky-agent"\n';
+  const unit = '[Service]\nEnvironment="SYNCKY_AGENT_HOME=%h/.syncky-agent"\nExecStart=/usr/bin/node /opt/syncky/syncky-agent.mjs receive\n';
   f.setDefinition(unit);
   f.writeState("fragment", f.definition);
   f.healthy();
@@ -339,7 +344,7 @@ test("a registered legacy systemd fragment can name the paired home by absolute 
   const checksum = execFileSync("cksum", { input: agentHome, encoding: "utf8" }).split(" ")[0];
   const fragment = join(f.home, "units", "syncky-agent-" + checksum + ".service");
   mkdirSync(dirname(fragment));
-  const unit = '[Service]\nEnvironment="SYNCKY_AGENT_HOME=' + agentHome + '"\n';
+  const unit = '[Service]\nEnvironment="SYNCKY_AGENT_HOME=' + agentHome + '"\nExecStart=/usr/bin/node /opt/syncky/syncky-agent.mjs receive\n';
   writeFileSync(fragment, unit);
   f.writeState("fragment", fragment);
   f.healthy();
@@ -489,7 +494,9 @@ test("launchd reuses the legacy default label only when the plist names this hom
   f.install("service-unavailable launchd");
   f.remove("service-remove-failed launchd");
   assert.equal(readFileSync(f.definition, "utf8"), "legacy-home=/another-home\n");
-  f.setDefinition(`legacy-home=${f.agent}\nRunAtLoad=true\n`);
+  f.setDefinition(`legacy-home=${f.agent}\nlegacy-args=["/usr/local/bin/syncky-agent","sync"]\n`);
+  f.install("service-unavailable launchd");
+  f.setDefinition(`legacy-home=${f.agent}\nlegacy-args=["/usr/local/bin/node","/opt/syncky/syncky-agent.mjs","receive"]\nRunAtLoad=true\n`);
   f.install("service-reused launchd");
   assert.ok(!existsSync(f.privateDir));
   f.remove("service-removed launchd");
@@ -594,3 +601,152 @@ for (const supervisor of ["systemd", "launchd", "s6"]) {
     assert.ok(!f.calls().some(call => call.startsWith("linger ")));
   });
 }
+
+test("verify reports this home's service state without starting, enabling or writing anything", t => {
+  const f = fixture(t);
+  f.verify("service-not-found systemd");
+  f.install("service-installed systemd");
+  f.verify("service-running systemd");
+  rmSync(join(f.state, "active"));
+  const before = f.calls().length;
+  f.verify("service-stopped systemd");
+  assert.ok(!f.calls().slice(before).some(call => /linger (en|dis)able|systemctl action (enable|start|stop|disable|daemon-reload)/.test(call)));
+  assert.ok(!existsSync(join(f.state, "active")));
+  f.setDefinition('[Service]\nEnvironment="SYNCKY_AGENT_HOME=%h/other home"\nExecStart=/usr/bin/node /opt/syncky/syncky-agent.mjs receive\n');
+  f.verify("service-unverified systemd");
+  f.verify("service-unverified none", { TEST_MANAGER: "offline" });
+});
+
+test("a legacy unit that names this home but runs another command, or any unit with drop-ins, is neither reused nor removed", t => {
+  const f = fixture(t);
+  f.setDefinition('[Service]\nEnvironment="SYNCKY_AGENT_HOME=%h/.syncky-agent"\nExecStart=/usr/bin/backup-everything\n');
+  f.healthy();
+  f.install("service-unavailable systemd");
+  f.remove("service-remove-failed systemd");
+  assert.ok(existsSync(f.definition));
+  rmSync(f.definition);
+  f.install("service-installed systemd");
+  f.writeState("dropins", join(f.home, ".config/systemd/user/syncky-agent.service.d/override.conf"));
+  f.verify("service-unverified systemd");
+  f.install("service-unavailable systemd");
+  f.remove("service-remove-failed systemd");
+  assert.ok(existsSync(f.definition), "a drop-in can change the command the unit runs");
+});
+
+test("a launcher and settings left by an interrupted install are replaced, while another home's launcher blocks setup", t => {
+  const f = fixture(t);
+  f.install("service-installed systemd");
+  rmSync(f.definition);
+  for (const key of ["active", "enabled"]) rmSync(join(f.state, key));
+  f.install("service-installed systemd");
+  assert.ok(existsSync(f.definition) && existsSync(f.launcher) && existsSync(f.settings));
+  f.remove("service-removed systemd");
+  writeFileSync(f.settings, "SYNCKY_RELAY_URL='stale'\n");
+  f.install("service-installed systemd");
+  assert.ok(!readFileSync(f.settings, "utf8").includes("stale"));
+  f.remove("service-removed systemd");
+  writeFileSync(f.launcher, "#!/bin/sh\nexport SYNCKY_AGENT_HOME='/another-home'\n");
+  f.install("service-unavailable systemd");
+  assert.equal(readFileSync(f.launcher, "utf8"), "#!/bin/sh\nexport SYNCKY_AGENT_HOME='/another-home'\n");
+  assert.ok(!existsSync(f.definition));
+});
+
+test("a legacy definition that passes another --home to receive is never treated as this home's service", t => {
+  const f = fixture(t);
+  f.setDefinition('[Service]\nEnvironment="SYNCKY_AGENT_HOME=%h/.syncky-agent"\nExecStart=/usr/bin/node /opt/syncky/syncky-agent.mjs --home /srv/other receive\n');
+  f.healthy();
+  f.install("service-unavailable systemd");
+  f.remove("service-remove-failed systemd");
+  assert.ok(existsSync(f.definition));
+  const l = fixture(t, { supervisor: "launchd" });
+  l.writeState("loaded", l.definition);
+  l.setDefinition(`legacy-home=${l.agent}\nlegacy-args=["/usr/local/bin/node","/opt/syncky/syncky-agent.mjs","--home","/srv/other","receive"]\n`);
+  l.install("service-unavailable launchd");
+  l.remove("service-remove-failed launchd");
+  assert.ok(existsSync(l.definition));
+});
+
+test("a fresh systemd install refuses to register under a leftover drop-in that could change the command", t => {
+  const f = fixture(t);
+  f.writeState("dropins", join(f.home, ".config/systemd/user/syncky-agent.service.d/override.conf"));
+  f.install("service-unavailable systemd");
+  noDefinition(f);
+  assert.ok(!f.calls().some(call => /^systemctl action (enable|disable)$/.test(call)), "rollback must not disable a unit it never enabled");
+});
+
+test("verify reports a running unit as running even when linger is off or the unit is disabled", t => {
+  const f = fixture(t);
+  f.install("service-installed systemd");
+  f.writeState("linger", "Linger=no\n");
+  rmSync(join(f.state, "enabled"));
+  f.verify("service-running systemd");
+});
+
+test("an s6 definition left where the agent cannot manage s6 is reported as unverified, not as absent", t => {
+  const f = fixture(t, { supervisor: "s6" });
+  f.install("service-installed s6");
+  const env = { TEST_SUPERVISOR: "none" };
+  f.verify("service-unverified none", env);
+  f.remove("service-remove-failed none", env);
+  assert.ok(existsSync(f.definition));
+});
+
+test("a quoted --home in a legacy ExecStart still disqualifies the unit, because systemd strips the quotes", t => {
+  const f = fixture(t);
+  f.setDefinition('[Service]\nEnvironment="SYNCKY_AGENT_HOME=%h/.syncky-agent"\nExecStart=/usr/bin/node /opt/syncky/syncky-agent.mjs receive "--home" /srv/other\n');
+  f.healthy();
+  f.install("service-unavailable systemd");
+  f.remove("service-remove-failed systemd");
+  assert.ok(existsSync(f.definition));
+});
+
+test("with systemctl present but no user manager, an s6 definition for this home is not reported as absent", t => {
+  const f = fixture(t);
+  mkdirSync(join(f.boot, "syncky-agent"));
+  f.verify("service-unverified none", { TEST_MANAGER: "offline" });
+  f.remove("service-remove-failed none", { TEST_MANAGER: "offline" });
+  assert.ok(existsSync(join(f.boot, "syncky-agent")));
+});
+
+test("verify reports an unreadable runtime state as unverified rather than stopped", t => {
+  const f = fixture(t, { supervisor: "s6" });
+  f.install("service-installed s6");
+  f.verify("service-stopped s6");
+  f.verify("service-unverified s6", { TEST_FAILURE: "svstat" });
+});
+
+test("a systemd unit waiting to restart a crashed receiver is neither installed nor reported running", t => {
+  const f = fixture(t);
+  f.install("service-installed systemd");
+  rmSync(join(f.state, "active"));
+  f.writeState("activating");
+  f.verify("service-unverified systemd");
+});
+
+test("a LaunchAgent booted out of a reachable GUI domain is reported stopped, not unverified", t => {
+  const f = fixture(t, { supervisor: "launchd" });
+  f.install("service-installed launchd");
+  rmSync(join(f.state, "loaded"));
+  f.verify("service-stopped launchd");
+  f.verify("service-unverified launchd", { TEST_FAILURE: "launchd-no-gui" });
+});
+
+test("a legacy ExecStart continued on the next line is not trusted, since the hidden part can name another home", t => {
+  const f = fixture(t);
+  f.setDefinition('[Service]\nEnvironment="SYNCKY_AGENT_HOME=%h/.syncky-agent"\nExecStart=/usr/bin/node /opt/syncky/syncky-agent.mjs receive \\\n  --home /srv/other\n');
+  f.healthy();
+  f.install("service-unavailable systemd");
+  f.remove("service-remove-failed systemd");
+});
+
+test("a timed-out setup is stopped with every process it started", async t => {
+  const root = mkdtempSync(join(tmpdir(), "syncky-service-timeout-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const childPid = join(root, "child");
+  const outcome = await runServiceScript("scheduler", "install", { env: {}, timeoutMs: 300, killGraceMs: 2000,
+    script: `exec 3>&1 >/dev/null 2>&1; /bin/sleep 30 & echo $! >'${childPid}'; wait` });
+  assert.deepEqual(outcome, { result: "scheduler-unavailable", gateway: "none" });
+  const pid = Number(readFileSync(childPid, "utf8"));
+  for (let i = 0; i < 20; i++) { try { process.kill(pid, 0); } catch { break; } Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); }
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" }, "a gateway command left running could register a job after setup reported failure");
+});

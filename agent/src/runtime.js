@@ -9,7 +9,7 @@ import { createThinPoller } from './thin-poller.js';
 import { createGenericSender, queueV1Access, validateSendInput } from './send.js';
 import { createPairingService } from "./pairing.js";
 import { createOutbox, sendReceipt } from './outbox.js';
-import { createSkillUpdater } from './skill-update.js';
+import { createSkillUpdater, isNewerVersion } from './skill-update.js';
 import { createRelayClient } from './relay-client.js';
 import { createRelaySocket } from './relay-socket.js';
 import { createHubObserver } from './hub-state.js';
@@ -58,7 +58,7 @@ export function readInbox(home, { member, type, after_seq = -1, since, until, li
     has_more: records.length > page.length || scanned.has_more };
 }
 
-export function localStatus(home, updater, at = Date.now()) {
+export function localStatus(home, updater, at = Date.now(), { heartbeat = 'on' } = {}) {
   const state = readHomeState(home), entries = cipherEntries(home, 'outbox'), transport = state.transport;
   maintainPairingAccess(state, at);
   maintainResponseWaits(state, at);
@@ -80,7 +80,13 @@ export function localStatus(home, updater, at = Date.now()) {
     outbox: Object.fromEntries(['pending','sent','failed'].map(s => [s, entries.filter(e => e.state === s).length])),
     sends: entries.filter((e, i) => e.state === 'pending' || i >= entries.length - 100).map(sendReceipt),
     pairings: Object.values(state.pairings).filter(p => p.requested_scope).map(p => ({ pairing_id: p.pairing_id, member_id: p.member_id ?? null, ...pairingAccessView(p) })),
-    skill: updater.status(), legacy_files: detectLegacyFiles(home) };
+    skill: updater.status(), legacy_files: detectLegacyFiles(home), ...agentUpdate(updater, heartbeat) };
+}
+
+function agentUpdate(updater, heartbeat) {
+  if (heartbeat === 'off') return {};
+  const latest = updater.latestAgent?.();
+  return latest && isNewerVersion(latest, AGENT_VERSION) ? { update: { available: latest } } : {};
 }
 
 export function createRuntime({ home, flags = {}, env = process.env, fetch, WebSocket, sleep, random, now = () => new Date(), logger, onRecord, outboxMaxAttempts, createPoller = createThinPoller, timers = globalThis } = {}) {
@@ -135,7 +141,7 @@ export function createRuntime({ home, flags = {}, env = process.env, fetch, WebS
       await retryHomeLock(() => updater.observeHeartbeat(reply));
     }, outbox: { flush: options => Promise.all([outbox.flush(options), updater.tick(options)]) } });
   return { home, self, relay, config, updater, transport, inbound, outbox, poller, pairingSocket,
-    status: () => localStatus(home, updater, now().getTime()),
+    status: () => localStatus(home, updater, now().getTime(), { heartbeat: config.heartbeat }),
     inbox: args => readInbox(home, args),
     skill: args => readSkill(updater, args),
     async send({ type, inner, innerText = JSON.stringify(inner), to, validate = false }) {

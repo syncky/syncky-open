@@ -2,7 +2,7 @@
 
 ## 1. Runtime
 
-Use Node.js ≥22.15. The npm runner is `npx -y @syncky/agent@0.3.1`; carried packages use an absolute local checksum-verifying launcher and need no source tree or network. The source kit runs `node <kit>/agent/bin/syncky-agent.js`. In examples, replace `syncky` with your runner. On Windows, run setup, receiving and MCP with Linux Node inside WSL, keep the agent home on the Linux filesystem and follow the same POSIX recipe. Native Windows Node cannot pass the agent's home permission checks. On WSL, skip service installation, use the skill's background job and, after verifying it runs, copy its WSL notice word for word: “Syncky now receives in the background until Windows or WSL restarts. You can ask me to receive only on request.”
+Use Node.js ≥22.15. The npm runner is `npx -y @syncky/agent@0.3.2`; carried packages use an absolute local checksum-verifying launcher and need no source tree or network. The source kit runs `node <kit>/agent/bin/syncky-agent.js`. In examples, replace `syncky` with your runner. On Windows, run setup, receiving and MCP with Linux Node inside WSL, keep the agent home on the Linux filesystem and follow the same POSIX recipe. Native Windows Node cannot pass the agent's home permission checks. On WSL, skip service installation, use the skill's background job and, after verifying it runs, copy its WSL notice word for word: “Syncky now receives in the background until Windows or WSL restarts. You can ask me to receive only on request.”
 
 Save the Markdown printed by `skill` to a local skill file once, using the same runner and home as setup. Use the saved copy for setup and later operation. Refresh it only after a package update or, with signed skill updates enabled (off by default), an accepted signed skill update.
 
@@ -48,19 +48,19 @@ If the owner wants polling alone, use `SYNCKY_FAST_PATH=off`. Keep an existing s
 
 ## 4a. Keep it running after a restart
 
-The saved skill's [Startup service](skills/syncky/SKILL.md#startup-service) section installs, verifies and removes this home's startup service. It supports a systemd user service with linger, a macOS LaunchAgent and s6-overlay with `/etc/services.d`. On WSL the skill uses the background job instead. Outside WSL, if a startup service cannot be set up or verified, the saved skill's [Scheduled job](skills/syncky/SKILL.md#scheduled-job) section can instead add a one-minute job to a running Hermes or OpenClaw gateway. The job runs a private script that starts this home's receiver if it is not running. On systemd, setup enables lingering for your user account if needed. This lets your user service manager start at boot and stay running after sign-out. Removing the Syncky service leaves that setting in place.
+`syncky service install`, `syncky service verify` and `syncky service remove` install, check and remove this home's startup service, as the saved skill's [Startup service](skills/syncky/SKILL.md#startup-service) section describes. They support a systemd user service with linger, a macOS LaunchAgent and s6-overlay with `/etc/services.d`. On WSL the skill uses the background job instead. Outside WSL, if a startup service cannot be set up or verified, `syncky scheduler install` can instead add a one-minute job to a running Hermes or OpenClaw gateway, as the saved skill's [Scheduled job](skills/syncky/SKILL.md#scheduled-job) section describes. The job runs a private script that starts this home's receiver if it is not running. On systemd, setup enables lingering for your user account if needed. This lets your user service manager start at boot and stay running after sign-out. Removing the Syncky service leaves that setting in place.
 
 For troubleshooting, use `journalctl --user -u <name> -n 30 --no-pager`, `launchctl print gui/$(id -u)/<name> | grep -E '^[[:space:]]*(state|last exit code) = '` or `s6-svstat /run/service/<name>` for your supervisor. Exit 1 means usage. Exit 3 means `invalid_token`. Follow the [recovery section](#recover-when-invalid_token-arrives-before-any-phone-joined) for `invalid_token`.
 
 ### Turn the service off
 
-Use the turn-off block in the saved skill's [Startup service](skills/syncky/SKILL.md#startup-service) section and follow its [Pairing and receiving](skills/syncky/SKILL.md#pairing-and-receiving) instructions for switching to a background job.
+Run `syncky service remove` and `syncky scheduler remove` with the same runner and home, and follow the saved skill's [Pairing and receiving](skills/syncky/SKILL.md#pairing-and-receiving) instructions for switching to a background job.
 
 ### Switch to on-request receiving
 
 During pairing, keep the receiver running until `status --json` shows the phone as `confirmed` or the pairing window ends. For a joined member (`code_check: true`), the window ends 15 minutes after the printed expiry. If no phone has joined, it ends at the printed expiry. Use the saved skill’s stop rule for a pairing in progress.
 
-Follow the saved skill's [Pairing and receiving](skills/syncky/SKILL.md#pairing-and-receiving) stop rule and use the turn-off block in its [Startup service](skills/syncky/SKILL.md#startup-service) section for a service.
+Follow the saved skill's [Pairing and receiving](skills/syncky/SKILL.md#pairing-and-receiving) stop rule and run `syncky service remove` and `syncky scheduler remove` for a service.
 
 ## 5. Pair the owner's iPhone
 

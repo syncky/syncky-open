@@ -240,6 +240,8 @@ export async function buildAgent({ outdir = join(ROOT, "dist") } = {}) {
   const files = [...reachable].sort();
   const resources = await embeddedResources();
   const bootstrapBase64 = (await readFile(join(ROOT, "skills/syncky/bootstrap.json"))).toString("base64");
+  const scripts = {};
+  for (const kind of ["service", "scheduler"]) scripts[kind] = await readFile(join(ROOT, "src", `${kind}.sh`), "utf8");
   const bundlePath = resolve(outdir, "syncky-agent.mjs");
   const result = await build({
     absWorkingDir: ROOT,
@@ -265,6 +267,10 @@ export async function buildAgent({ outdir = join(ROOT, "dist") } = {}) {
         }));
         builder.onLoad({ filter: /[/\\]src[/\\]embedded-skill\.js$/ }, () => ({
           contents: `export const bootstrapBase64 = ${JSON.stringify(bootstrapBase64)};`,
+          loader: "js",
+        }));
+        builder.onLoad({ filter: /[/\\]src[/\\]embedded-scripts\.js$/ }, () => ({
+          contents: `export const scripts = ${JSON.stringify(scripts)};`,
           loader: "js",
         }));
       },

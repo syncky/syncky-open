@@ -1,43 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { serviceScript } from "../../src/service.js";
 
-const skill = readFileSync(new URL("../../skills/syncky/SKILL.md", import.meta.url), "utf8");
-const section = skill.split("\n## Scheduled job\n")[1];
-const fencedBlock = /^```sh\n([\s\S]*?)^```(?:\n|$)/gm;
-const blocks = [...section.matchAll(fencedBlock)].map(([, block]) => block);
-assert.equal(blocks.length, 1, "the offline skill needs one scheduled job block");
-const block = blocks[0];
-const command = "syncky_run skill | awk '/^: syncky-scheduler-begin$/{f=1} f; /^: syncky-scheduler-end$/{exit}' | sh";
-
-test("the onboarding command runs the exact scheduled job block the bundled skill prints", () => {
-  const home = mkdtempSync(join(tmpdir(), "syncky-scheduler-extract-"));
-  try {
-    assert.ok(skill.split("\n## Scheduled job\n")[0].includes("```sh\n" + command + "\n```"), "the onboarding lacks the scheduled job command");
-    assert.match(skill, /ending in `\| sh -s remove` instead of `\| sh`/, "turn-off must run the same block in remove mode");
-    const runner = new URL("../../bin/syncky-agent.js", import.meta.url).pathname;
-    const extracted = spawnSync("/bin/sh", ["-c", `syncky_run() { "$SYNCKY_RUNNER" "$@"; }; ${command.replace(/ \| sh$/, "")}`], {
-      encoding: "utf8", env: { ...process.env, SYNCKY_RUNNER: runner, SYNCKY_AGENT_HOME: join(home, "h") },
-    });
-    assert.equal(extracted.status, 0);
-    assert.equal(extracted.stdout, block, "the scheduled job command runs different bytes than the tested block");
-    assert.equal(extracted.stderr, "");
-    assert.deepEqual(readdirSync(home), [], "printing the skill creates agent home files");
-  } finally {
-    rmSync(home, { recursive: true, force: true });
-  }
-});
-
-test("the scheduled job block fits the pairing window line budget", () => {
-  const lines = block.slice(0, -1).split("\n").filter(line => !/^: syncky-scheduler-(begin|end)$/.test(line));
-  assert.ok(lines.length <= 60, "the scheduled job shell block exceeds 60 lines");
-  assert.ok(!lines.some(line => /^\s*#/.test(line)), "the shell block includes a comment");
-  const prose = section.replace(fencedBlock, "").trim();
-  assert.ok(prose.split("\n").length <= 8, "the scheduled job prose exceeds 8 lines");
-});
+const script = serviceScript("scheduler");
 
 const shellStub = String.raw`#!/bin/sh
 tool=$(basename "$0")
@@ -124,7 +93,7 @@ function fixture(t, { host = "openclaw", customHome = false, setsid = false, tim
   const checksum = execFileSync("cksum", { input: agent, encoding: "utf8" }).split(" ")[0];
   const name = "syncky-receiver" + (customHome ? "-" + checksum : "");
   const scriptDir = host === "hermes" ? join(home, ".hermes/scripts") : join(home, ".openclaw");
-  const script = join(scriptDir, name + ".sh");
+  const jobScript = join(scriptDir, name + ".sh");
   const settings = join(home, ".config/syncky-agent", name + ".env");
   const value = "https://recipe.invalid/quote'backslash\\\nnext='literal'\n";
   const env = {
@@ -134,13 +103,13 @@ function fixture(t, { host = "openclaw", customHome = false, setsid = false, tim
   };
   const read = key => existsSync(join(state, key)) ? readFileSync(join(state, key), "utf8") : "";
   function run(expected, { mode, overrides } = {}) {
-    const result = spawnSync("/bin/sh", ["-s", ...(mode ? [mode] : [])], { input: block, env: { ...env, ...overrides }, encoding: "utf8", timeout: 15000 });
+    const result = spawnSync("/bin/sh", ["-c", script, "syncky-scheduler", mode ?? "install"], { env: { ...env, ...overrides }, encoding: "utf8", timeout: 15000 });
     assert.equal(result.error, undefined);
-    assert.equal(result.status, 0, "the block must exit successfully for each result");
-    assert.ok(!result.stdout.includes("recipe.invalid") && result.stderr === "", "the block exposed a setting or command diagnostic");
+    assert.equal(result.status, 0, "the script must exit successfully for each result");
+    assert.ok(!result.stdout.includes("recipe.invalid") && result.stderr === "", "the script exposed a setting or command diagnostic");
     assert.equal(result.stdout, expected + "\n", `expected exactly one result line (${expected})`);
   }
-  const tick = () => spawnSync("/bin/sh", [script], { env: { PATH: bin, HOME: home, TEST_STATE: state, TEST_PROCESS_ARGS: env.TEST_PROCESS_ARGS }, encoding: "utf8" });
+  const tick = () => spawnSync("/bin/sh", [jobScript], { env: { PATH: bin, HOME: home, TEST_STATE: state, TEST_PROCESS_ARGS: env.TEST_PROCESS_ARGS }, encoding: "utf8" });
   const jobsFile = host === "hermes" ? join(home, ".hermes/cron/jobs.json") : join(state, "jobs.json");
   const jobs = () => existsSync(jobsFile) ? JSON.parse(readFileSync(jobsFile, "utf8")).jobs : [];
   const setJobs = list => { mkdirSync(join(jobsFile, ".."), { recursive: true }); writeFileSync(jobsFile, JSON.stringify({ jobs: list })); };
@@ -149,8 +118,9 @@ function fixture(t, { host = "openclaw", customHome = false, setsid = false, tim
     assert.ok(check(), label);
   };
   return {
-    agent, state, script, settings, value, name, jobs, setJobs, tick, read, waitFor,
+    home, agent, state, script: jobScript, settings, value, name, jobs, setJobs, tick, read, waitFor,
     install: (expected, options) => run(expected, options),
+    verify: (expected, options) => run(expected, { ...options, mode: "verify" }),
     remove: (expected, options) => run(expected, { ...options, mode: "remove" }),
     starts: () => read("starts").split("\n").filter(Boolean).length,
     running: () => { writeFileSync(join(agent, "receive.pid"), "4242\n"); writeFileSync(join(state, "running"), "4242\n"); },
@@ -318,4 +288,108 @@ test("a custom home gets its own job name, and setsid detaches the receiver when
   f.install("scheduler-installed openclaw");
   assert.equal(f.jobs()[0].name, f.name);
   assert.match(f.calls(), /^setsid nohup /m);
+});
+
+test("a job left without its script by an interrupted setup is replaced instead of blocking setup until turn-off", t => {
+  for (const host of ["openclaw", "hermes"]) {
+    const f = fixture(t, { host });
+    f.install(`scheduler-installed ${host}`);
+    rmSync(f.script);
+    rmSync(join(f.state, "running"));
+    f.install(`scheduler-installed ${host}`);
+    assert.equal(f.jobs().length, 1, `${host}: the leftover job must be dropped before the new one is added`);
+    assert.ok(existsSync(f.script));
+  }
+});
+
+test("turn-off removes this home's jobs from both gateways when both are reachable", t => {
+  const f = fixture(t, { host: "both" });
+  f.install("scheduler-installed openclaw");
+  const hermesScript = join(f.home, ".hermes/scripts", f.name + ".sh");
+  mkdirSync(join(hermesScript, ".."), { recursive: true });
+  writeFileSync(hermesScript, readFileSync(f.script, "utf8"), { mode: 0o700 });
+  const hermesJobs = join(f.home, ".hermes/cron/jobs.json");
+  writeFileSync(hermesJobs, JSON.stringify({ jobs: [{ id: "job-7", name: f.name, script: f.name + ".sh" }] }));
+  f.verify("scheduler-registered openclaw");
+  f.remove("scheduler-removed openclaw");
+  assert.deepEqual(f.jobs(), []);
+  assert.deepEqual(JSON.parse(readFileSync(hermesJobs, "utf8")).jobs, [], "the job in the second gateway would keep restarting the receiver");
+  assert.ok(!existsSync(f.script) && !existsSync(hermesScript) && !existsSync(f.settings));
+  f.remove("scheduler-not-found openclaw");
+});
+
+test("verify reports whether this home's job is registered without adding, removing or starting anything", t => {
+  const f = fixture(t);
+  f.verify("scheduler-not-found openclaw");
+  f.install("scheduler-installed openclaw");
+  const calls = f.calls().length, starts = f.starts();
+  f.verify("scheduler-registered openclaw");
+  f.setJobs(f.jobs().map(job => ({ ...job, enabled: false })));
+  f.verify("scheduler-unverified openclaw");
+  assert.ok(!/cron (add|rm)/.test(f.calls().slice(calls)));
+  assert.equal(f.starts(), starts);
+  f.verify("scheduler-unverified none", { overrides: { TEST_GATEWAY: "down" } });
+});
+
+test("a job with this home's name that runs something else is never dropped as a leftover", t => {
+  for (const argv of [["/bin/sh", "/opt/other/job.sh"], ["/usr/bin/stat", "SCRIPT"]]) {
+    const f = fixture(t);
+    f.setJobs([{ id: "job-1", name: "syncky-receiver", payload: { kind: "command", argv: argv.map(arg => arg === "SCRIPT" ? f.script : arg) } }]);
+    f.install("scheduler-unavailable openclaw");
+    assert.deepEqual(f.jobs().map(job => job.id), ["job-1"]);
+    assert.ok(!/cron rm/.test(f.calls()));
+  }
+});
+
+test("with the Hermes gateway down, a stored job for this home makes turn-off and verify report uncertainty", t => {
+  const f = fixture(t, { host: "hermes" });
+  f.install("scheduler-installed hermes");
+  rmSync(f.script);
+  const down = { overrides: { TEST_GATEWAY: "down" } };
+  f.verify("scheduler-unverified none", down);
+  f.remove("scheduler-remove-failed none", down);
+  assert.equal(f.jobs().length, 1);
+});
+
+test("a failed setup keeps a settings file another gateway's job still reads, and refuses a settings symlink", t => {
+  const f = fixture(t);
+  mkdirSync(join(f.settings, ".."), { recursive: true });
+  writeFileSync(f.settings, "SYNCKY_RELAY_URL='kept'\n", { mode: 0o600 });
+  f.install("scheduler-unavailable openclaw", { overrides: { TEST_FAILURE: "add" } });
+  assert.equal(readFileSync(f.settings, "utf8"), "SYNCKY_RELAY_URL='kept'\n", "a Hermes job sourcing this file would start with the failed setup's settings or not at all");
+  assert.ok(!existsSync(f.settings + ".previous"));
+  rmSync(f.settings);
+  const target = join(f.state, "target");
+  writeFileSync(target, "untouched\n");
+  symlinkSync(target, f.settings);
+  f.install("scheduler-unavailable openclaw");
+  assert.equal(readFileSync(target, "utf8"), "untouched\n");
+  assert.deepEqual(f.jobs(), []);
+});
+
+test("with the Hermes gateway down and its cron folder unreadable, turn-off and verify report uncertainty", t => {
+  const f = fixture(t, { host: "hermes" });
+  f.install("scheduler-installed hermes");
+  rmSync(f.script);
+  const cron = join(f.home, ".hermes/cron");
+  chmodSync(cron, 0o000);
+  try {
+    const down = { overrides: { TEST_GATEWAY: "down" } };
+    f.verify("scheduler-unverified none", down);
+    f.remove("scheduler-remove-failed none", down);
+  } finally {
+    chmodSync(cron, 0o700);
+  }
+});
+
+test("the settings backup never follows a symlink planted at its path", t => {
+  const f = fixture(t);
+  mkdirSync(join(f.settings, ".."), { recursive: true });
+  writeFileSync(f.settings, "SYNCKY_RELAY_URL='kept'\n", { mode: 0o600 });
+  const target = join(f.state, "target");
+  writeFileSync(target, "untouched\n");
+  symlinkSync(target, f.settings + ".previous");
+  f.install("scheduler-unavailable openclaw", { overrides: { TEST_FAILURE: "add" } });
+  assert.equal(readFileSync(target, "utf8"), "untouched\n");
+  assert.equal(readFileSync(f.settings, "utf8"), "SYNCKY_RELAY_URL='kept'\n");
 });

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { build } from 'esbuild';
-import { createSkillUpdater } from '../../src/skill-update.js';
+import { createSkillUpdater, isNewerVersion } from '../../src/skill-update.js';
 import { MAX_ENVELOPE_BYTES, skillTrustForTests } from '../../src/skill-document.js';
 import { createGenericSender } from '../../src/send.js';
 import { createOutbox } from '../../src/outbox.js';
@@ -569,4 +569,11 @@ test('pins updates to the configured relay site and rejects other origins before
       assert.equal((await worker.tick()).code, 'skill_url_invalid'); assert.equal(calls, 1);
     }
   }
+});
+
+test('agent update compares release numbers, and a prerelease sees its own stable release', () => {
+  assert.equal(isNewerVersion('0.10.0', '0.9.9'), true);
+  assert.equal(isNewerVersion('0.4.0', '0.4.0-rc.1'), true);
+  assert.equal(isNewerVersion('0.4.0', '0.4.0'), false);
+  assert.equal(isNewerVersion('0.3.9', '0.4.0-rc.1'), false);
 });

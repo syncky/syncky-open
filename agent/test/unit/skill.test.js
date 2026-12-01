@@ -160,7 +160,7 @@ describe("thin feature skill", () => {
   });
   it("installs from the bundled recipe and keeps a verified service when the relay check is pending", () => {
     assert.match(ONBOARDING, /As soon as `pair` prints, check this home's saved receiving choice first\./);
-    assert.match(ONBOARDING, /record `transport\.last_poll_at` from `status --json`, then run the install block from the bundled skill in one terminal call/, "a new service can inherit credit for an earlier receiver's poll");
+    assert.match(ONBOARDING, /record `transport\.last_poll_at` from `status --json`, then run the service install command in one terminal call/, "a new service can inherit credit for an earlier receiver's poll");
     assert.doesNotMatch(SKILL, /SETUP §4a|SETUP\.md#(?:4a|turn-the-service-off|switch-to-on-request-receiving)/, "the installed skill can depend on setup recipes that are unavailable offline");
     const [startup, scheduled] = SKILL.split("\n## Startup service\n")[1].split("\n## Scheduled job\n");
     assert.ok(startup && scheduled && !scheduled.includes("\n## "), "the skill must end with the startup service and scheduled job recipes");
@@ -181,8 +181,8 @@ describe("thin feature skill", () => {
   });
   it("switches a service off before starting a background job and saves the owner's choice", () => {
     assert.match(ONBOARDING, /Save this home's receiving choice in the host's own memory and keep it out of the agent home\. The choices are service \(the default, including a scheduled job\), background job .* and on-request\./);
-    assert.match(ONBOARDING, /treat it as `service-remove-failed none`\. Then remove a scheduled job with the scheduled job command above, ending in `\| sh -s remove` instead of `\| sh`\. If no result line prints, treat it as `scheduler-remove-failed none`\. Run both commands\. If either reports a `remove-failed` result, report the failure and stop\./, "a failed service removal can leave a scheduled job restarting the receiver");
-    assert.match(ONBOARDING, /asks to turn the service off, run the turn-off block from the bundled skill in one terminal call[\s\S]*?If either reports a `remove-failed` result, report the failure and stop\. Verify that neither a startup service nor a scheduled job remains registered to start this home’s receiver\. Reuse the verified receiver left running after scheduled-job removal\. If no receiver is running, start a background job with the recipe above and verify it\. Save the choice as background job/, "turn-off can start a second receiver next to the one a removed scheduled job left running");
+    assert.match(ONBOARDING, /syncky_run service remove\nsyncky_run scheduler remove\n```\n\nIf the first fails or prints no result line, treat it as `service-remove-failed none`\. If the second does, treat it as `scheduler-remove-failed none`\. If either reports a `remove-failed` result, report the failure and stop\./, "a failed service removal can leave a scheduled job restarting the receiver");
+    assert.match(ONBOARDING, /asks to turn the service off, run both turn-off commands in one terminal call[\s\S]*?If either reports a `remove-failed` result, report the failure and stop\. Verify with `syncky_run service verify` and `syncky_run scheduler verify` that neither a startup service nor a scheduled job remains registered to start this home’s receiver\. A not-found result means the command found no matching registration in the locations it could inspect\. If this home previously used a supervisor or gateway that is unavailable or inaccessible, confirm its registration was removed before declaring startup disabled\. Otherwise report that startup registration could not be verified and keep the change pending\. Do not repeat removal merely to check\. Reuse the verified receiver left running after scheduled-job removal\. If no receiver is running, start a background job with the recipe above and verify it\. Save the choice as background job/, "turn-off can start a second receiver next to the one a removed scheduled job left running");
     assert.match(ONBOARDING, /After verifying the job runs, copy the “Background job because the owner turned the service off” notice word for word/);
   });
   it('exports the home and passes --home in the standalone receiver block', () => {
@@ -203,8 +203,8 @@ describe("thin feature skill", () => {
 
   it("uses the fallback notice only when no startup registration can restart the receiver", () => {
     const startup = SKILL.split("\n## Startup service\n")[1];
-    assert.match(startup, /For `service-unavailable`, confirm any service receiver for this home has stopped\. Check whether this home still has a startup registration\. If a service remains enabled, tell the owner that it may start again after sign-in or restart\./, "the fallback notice can say receiving ends at restart while an enabled service starts it again");
-    assert.match(startup, /Use the fallback notice only after verifying that no startup registration can restart this receiver\. Except on WSL, run the scheduled job command next\./);
+    assert.match(startup, /For `service-unavailable`, confirm any service receiver for this home has stopped\. Check whether this home still has a startup registration with `syncky_run service verify`\. If a service remains enabled, tell the owner that it may start again after sign-in or restart\./, "the fallback notice can say receiving ends at restart while an enabled service starts it again");
+    assert.match(startup, /Use the fallback notice only after verifying that no startup registration can restart this receiver; a not-found result from a supervisor the command could not inspect does not count as verified\. Except on WSL, run the scheduled job command next\./);
   });
 
   it("keeps pairing alive through the code pick and relay confirmation during an on-request switch", () => {

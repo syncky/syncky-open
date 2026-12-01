@@ -12,6 +12,13 @@ import { pairingSite } from './url-scheme.js';
 export const SKILL_UPDATE_ERROR_CODES = ['skill_url_invalid', 'skill_fetch_failed', 'skill_fetch_timeout', 'skill_response_invalid', 'skill_version_mismatch', 'skill_downgrade', 'skill_version_conflict', 'skill_state_invalid', 'skill_write_failed'];
 const failure = code => Object.assign(new Error(code), { code });
 const positive = n => Number.isSafeInteger(n) && n > 0;
+const VERSION_RE = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
+export function isNewerVersion(candidate, current) {
+  if (!VERSION_RE.test(candidate)) return false;
+  const a = candidate.split('.').map(Number), b = String(current).split(/[.+-]/, 3).map(Number);
+  for (let i = 0; i < 3; i++) if (a[i] !== (b[i] || 0)) return a[i] > (b[i] || 0);
+  return /^[^+]*-/.test(String(current));
+}
 const bootstrapBytes = bootstrapBase64 === null ? fs.readFileSync(new URL('../skills/syncky/bootstrap.json', import.meta.url)) : Buffer.from(bootstrapBase64, 'base64');
 const bootstrapPayload = Buffer.from(parseDocumentJSON(bootstrapBytes, MAX_ENVELOPE_BYTES).payload, 'base64');
 const MAX_STATE_BYTES = MAX_ENVELOPE_BYTES * 3;
@@ -132,6 +139,7 @@ export function createSkillUpdater({ home, trust = productionSkillTrust, fetch =
       const s = cache(), hint = reply.skill_update;
       const minimum = reply.protocol_incompatible?.minimum_protocol_version;
       s.protocol_incompatible = positive(minimum) ? { minimum_protocol_version: minimum } : null;
+      s.latest_agent = typeof reply.latest_agent === 'string' && VERSION_RE.test(reply.latest_agent) ? reply.latest_agent : null;
       if (enabled && positive(hint?.skill_version) && typeof hint.url === 'string') {
         const active = installed();
         if (hint.skill_version < active.high_water) {
@@ -222,6 +230,10 @@ export function createSkillUpdater({ home, trust = productionSkillTrust, fetch =
   }
   return {
     observeHeartbeat, status,
+    latestAgent() {
+      const latest = cache().latest_agent;
+      return typeof latest === 'string' && VERSION_RE.test(latest) ? latest : null;
+    },
     read() {
       requireBootstrapCapabilities();
       const current = installed();

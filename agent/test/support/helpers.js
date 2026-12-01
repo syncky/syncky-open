@@ -1,6 +1,7 @@
-import { chmodSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 
 export function tempDir(prefix = "syncky-agent-") {
@@ -8,9 +9,58 @@ export function tempDir(prefix = "syncky-agent-") {
   return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
+const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+function homeWaiters(homes) {
+  const { COLUMNS, PS_PERSONALITY, COMMAND_MODE, ...env } = process.env;
+  let listed;
+  for (const ps of ["/bin/ps", "/usr/bin/ps", "ps"]) {
+    listed = spawnSync(ps, ["-A", "-ww", "-o", "pid=,args="], { encoding: "utf8", timeout: 5000, env });
+    if (listed.error?.code !== "ENOENT") break;
+  }
+  if (listed.error?.code === "ENOENT") return [];
+  if (listed.status !== 0) throw new Error("cannot list processes to stop pair waiters");
+  return listed.stdout.split("\n").flatMap(line => {
+    const match = /^\s*(\d+)\s+(.*)$/.exec(line);
+    if (!match) return [];
+    const command = match[2].startsWith(`${process.execPath} `) ? process.execPath : match[2].split(/\s+/)[0];
+    if (!/(?:^|\/)node[^/]*$/.test(command)) return [];
+    const args = `${match[2].slice(command.length)} `;
+    return homes.some(home => {
+      const at = args.indexOf(` --home ${home} `);
+      return at >= 0 && args.indexOf(" pair-waiter ", at + home.length + 8) >= 0;
+    }) ? [Number(match[1])] : [];
+  });
+}
+
+function homeSpellings(home) {
+  const spellings = new Set([resolve(home)]);
+  try { spellings.add(realpathSync(home)); } catch {}
+  for (const path of [...spellings]) {
+    if (path.startsWith("/private/")) spellings.add(path.slice("/private".length));
+    else if (/^\/(?:var|tmp|etc)\//.test(path)) spellings.add(`/private${path}`);
+  }
+  return [...spellings];
+}
+
+// `pair` starts a detached pair waiter that keeps writing into the home, so removing the home under it races (ENOTEMPTY).
+export function stopPairWaiters(home, timeoutMs = 5000) {
+  const homes = homeSpellings(home);
+  for (const signal of ["SIGTERM", "SIGKILL"]) {
+    const deadline = Date.now() + timeoutMs;
+    for (let pids = homeWaiters(homes); pids.length; pids = homeWaiters(homes)) {
+      if (Date.now() > deadline) break;
+      for (const pid of pids) { try { process.kill(pid, signal); } catch {} }
+      pause(50);
+    }
+  }
+  if (homeWaiters(homes).length) throw new Error(`pair waiter still running in ${home}`);
+}
+
 export function tempHome() {
   const { dir, cleanup } = tempDir();
-  return { root: dir, home: join(dir, "home"), cleanup };
+  const home = join(dir, "home");
+  return { root: dir, home, cleanup: () => { stopPairWaiters(home); cleanup(); } };
 }
 
 // fs.cpSync on Linux (Node 22.18) creates copied directories with the umask mode, which privateStat rejects.
