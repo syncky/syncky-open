@@ -10,7 +10,7 @@ import { saveSecrets } from '../../src/secrets.js';
 import { identity, keys } from '../support/thin-home.js';
 import { pairCode, publicPairCode } from '../../src/pair-code.js';
 import { buildShortPairUri, shortLinkSite } from '../../src/pair-link.js';
-import { pairOutput } from '../../src/pair-output.js';
+import { ownerExpiry, pairOutput } from '../../src/pair-output.js';
 import { parsePairUri } from '../../src/pair-uri.js';
 import { readPairingFile } from '../../src/pairing.js';
 import { acquireHomeLock } from '../../src/protected-files.js';
@@ -53,7 +53,7 @@ function assertOwnerBlock(stdout, uri, code, expiry, noQr = false) {
   assert.ok(/^Pairing link\b.*:$/i.test(lines.shift()), 'the link label must follow the QR');
   assert.ok(lines.shift() === uri, 'the pairing link must follow its label');
   if (code) assert.ok(lines.shift() === 'Pairing code: ' + code, 'the code must follow the link');
-  assert.ok(lines.shift() === 'Link expires_at: ' + expiry, 'the expiry must end the owner block');
+  assert.ok(lines.shift() === 'Link expires: ' + ownerExpiry(expiry), 'the expiry must end the owner block');
   assert.equal(lines.shift(), '', 'the limits must follow the owner block');
   const tail = lines.join('\n');
   assert.ok(tail.startsWith(limitsNotice), 'the limits must start immediately after the owner block');
@@ -119,7 +119,7 @@ test('the v3 block has the four items in order and contains no t=, no c=, no pai
   const sizeLine = `The QR block is ${qrLines.length} lines of ${[...qrLines[0]].length} characters; paste it unchanged.`;
   const block = [instruction, '', sizeLine, '```text\n' + renderTerminalQr(doc.uri) + '```', '',
     'Pairing link (open on the iPhone with Syncky Health):', doc.uri,
-    'Pairing code (for the owner: show it in this chat, they pick it on the iPhone): ' + code, 'Link expires_at: ' + doc.expires_at, '', limitsNotice].join('\n');
+    'Pairing code (for the owner: show it in this chat, they pick it on the iPhone): ' + code, 'Link expires: ' + ownerExpiry(doc.expires_at), '', limitsNotice].join('\n');
   assert.ok(result.stdout === block, 'v3 owner block changed');
   assert.ok(!/[?&#][tc]=|pairing_token|single-use/.test(result.stdout), 'v3 output contains legacy pairing information');
   const shownAgain = await runCli(['--home', home, 'pair', '--show-qr', '--json'], { fetch: () => assert.fail('show-qr contacted the relay') });
@@ -162,6 +162,15 @@ test('production and three-character relay labels print 49- and 53-character lin
     assert.ok(block.every(line => [...line].length === 33));
     assert.ok(await decodeQr(textModules(block, { keepMargin: true }), 0) === printed, 'terminal QR decodes to a different link');
   }
+});
+
+test('the expiry reads as a date and time in UTC, never earlier than the real one, without the raw expires_at label', () => {
+  const uri = buildShortPairUri('syncky.app', 'A'.repeat(22));
+  const stdout = pairOutput({ uri, link_form: 'short', version: 3, code: 'Test code', expires_at: '2026-12-01T09:05:30.123Z' });
+  assert.ok(stdout.split('\n').includes('Link expires: 2026-12-01 09:05:30.123 UTC'), 'the printed expiry is unreadable or earlier than the real one');
+  const whole = pairOutput({ uri, link_form: 'short', version: 3, code: 'Test code', expires_at: '2026-12-01T09:05:30.000Z' });
+  assert.ok(whole.split('\n').includes('Link expires: 2026-12-01 09:05:30 UTC'), 'a zero fraction clutters the expiry');
+  assert.doesNotMatch(stdout, /^Link expires_at:/m);
 });
 
 test('short pairing output describes the fingerprint and what the app does with it', () => {
@@ -224,7 +233,7 @@ test('an occupied external PNG path preserves the file and still prints the pair
   assert.ok(stdout.includes('\n```text\n' + renderTerminalQr(doc.uri) + '```\n'), 'the terminal QR is printed');
   assert.ok(stdout.split('\n').includes(doc.uri), 'the pairing link is printed');
   assert.ok(stdout.split('\n').some(line => line.startsWith('Pairing code (') && line.endsWith(`: ${publicPairCode(hubId, pairingId, agentPublicKey).shown} ${answer}`)), 'the pairing code is printed');
-  assert.ok(stdout.includes(`\nLink expires_at: ${doc.expires_at}\n`), 'the expiry is printed');
+  assert.ok(stdout.includes(`\nLink expires: ${ownerExpiry(doc.expires_at)}\n`), 'the expiry is printed');
   assert.ok(/^QR PNG: not written\b/m.test(stdout), 'the PNG write failure is reported');
   assert.ok(waiters.length === 1 && waiters[0][0] === 'pair-waiter' && waiters[0][1] === pairingId, 'a waiter was started for the new pairing');
   assert.deepEqual(fs.readFileSync(path), original);

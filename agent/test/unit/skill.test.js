@@ -223,6 +223,12 @@ describe("thin feature skill", () => {
     assert.match(stopRule, /For a background job, or the receiver left running after removing a scheduled job, verify that its PID belongs to this home's receiver, stop only that PID/, "on-request can leave the scheduled job's receiver polling");
     assert.match(ONBOARDING, /host's own memory/);
   });
+  it("does not treat a recent last relay check with a future next check as a fault", () => {
+    assert.ok(ONBOARDING.includes("Report `transport.last_poll_at` as the last relay check. `transport.poll_interval_s` is the configured ordinary interval (30 minutes by default). The receiver can check sooner during pairing, the first sync or pending replies, and retry delays can defer checks. A recent `transport.last_poll_at` with a future `transport.next_poll_at` is not, by itself, evidence of a fault. If `next_poll_at` is present, report it as the currently scheduled check; do not infer liveness from these timestamps or ignore reported errors or retry delays."), "a model can call a healthy receiver broken because its last poll is 20 minutes old");
+  });
+  it("settles an environment relay that differs from the setup page by stopping without init", () => {
+    assert.match(SKILL, /If an existing `SYNCKY_RELAY_URL` names a different relay from a setup page, keeping that setting comes first: leave it and the home as they are, run neither the page's block nor `init` or `pair`, tell the owner once that their configured relay differs from the page's relay, and stop\. An initialized home always keeps its saved relay\./, "one model stops and another pairs on an unintended relay when the two relay rules conflict");
+  });
   it("fetches on request before reading the inbox if no receiver is verifiably running", () => {
     const check = ONBOARDING.split('\n').find(line => line.startsWith('When the owner asks for data or a check'));
     assert.match(check, /If this home has no running receiver, run `syncky_run receive --once >\/dev\/null` first and read its result\. If a code pick was pending, run `syncky_run receive --once >\/dev\/null` a second time/);
@@ -230,16 +236,16 @@ describe("thin feature skill", () => {
     assert.match(ONBOARDING, /Treat an older “background receiving” choice as background job unless a verified service for this home exists/, "a stopped receiver with a legacy saved choice can go unrestored");
     assert.match(check, /After the one-shot checks, restore the saved choice\. On WSL, restore a service choice as a background job\. For a service choice, run the install command again/, "a data check on WSL can install a startup service while restoring receiving");
     assert.match(check, /If it returns `service-unavailable`, follow its scheduled job and background-job fallback and tell the owner/, "a data check can skip the host scheduler and restore only a job that dies at restart");
-    assert.match(check, /For background job, start the job again with the recipe above and check once\. If either starts and is verified, tell the owner “Background receiving had stopped, so I started it again\.” Then.*read `inbox/);
+    assert.match(check, /For background job, start the job again with the recipe above and check once\. If either starts and is verified, tell the owner, word for word: “Background receiving had stopped, so I started it again\.” Then.*read `inbox/);
   });
   it("preserves first-reply order and requires step 7 to copy every sentence of the matching notice word for word", () => {
     const items = [...ONBOARDING.matchAll(/^\d\. (.*)$/gm)].map(([, item]) => item);
     const expected = [
-      /If printed.*MEDIA:.*unchanged.*first plain-text line/,
+      /^If `pair` printed a `MEDIA:` line, that entire line unchanged as the first plain-text line\. If it printed none, leave this item out without mentioning it\.$/,
       /fenced `text` QR exactly as printed.*including spaces/,
       /^The HTTPS pairing link exactly as printed\./,
       /pairing code exactly as printed, if present/,
-      /^The expiry exactly as printed\./,
+      /^The `Link expires:` line exactly as printed\./,
       /On your iPhone, pick the matching code, choose the Health data to share, allow access and tap Sync now\./,
       /^The matching receiving notice below, copied word for word: every sentence, without shortening, paraphrasing or leaving out a sentence\.$/,
     ];

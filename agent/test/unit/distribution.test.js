@@ -111,7 +111,7 @@ describe("carried distributions", () => {
     && /^https:\/\/[^\s]+\/pair#\S+$/m.test(run.stdout)
     && /^```text\n[^`]*[▀▄█][^`]*\n```$/m.test(run.stdout)
     && /^Pairing code(?: \(for the owner: show it in this chat, they pick it on the iPhone\))?: \d{3} \d{3} \d{3}$/m.test(run.stdout)
-    && /^Link expires_at: \d{4}-\d{2}-\d{2}T\S+$/m.test(run.stdout);
+    && /^Link expires: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d{3})? UTC$/m.test(run.stdout);
 
   it("contains only the promised trees, archives, release payload, MCPB and checksum inventory", () => {
     assert.deepEqual(readdirSync(dist).sort(), ["syncky-agent.mjs", "syncky-agent.mjs.sha256", "syncky-health.mcpb", "syncky-health.mcpb.sha256", "SHA256SUMS", "clawhub-light", "syncky-agent-clawhub-light.tar.gz", ...packages.flatMap(([tree, archive]) => [tree, archive])].sort());
@@ -354,7 +354,7 @@ describe("carried distributions", () => {
       const refused = await onboard(leaf, { ...local, SYNCKY_INVITE: "test-invite" });
       assert.equal(refused.code, 3);
       assert.ok(/invalid_token/.test(refused.stderr), "the recipe did not report why pairing stopped");
-      assert.ok(!/\/pair#|[▀▄█]|Pairing code:|Link expires_at:|\bpt_/.test(refused.stdout + refused.stderr),
+      assert.ok(!/\/pair#|[▀▄█]|Pairing code:|Link expires:|\bpt_/.test(refused.stdout + refused.stderr),
         "a refused pairing printed details for a reply");
       assert.deepEqual(relay.state.requests.map(({ route }) => route), ["register", "createPairing"]);
       assert.equal(existsSync(join(home, "pairing.json")), false);

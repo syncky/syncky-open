@@ -141,7 +141,7 @@ describe("public installation manifests", () => {
     assert.match(readFileSync(join(root, "skills/syncky/SKILL.md"), "utf8"), /^---\nname: syncky\ndescription: .{1,1024}\n/);
     const receiving = readFileSync(join(root, "README.md"), "utf8").split("\n").find(line => line.startsWith("- **Background process.**")) ?? "";
     assert.match(receiving, /Before showing you the pairing QR, the skill normally sets up or reuses a startup service\./, "the plugin README can imply a startup service needs an owner request or waits for a phone");
-    assert.match(receiving, /On WSL, or if the service cannot be set up or verified, it tries to start or reuse a background job\./, "the plugin README can promise startup receiving on WSL or after service setup fails");
+    assert.match(receiving, /On WSL, or if neither a startup service nor a scheduled job can be set up or verified, it tries to start or reuse a background job\./, "the plugin README can promise startup receiving on WSL or after service setup fails");
     assert.match(receiving, /You can ask your agent to turn the service off or to receive only on request\./, "the plugin README can omit either receiving opt-out");
   });
 

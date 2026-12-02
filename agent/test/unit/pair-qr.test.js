@@ -10,6 +10,7 @@ import { saveSecrets } from '../../src/secrets.js';
 import { createPairingService, readPairingFile } from '../../src/pairing.js';
 import { cleanupPairingQr, createHostQrImage, createPairingQrFiles, pairingQr, qrPng, qrSvg, renderTerminalQr } from '../../src/pair-qr.js';
 import { buildPairUri, parsePairUri } from '../../src/pair-uri.js';
+import { ownerExpiry } from '../../src/pair-output.js';
 import { createLogger } from '../../src/log.js';
 import { acquireHomeLock } from '../../src/protected-files.js';
 import { identity, keys } from '../support/thin-home.js';
@@ -170,7 +171,7 @@ test('pair and show-qr preserve URI, scope, code and deadline while creating and
   assert.ok(human.stdout.includes('\n\nPairing link (open on the iPhone with Syncky Health, single use):\n'));
   assert.ok(human.stdout.indexOf(started.qr_text) < human.stdout.indexOf(before.uri));
   assert.ok(human.stdout.indexOf(before.uri) < human.stdout.indexOf('Pairing code: ' + started.code));
-  const expiry = human.stdout.indexOf('\nLink expires_at: ' + started.expires_at + '\n');
+  const expiry = human.stdout.indexOf('\nLink expires: ' + ownerExpiry(started.expires_at) + '\n');
   const limits = human.stdout.indexOf('\nHosted default pairing-link lifetime:');
   assert.ok(expiry >= 0 && limits > expiry, 'the limits follow the expiry');
   for (const line of ['\nQR PNG: ' + png + '\n', '\nQR SVG: ' + svg + '\n']) {
@@ -180,7 +181,7 @@ test('pair and show-qr preserve URI, scope, code and deadline while creating and
   fs.unlinkSync(svg);
   const humanSvg = await f.cli(['pair', '--show-qr', '--qr-svg', '--no-qr']);
   assert.equal(humanSvg.code, 0);
-  const svgExpiry = humanSvg.stdout.indexOf('\nLink expires_at: ' + started.expires_at + '\n');
+  const svgExpiry = humanSvg.stdout.indexOf('\nLink expires: ' + ownerExpiry(started.expires_at) + '\n');
   assert.ok(svgExpiry >= 0 && humanSvg.stdout.indexOf('\nQR SVG: ' + svg + '\n') > svgExpiry);
   assert.doesNotMatch(human.stdout + humanSvg.stdout, /Private QR (?:PNG|SVG):/);
   const noQr = await f.cli(['pair', '--show-qr', '--no-qr', '--json']); assert.deepEqual(JSON.parse(noQr.stdout), { ...started, qr_svg: svg, qr_text: null });

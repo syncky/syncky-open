@@ -6,6 +6,13 @@ export { PAIRING_LIMITS_NOTICE };
 const limits = Object.freeze({ hosted_defaults: Object.freeze({ pairing_link_ttl_s: 600, unjoined_hub_ttl_s: 86400, poll_floor_s: POLL_INTERVAL_MIN_S }),
   pairing_link_deadline: 'expires_at', unjoined_hub_clock: 'registration', ...PAIRING_BYTE_LIMITS });
 
+export function ownerExpiry(expiresAt) {
+  const at = new Date(expiresAt);
+  if (Number.isNaN(at.getTime())) return String(expiresAt);
+  const iso = at.toISOString();
+  return iso.replace('.000Z', 'Z').replace('T', ' ').replace('Z', ' UTC');
+}
+
 export function qrBlockSize(qrText) {
   const lines = qrText.replace(/\n$/, '').split('\n');
   return { lines: lines.length, width: Math.max(...lines.map(line => [...line].length)) };
@@ -30,7 +37,7 @@ export function pairOutput(started, { json = false, noQr = false, media = false,
     + (noQr ? '' : '```text\n' + qrText + '```\n\n')
     + (publicPairing ? 'Pairing link (open on the iPhone with Syncky Health):\n' : 'Pairing link (open on the iPhone with Syncky Health, single use):\n') + started.uri + '\n'
     + (started.code ? (publicPairing ? 'Pairing code (for the owner: show it in this chat, they pick it on the iPhone): ' : 'Pairing code: ') + started.code + '\n' : '')
-    + 'Link expires_at: ' + started.expires_at + '\n\n'
+    + 'Link expires: ' + ownerExpiry(started.expires_at) + '\n\n'
     + PAIRING_LIMITS_NOTICE
     + (started.qr_png && !media ? 'QR PNG: ' + started.qr_png + '\n' : pngRequested && !started.qr_png ? 'QR PNG: not written (the file exists or the path cannot be written)\n' : '')
     + (started.qr_svg ? 'QR SVG: ' + started.qr_svg + '\n' : '')
