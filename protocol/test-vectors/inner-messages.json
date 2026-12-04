@@ -607,6 +607,50 @@
       "dropped": []
     },
     {
+      "name": "sync_ack_awaiting_user_kept",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"acks\":[{\"command_id\":\"c_1\",\"version\":1,\"status\":\"awaiting_user\"}]}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [
+          {
+            "command_id": "c_1",
+            "version": 1,
+            "status": "awaiting_user"
+          }
+        ],
+        "more": false
+      },
+      "dropped": []
+    },
+    {
+      "name": "sync_ack_awaiting_user_reason_dropped",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"acks\":[{\"command_id\":\"c_1\",\"version\":1,\"status\":\"awaiting_user\",\"reason\":\"type_not_in_scope\"},{\"command_id\":\"c_2\",\"version\":1,\"status\":\"applied\"}]}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [
+          {
+            "command_id": "c_2",
+            "version": 1,
+            "status": "applied"
+          }
+        ],
+        "more": false
+      },
+      "dropped": [
+        "/acks/0"
+      ]
+    },
+    {
       "name": "sync_ack_deleted_by_user_kept",
       "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"acks\":[{\"command_id\":\"c_1\",\"version\":2,\"status\":\"deleted_by_user\"}]}",
       "expect": "ok",

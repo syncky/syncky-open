@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { LocalStateError } from "./config.js";
 import { b64uDecode, isB64u } from "./encoding.js";
 import { EnvelopeError } from "./thin-transport.js";
-import { cipherEntries, createCipherFiles, readHomeState, STATE_FILE, updateHomeState, validateHomeState } from "./home-state.js";
+import { cipherEntries, createCipherFiles, readHomeState, updateHomeState, writeHomeState } from "./home-state.js";
 import { appendInboxLocked, admissionInboxSequence, createInboxAdmission, refreshInboxAdmission, iterateInbox, inboxMetadata, INBOX_SEEN_RETENTION_MS, INBOX_SEEN_CLOCK_SKEW_MS, INBOX_SEEN_MAX_IDS, INBOX_SEEN_PROTECTED_MS, INBOX_SEEN_MAX_RECENT_IDS } from "./inbox.js";
 import { isMemberId, isUuidV7, uuidv7, uuidv7Timestamp } from "./ids.js";
 import { isPairChoice } from "./pair-code.js";
@@ -55,7 +55,7 @@ export function createThinInbound({ home, transport, self, relay, fs, now = () =
           events.push({ seq: e.seq, member_id: e.member_id, status: "poison", code: "held_overflow" });
         }
         state.transport.events = events.slice(-100);
-        atomicPrivateWrite(join(home, STATE_FILE), JSON.stringify(validateHomeState(state)) + "\n", options);
+        writeHomeState(home, state, options);
         for (const entry of dropped) removePrivateFile(join(home, "held", `${entry.msg_id}.json`), options);
       }
       const removed = new Set(dropped.map(entry => entry.msg_id));
@@ -229,7 +229,7 @@ export function createThinInbound({ home, transport, self, relay, fs, now = () =
           atomicPrivateWrite(join(home, "outbox", `${entry.msg_id}.json`), JSON.stringify(entry) + "\n", options);
         }
         delete current.members[member.member_id].confirmation;
-        atomicPrivateWrite(join(home, STATE_FILE), JSON.stringify(validateHomeState(current)) + "\n", options);
+        writeHomeState(home, current, options);
       }, options), context);
     }
   }
@@ -258,7 +258,7 @@ export function createThinInbound({ home, transport, self, relay, fs, now = () =
           atomicPrivateWrite(join(home, "outbox", `${entry.msg_id}.json`), JSON.stringify(entry) + "\n", options);
         }
         current.members[member.member_id].agent_info_version = version;
-        atomicPrivateWrite(join(home, STATE_FILE), JSON.stringify(validateHomeState(current)) + "\n", options);
+        writeHomeState(home, current, options);
       }, options), context);
     }
   }

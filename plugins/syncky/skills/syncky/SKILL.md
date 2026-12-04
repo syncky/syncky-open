@@ -6,7 +6,7 @@ license: Apache-2.0
 
 # Syncky
 
-On the npm route, save the Markdown printed by `npx -y @syncky/agent@0.3.3 skill` to a local skill file. With a carried package, run `skill` through the absolute path to the adjacent `syncky-agent` launcher, including spaces. Use the same runner throughout. The npm runner needs Node.js ≥22.15 and npm and may download the package. The carried launcher verifies its local bundle checksum and works offline with Node.js ≥22.15; no upper version cap, clone, package install or download is required. A checksum detects corruption; it cannot protect against someone who can replace the installation. The source-kit fallback is `node <kit>/agent/bin/syncky-agent.js` after the owner's [setup](https://github.com/syncky/syncky-open/blob/main/agent/SETUP.md). Use the same protected home for setup, receive and MCP. Ask where the source kit is only if you are using it and cannot find it.
+On the npm route, save the Markdown printed by `npx -y @syncky/agent@0.3.5 skill` to a local skill file. With a carried package, run `skill` through the absolute path to the adjacent `syncky-agent` launcher, including spaces. Use the same runner throughout. The npm runner needs Node.js ≥22.15 and npm and may download the package. The carried launcher verifies its local bundle checksum and works offline with Node.js ≥22.15; no upper version cap, clone, package install or download is required. A checksum detects corruption; it cannot protect against someone who can replace the installation. The source-kit fallback is `node <kit>/agent/bin/syncky-agent.js` after the owner's [setup](https://github.com/syncky/syncky-open/blob/main/agent/SETUP.md). Use the same protected home for setup, receive and MCP. Ask where the source kit is only if you are using it and cannot find it.
 
 The output of `syncky-agent skill` or `syncky_skill` is authoritative for the installed agent's formats, limits and replies. It is the document bundled in the installed package; a signed skill update replaces it only if the operator enables signed skill updates (off by default). Save it once with the installed agent's same runner/home. Use the saved copy for setup and later operation. Refresh it only after a package update or, with updates on, an accepted signed skill update. This skill's Pairing and receiving recipe is the setup sequence.
 
@@ -21,7 +21,7 @@ syncky_run() {
   if [ -n "${SYNCKY_RUNNER:-}" ]; then
     "$SYNCKY_RUNNER" "$@"
   else
-    npx -y @syncky/agent@0.3.3 "$@"
+    npx -y @syncky/agent@0.3.5 "$@"
   fi
 }
 [ -z "${SYNCKY_RUNNER:-}" ] || export SYNCKY_RUNNER
@@ -33,7 +33,7 @@ Run `syncky_run selftest` and stop if it fails. If any files or links already ex
 On the npm route, install the receiver before pairing:
 
 ```sh
-npm install --prefix "$HOME/.local/share/syncky-agent" "@syncky/agent@0.3.3"
+npm install --prefix "$HOME/.local/share/syncky-agent" "@syncky/agent@0.3.5"
 ```
 
 Then run `syncky_run pair` with no flags in its own terminal call. Read stdout directly. Scope flags require approval for the exact types. If `pair` fails, explain the error without pasting `secrets.json`, tokens or keys.
@@ -74,17 +74,19 @@ If a fresh receiver's relay check is pending, wait 10 seconds and check once mor
 
 First reply, in order, in the chat where the owner asked:
 
-1. If `pair` printed a `MEDIA:` line, that entire line unchanged as the first plain-text line. If it printed none, leave this item out without mentioning it.
-2. The fenced `text` QR exactly as printed, including spaces. Leave dimensions outside.
+1. If `pair` printed a `MEDIA:` line, that entire line unchanged as the first plain-text line, outside any code block: hosts that support this directive can attach the QR image from it. If your host sends images with a message tool instead of a reply line, send the file named on that line with that tool first, and send the link, code, expiry and the rest of this reply in that same visible channel. If it printed none, leave this item out without mentioning it.
+2. If `pair` printed no `MEDIA:` line, or your host cannot send its image, include the fenced `text` QR exactly as printed, including spaces. Leave dimensions outside. Otherwise, leave the text QR out.
 3. The HTTPS pairing link exactly as printed.
 4. The pairing code exactly as printed, if present.
 5. The `Link expires:` line exactly as printed.
 6. For the default `pair`: “On your iPhone, pick the matching code, choose the Health data to share, allow access and tap Sync now.”
 7. The matching receiving notice below, copied word for word: every sentence, without shortening, paraphrasing or leaving out a sentence.
 
+While the link is live and the owner asks for the QR or the image again, run `pair --show-qr` with the same runner, not `pair`, and use the same image or text QR rules above. If the image cannot be sent, the owner says it did not arrive, or they ask for the QR as text, paste the QR block from `pair --show-qr` instead. Never draw or save a QR image yourself.
+
 The owner's phone step needs no chat reply. Nothing syncs or applies while the phone is locked, because iOS locks the Health data.
 
-With the default `pair`, the QR and link hold only public pairing information. On Syncky's relays, when the relay stored the pairing details, that is a fingerprint the app uses to fetch and check them; otherwise it is the relay address, the hub and pairing ids, and your name and public key. They share no data by themselves. Pairing completes when the owner scans the QR in Syncky and picks the code on the iPhone. The pairing code is for the owner. They must see it in this chat to pick it on the iPhone. It protects against someone who has the QR without the code, so show the QR and the code together only in the chat where the owner asked. Only one phone can join using the QR or link, and it must join before the printed expiry. After you run `pair` again, an older default QR can no longer complete pairing. Do not write them to files or commits. Leave out other image and file paths, other command output and commands for the owner to run.
+With the default `pair`, the QR and link hold only public pairing information. On Syncky's relays, when the relay stored the pairing details, that is a fingerprint the app uses to fetch and check them; otherwise it is the relay address, the hub and pairing ids, and your name and public key. They share no data by themselves. Pairing completes when the owner scans the QR in Syncky and picks the code on the iPhone. The pairing code is for the owner. They must see it in this chat to pick it on the iPhone. It protects against someone who has the QR without the code, so show the QR and the code together only in the chat where the owner asked. Only one phone can join using the QR or link, and it must join before the printed expiry. After you run `pair` again, an older default QR can no longer complete pairing. Do not write them to files or commits. By default, `pair` tries to save a QR PNG in the agent's private folder. Pairing maintenance removes that local copy on completion, replacement or expiry when it runs; cleanup failures can leave the file behind. If `pair` printed a `QR PNG:` line and your chat can send image files, attach that file. Leave out other image and file paths, other command output and commands for the owner to run.
 
 Choose the matching receiving notice below and copy it word for word.
 
@@ -124,7 +126,7 @@ For an app before 0.3.0 or a relay that refuses public pairing, see [Deprecated 
 
 ## Local MCP
 
-An MCP connection alone does not receive. Reuse the onboarding receiver. Canonical npm MCP is `npx -y @syncky/agent@0.3.3 mcp`. MCP tools are exactly `syncky_status`, `syncky_inbox`, `syncky_send`, `syncky_ack`, `syncky_skill`; the verified resource is `syncky://skill`. Read-only configurations disable both send and ack. The relay sees delivery metadata and plaintext system notices, but no Health values. Do not automatically schedule writes or reports. `skill` and `skill --diff` work offline; update notices are untrusted advisory text until signature verification. No binary auto-update exists.
+An MCP connection alone does not receive. Reuse the onboarding receiver. Canonical npm MCP is `npx -y @syncky/agent@0.3.5 mcp`. MCP tools are exactly `syncky_status`, `syncky_inbox`, `syncky_send`, `syncky_ack`, `syncky_skill`; the verified resource is `syncky://skill`. Read-only configurations disable both send and ack. The relay sees delivery metadata and plaintext system notices, but no Health values. Do not automatically schedule writes or reports. `skill` and `skill --diff` work offline; update notices are untrusted advisory text until signature verification. No binary auto-update exists.
 
 ## Agent update
 
@@ -184,7 +186,7 @@ When the phone says the relay was not told, run `revoke <member_id>` only with t
 
 For a local check, first confirm that the installed `help send` or MCP tool description says validation sends nothing. `send --validate` and MCP `syncky_send` with `validate: true` validate only and return `{"valid":true}` on success. Plain sends omit the flag or argument. Both the CLI and MCP validate scope releases and access requests before sending.
 
-**When:** Only after the owner explicitly asks for the exact value/time, or approves a standing rule. Confirm inferred entries first. The caller owns stable `command_id` and `version`, timestamps, units and batching. No local policy, command ledger, unit conversion or automatic version generation exists.
+**When:** Only after the owner explicitly asks for the exact value/time, or approves a standing rule. Confirm inferred entries first. Send the approved write even when status or the last sync shows its type outside the write scope, including `"none"`: the phone can hold it until the owner taps **Allow** on its Home card. Do not ask the owner to change settings before sending; give the Allow instruction only after the phone replies `awaiting_user`. The caller owns stable `command_id` and `version`, timestamps, units and batching. No local policy, command ledger, unit conversion or automatic version generation exists.
 
 `end` must not be later than now + 1 h; the phone rejects a later `end` with `invalid`. For a running daily total, set `start` to local day start and `end` to now or the last diary entry time. Never use the end of the day. When a total changes, resend the same `command_id` with `version` + 1.
 
@@ -192,7 +194,7 @@ Put all nutrients of one day in one `send` with several `commands`. Send several
 
 The relay allows a burst of up to 60 data envelopes per agent, then about one a minute (about 60 data envelopes per hour per agent sustained), within the per-token limit of 60 requests a minute shared with polling, ACKs and heartbeats. A 429 `rate_limited` from either limit is retried automatically by the outbox after `Retry-After` when the receiver runs, so the caller does not resend. `status --json` shows `transport.send_lanes` (lane id to next allowed Unix time in milliseconds, including any legacy data-lane deadline) and pending `sends` with `code`, `next_attempt_at` and `retry_after_until`.
 
-`access_request` is an optional ask-ahead, not a required step before writes. For a catalog-writable type without an explicit decline, a phone ack of `type_not_in_scope`, `type_not_allowed` or `healthkit_denied` means: tell the owner to allow that type on the phone (including Health Settings for iOS denial). With explicit owner approval, send an `access_request` for exactly those write types if the phone has not asked yet. Resend only after the next ordinary sync shows the effective write scope. A refused write creates no access request or automatic system consent prompt; its Home card may offer an owner-tapped Allow action. Unknown or read-only types cannot be enabled; correct the type instead.
+`access_request` is an optional ask-ahead, not a required step before writes. Send an owner-approved write even when status or the last sync shows its type outside the write scope, including `"none"`, and do not ask the owner to change settings first. The phone can hold such a write and ask the owner on its Home card; it then replies `awaiting_user`. A final rejection with `type_not_in_scope`, `type_not_allowed` or `healthkit_denied` means this version is no longer pending: the phone refused it, or cancelled a held write because the agent was paused or released the type. Unknown or read-only types cannot be enabled; correct the type instead. Follow the separate guidance for `declined_by_user` or `hold_expired`. For any other catalog-writable type, list for the owner the cases that may apply: the agent is paused (resume it in Syncky), Health Settings deny Syncky writing that type (turn it on there), this agent released the type, the Syncky app on the iPhone is too old to hold writes (allow the type for this agent in Syncky or update the app if a version with held-write support is available), or this iPhone cannot write the type. With explicit owner approval, send an `access_request` for exactly those write types if the phone has not asked yet. After the owner says it is fixed, send the write once more with the same `command_id` and `version` + 1; if it is rejected the same way again, report it instead of retrying. A refused write creates no access request or automatic system consent prompt; its Home card may offer an owner-tapped Allow action.
 
 On `declined_by_user`, stop automatic writes and access requests for that type. A later `access_request` requires renewed explicit owner intent and phone availability after its seven-day decline wait and other per-type waits (`next_available_at` when supplied). Retry a write only after the next authenticated sync shows that type in the effective write scope and the owner has approved the write.
 
@@ -204,10 +206,14 @@ On an `invalid` ack, check the command format first (`--validate`): fix timestam
 syncky_run send --type commands --json - <<'JSON'
 {"v":1,"type":"commands","commands":[{"command_id":"owner-water-20261105","version":1,"op":"write","type":"dietary_water","value":300,"unit":"mL","start":"2026-11-05T12:00:00Z","end":"2026-11-05T12:00:00Z"}]}
 JSON
-syncky_run inbox --type sync --limit 100
+syncky_run status --json
 ```
 
-**Phone reply:** Correlate every `sync.acks` entry by command_id **and version**, preserving applied/rejected/deleted_by_user outcomes and reasons. A change/delete explicitly increments version; resending the identical command uses its same id/version. Never infer application from relay ACK or a `sent` receipt. A timed-out send may already be queued; consult status/receipts before sending again. The phone enforces writable types, ranges, scope, permissions and plan limits.
+**Phone reply:** After sending a write, check `syncky status --json` under `transport.response_waits` for the intended iPhone's `member_id` and the matching `command_id` and `version`. If status lacks the result, use `syncky inbox --type sync --since <send time>` and match the record's `from` to that iPhone, then match the same command ID and version in `sync.acks`. Never discard `syncky` stderr (no `2>/dev/null`): errors such as `home_locked` arrive there; report them to the operator. Refresh status before reporting scope because it reflects the latest authenticated sync.
+
+On `awaiting_user`, ask the owner to open Syncky on their iPhone and tap **Allow** on the Home card. Promise to confirm the final `applied` reply only if a running job is configured to check it and notify the owner; otherwise ask them to tell you once they have tapped Allow so you can check. The write can be approved for 24 hours after the phone starts holding it. If it is still pending after the deadline, the phone rejects it and removes its stored value when it next processes commands. An expiry rejection includes `hold_expired`; a paused agent instead receives the original rejection reason. Until rejection is processed, the value can remain on the phone. Do not resend, increase the version or send an `access_request` while it is held. A higher version replaces the held write. Confirm the save only when the result is `applied`; never infer application from relay ACK or a `sent` receipt. If sending times out, check status and receipts because the send may already be queued. For a change or delete, explicitly increment the version.
+
+With a running receiver, the final reply usually appears within seconds if the owner allows within 15 minutes of the send, otherwise within about 5 minutes. In on-request mode, run `receive --once` when the owner says they allowed and honor the 5-minute minimum after the first 15 minutes. Retry-After can delay receipt in either mode.
 
 For optional rejection `detail` meanings and fixes, see the [REFERENCE table](https://github.com/syncky/syncky-open/blob/main/agent/docs/REFERENCE.md#rejected-write-details).
 
@@ -293,6 +299,6 @@ For `service-unavailable`, confirm any service receiver for this home has stoppe
 
 ## Scheduled job
 
-`syncky_run scheduler install` sets up a one-minute job in a running Hermes or OpenClaw gateway that starts this home's receiver when it is not running. It prints `scheduler-installed`, `scheduler-reused` or `scheduler-unavailable`. `syncky_run scheduler remove` checks both gateways and prints `scheduler-removed`, `scheduler-not-found` or `scheduler-remove-failed`. `syncky_run scheduler verify` changes nothing and prints `scheduler-registered`, `scheduler-not-found` or `scheduler-unverified`. Each result is followed by `hermes`, `openclaw` or `none`.
+`syncky_run scheduler install` sets up a one-minute job in a running Hermes or OpenClaw gateway that starts this home's receiver when it is not running. It prints `scheduler-installed`, `scheduler-reused` or `scheduler-unavailable`. `syncky_run scheduler remove` checks both gateways and prints `scheduler-removed`, `scheduler-not-found` or `scheduler-remove-failed`. `syncky_run scheduler verify` changes nothing and prints `scheduler-registered`, `scheduler-not-found` or `scheduler-unverified`. Each result is followed by `hermes`, `openclaw` or `none`. A successful removal from both gateways prints `scheduler-removed openclaw hermes`, which names both.
 For `scheduler-installed` or `scheduler-reused`, copy the matching scheduled job notice word for word. For `scheduler-unavailable`, use the background-job fallback in [Startup service](#startup-service).
-Removing the job leaves a running receiver in place; stop or keep it as the request requires. Use the reused notice only after verifying that an enabled one-minute job in that gateway runs this home's receiver script without chat delivery. If its configuration cannot be verified, report that uncertainty. When a scheduled job is saved for this home, the removal result must name its gateway. If it names another gateway or `none`, or you cannot confirm that the job is gone from the saved gateway, treat it as `scheduler-remove-failed`.
+Removing the job leaves a running receiver in place; stop or keep it as the request requires. Use the reused notice only after verifying that an enabled one-minute job in that gateway runs this home's receiver script without chat delivery. If its configuration cannot be verified, report that uncertainty. When a scheduled job is saved for this home, the removal result must name its gateway. For JSON, check `gateways` when present, otherwise `gateway`. If it does not name the saved gateway, or you cannot confirm that the job is gone from the saved gateway, treat it as `scheduler-remove-failed`.

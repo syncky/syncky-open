@@ -1,6 +1,6 @@
 import catalog from "./write-catalog.json" with { type: "json" };
 import { random, digest, mac, equal } from "./crypto.js";
-import { fail, page, pagePolicy, escaped, input, method, parameters, session, mutation, redirectAllowed, adminConfigured } from "./security.js";
+import { fail, page, pagePolicy, escaped, input, method, parameters, session, mutation, redirectAllowed, adminConfigured, canonicalResource } from "./security.js";
 import { loginPage, maxConsentReturn } from "./admin.js";
 
 export const purpose = "answer your personal health and fitness questions";
@@ -23,18 +23,19 @@ function validated(params, store, origin) {
   const client = typeof params.client_id === "string" && store.sql.all("SELECT * FROM clients WHERE id = ?", params.client_id)[0];
   if (!client || !JSON.parse(client.redirects_json).includes(params.redirect_uri) || !redirectAllowed(store, params.redirect_uri)) fail(400, "invalid_redirect_uri");
   if (params.response_type !== "code") fail(400, "unsupported_response_type");
-  if (params.resource !== origin + "/mcp") fail(400, "invalid_target");
+  if (canonicalResource(params.resource) !== origin + "/mcp") fail(400, "invalid_target");
   if (params.code_challenge_method !== "S256" || typeof params.code_challenge !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(params.code_challenge)) fail(400, "invalid_request");
   if (params.state !== undefined && (typeof params.state !== "string" || params.state.length > 1024)) fail(400, "invalid_request");
   const selected = params.scope === undefined ? readScopes(store) : scopes(params.scope, store);
   return { client, selected };
 }
 
-const redirect = (params, response) => {
+const redirect = (params, response, origin) => {
   const url = new URL(params.redirect_uri);
-  for (const key of ["code", "error", "state"]) url.searchParams.delete(key);
+  for (const key of ["code", "error", "state", "iss"]) url.searchParams.delete(key);
   for (const [key, value] of Object.entries(response)) url.searchParams.set(key, value);
   if (params.state !== undefined) url.searchParams.set("state", params.state);
+  url.searchParams.set("iss", origin);
   return new Response(null, { status: 303, headers: { Location: url.href, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
 };
 
@@ -87,9 +88,9 @@ export async function consent(request, deps, origin) {
     const revision = store.sql.all("SELECT COALESCE(MAX(revision), 0) + 1 AS n FROM grants WHERE client_id = ?", params.client_id)[0].n;
     for (const previous of store.sql.all("SELECT id FROM grants WHERE client_id = ? AND redirect_uri = ? AND revoked_at IS NULL", params.client_id, params.redirect_uri)) store.revokeGrant(previous.id, now());
     store.sql.run("INSERT INTO grants(id, client_id, redirect_uri, read_types_json, write_types_json, purpose, revision, consented, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)", id, params.client_id, params.redirect_uri, JSON.stringify(read), JSON.stringify(write), purpose, revision, now());
-    store.sql.run("INSERT INTO auth_codes(code_hash, client_id, redirect_uri, resource, issuer, grant_id, challenge, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", codeHash, params.client_id, params.redirect_uri, params.resource, origin, id, params.code_challenge, now() + 60);
+    store.sql.run("INSERT INTO auth_codes(code_hash, client_id, redirect_uri, resource, issuer, grant_id, challenge, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", codeHash, params.client_id, params.redirect_uri, origin + "/mcp", origin, id, params.code_challenge, now() + 60);
     store.sql.run("DELETE FROM consent_requests WHERE state_hash = ?", stateHash);
     return { params, denied: false };
   });
-  return redirect(result.params, result.denied ? { error: "access_denied" } : { code });
+  return redirect(result.params, result.denied ? { error: "access_denied" } : { code }, origin);
 }

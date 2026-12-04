@@ -1,13 +1,19 @@
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { activateResponseWaits, completeResponseWaits, hasResponseWait, maintainResponseWaits, RESPONSE_WAIT_MS, responseWaitKey, responseWaitUntil, responseWaitView, validResponseCorrelation } from '../../src/response-waits.js';
-import { createCipherFiles, newHomeState, readHomeState, validateHomeState } from '../../src/home-state.js';
+import Ajv from 'ajv/dist/2020.js';
+import { activateResponseWaits, completeResponseWaits, hasResponseWait, latestCommandWaitStart, maintainResponseWaits, RESPONSE_WAIT_MS, responseWaitKey, responseWaitUntil, responseWaitView, validResponseCorrelation } from '../../src/response-waits.js';
+import { createCipherFiles, newHomeState, readHomeState, updateHomeState, validateHomeState } from '../../src/home-state.js';
 import { createInbox } from '../../src/inbox.js';
+import { localStatus } from '../../src/runtime.js';
+import { validateHomeState as validateHomeState033 } from '../fixtures/agent-0.3.3/home-state.js';
 import { setup, identity, keys, now, messageId } from '../support/thin-transport.js';
 
 const correlation = () => ({ kind: 'command', member_id: 'm_dev_1', public_key: keys.dev1.pk, command_id: 'one', version: 1,
   opened_at: now().getTime(), expires_at: null, inbox_after: 10 });
-const acknowledgement = () => ({ v: 1, type: 'sync', acks: [{ command_id: 'one', version: 1, status: 'applied' }] });
+const acknowledgement = (status = 'applied', version = 1) => ({ v: 1, type: 'sync', acks: [{ command_id: 'one', version, status }] });
+const receiveAck = (s, at, status, version) => completeResponseWaits(s, keys.dev1.member_id, keys.dev1.pk, acknowledgement(status, version), at);
 function state() {
   const s = newHomeState(identity);
   s.members.m_dev_1 = { member_id: 'm_dev_1', role: 'device', state: 'confirmed', public_key: keys.dev1.pk };
@@ -54,6 +60,157 @@ test('only sent and unanswered replies extend the receiver window', () => {
   assert.equal(responseWaitUntil(s), at + RESPONSE_WAIT_MS);
   maintainResponseWaits(s, at + RESPONSE_WAIT_MS);
   assert.equal(responseWaitUntil(s), 0);
+});
+
+test('awaiting_user keeps the wait for 24 h', () => {
+  const s = state(), openedAt = now().getTime(), at = openedAt + 1000, key = responseWaitKey(correlation());
+  const expiry = at + 86400000 + 600000;
+  for (const fields of [{ reason: 'type_not_in_scope' }, { detail: 'hold_expired' }]) {
+    const inner = acknowledgement('awaiting_user');
+    Object.assign(inner.acks[0], fields);
+    completeResponseWaits(s, keys.dev1.member_id, keys.dev1.pk, inner, at);
+    assert.equal(responseWaitView(s.transport.response_waits[key], at).state, 'sent');
+  }
+  receiveAck(s, at, 'awaiting_user');
+  assert.equal(responseWaitView(s.transport.response_waits[key], at).state, 'awaiting_user');
+  assert.equal(s.transport.response_waits[key].expires_at, expiry);
+  assert.equal(responseWaitUntil(s), openedAt + RESPONSE_WAIT_MS);
+  assert.equal(latestCommandWaitStart(s, at), openedAt);
+  assert.equal(latestCommandWaitStart(s, openedAt + RESPONSE_WAIT_MS), -1);
+  assert.equal(hasResponseWait(s, expiry - 1), true);
+  receiveAck(s, expiry - 1, 'awaiting_user');
+  assert.equal(s.transport.response_waits[key].expires_at, expiry);
+  maintainResponseWaits(s, expiry);
+  receiveAck(s, expiry + 1, 'awaiting_user');
+  assert.equal(s.transport.response_waits[key], undefined);
+  validateHomeState(s);
+});
+
+test('status shows awaiting_user then applied outcome for the command', t => {
+  const { home } = setup(t), sentAt = now().getTime(), appliedAt = sentAt + RESPONSE_WAIT_MS + 300000;
+  const status = at => localStatus(home, { status: () => ({}) }, at).transport.response_waits;
+  updateHomeState(home, s => activateResponseWaits(s, [{ state: 'sent', sent_at: now().toISOString(), response_waits: [correlation()] }], sentAt));
+  updateHomeState(home, s => receiveAck(s, sentAt + 1000, 'awaiting_user'));
+  const [awaiting] = status(appliedAt);
+  assert.equal(awaiting.command_id, 'one');
+  assert.equal(awaiting.version, 1);
+  assert.equal(awaiting.state, 'awaiting_user');
+  assert.equal(awaiting.outcome, undefined);
+
+  updateHomeState(home, s => receiveAck(s, appliedAt, 'applied'));
+  const [completed] = status(appliedAt + RESPONSE_WAIT_MS - 1);
+  assert.equal(completed.command_id, awaiting.command_id);
+  assert.equal(completed.version, awaiting.version);
+  assert.equal(completed.completed_at, appliedAt);
+  assert.deepEqual(completed.outcome, { status: 'applied' });
+  assert.equal(hasResponseWait(readHomeState(home), appliedAt), false);
+  assert.deepEqual(status(appliedAt + RESPONSE_WAIT_MS), []);
+});
+
+test('rejected outcome carries reason and detail codes', t => {
+  const { home } = setup(t), sentAt = now().getTime(), rejectedAt = sentAt + 1000;
+  const status = at => localStatus(home, { status: () => ({}) }, at).transport.response_waits;
+  const inner = acknowledgement('rejected');
+  Object.assign(inner.acks[0], { reason: 'type_not_in_scope', detail: 'declined_by_user', value: 1 });
+  updateHomeState(home, s => {
+    activateResponseWaits(s, [{ state: 'sent', sent_at: now().toISOString(), response_waits: [correlation()] }], sentAt);
+    completeResponseWaits(s, keys.dev1.member_id, keys.dev1.pk, inner, rejectedAt);
+  });
+  assert.deepEqual(status(sentAt + RESPONSE_WAIT_MS - 1)[0].outcome,
+    { status: 'rejected', reason: 'type_not_in_scope', detail: 'declined_by_user' });
+  assert.deepEqual(status(sentAt + RESPONSE_WAIT_MS), []);
+});
+
+test('late first awaiting_user reopens the wait after restart', t => {
+  const { home } = setup(t), sentAt = now().getTime(), at = sentAt + RESPONSE_WAIT_MS + 300000;
+  const key = responseWaitKey(correlation()), entries = [{ state: 'sent', sent_at: now().toISOString(), response_waits: [correlation()] }];
+  updateHomeState(home, s => {
+    activateResponseWaits(s, entries, sentAt);
+    maintainResponseWaits(s, at);
+  });
+  assert.equal(hasResponseWait(readHomeState(home), at), false);
+  updateHomeState(home, s => receiveAck(s, at, 'awaiting_user'));
+  const restarted = readHomeState(home);
+  assert.equal(responseWaitView(restarted.transport.response_waits[key], at).state, 'awaiting_user');
+  assert.equal(restarted.transport.response_waits[key].opened_at, sentAt);
+  assert.equal(restarted.transport.response_waits[key].expires_at, at + 86400000 + 600000);
+  receiveAck(restarted, at + 1000, 'applied');
+  activateResponseWaits(restarted, entries, at + 2000);
+  receiveAck(restarted, at + 3000, 'awaiting_user');
+  assert.equal(hasResponseWait(restarted, at + 3000), false);
+});
+
+test('0.3.3 loads homes with held and completed command waits', t => {
+  const { home } = setup(t), sentAt = now().getTime(), key = responseWaitKey(correlation());
+  const activate = s => activateResponseWaits(s, [{ state: 'sent', sent_at: now().toISOString(), response_waits: [correlation()] }], sentAt);
+  const readLegacy = () => validateHomeState033(JSON.parse(readFileSync(join(home, 'state.json'), 'utf8'))).transport;
+  updateHomeState(home, s => {
+    activate(s);
+    receiveAck(s, sentAt + 1000, 'applied');
+  });
+  assert.equal(readLegacy().response_waits[key].completed_at, sentAt + 1000);
+  assert.equal(readLegacy().command_wait_deadlines[key].completed_at, undefined);
+  assert.deepEqual(readHomeState(home).transport.response_waits[key].outcome, { status: 'applied' });
+
+  const held = { ...correlation(), version: 2 }, heldKey = responseWaitKey(held);
+  updateHomeState(home, s => {
+    activateResponseWaits(s, [{ state: 'sent', sent_at: now().toISOString(), response_waits: [held] }], sentAt);
+    receiveAck(s, sentAt + 2000, 'awaiting_user', 2);
+  });
+  const legacy = readLegacy();
+  assert.equal(legacy.response_waits[heldKey].state, 'sent');
+  assert.equal(legacy.response_waits[heldKey].expires_at, sentAt + RESPONSE_WAIT_MS);
+  assert.equal(legacy.command_wait_deadlines[heldKey].expires_at, sentAt + RESPONSE_WAIT_MS);
+  const restored = readHomeState(home).transport;
+  assert.equal(restored.response_waits[heldKey].state, 'awaiting_user');
+  assert.equal(restored.command_wait_deadlines[heldKey].awaiting_user_at, sentAt + 2000);
+
+  const appliedAt = sentAt + RESPONSE_WAIT_MS + 1000;
+  updateHomeState(home, s => receiveAck(s, appliedAt, 'applied', 2));
+  assert.equal(readLegacy().response_waits[heldKey].completed_at, appliedAt);
+  assert.deepEqual(readHomeState(home).transport.response_waits[heldKey].outcome, { status: 'applied' });
+});
+
+test('newer version closes the older wait', () => {
+  const at = now().getTime(), key = responseWaitKey(correlation());
+  const original = { state: 'sent', sent_at: now().toISOString(), response_waits: [correlation()] };
+  const newer = { state: 'sent', sent_at: new Date(at + 2000).toISOString(), response_waits: [{ ...correlation(), version: 2 }] };
+  const sent = state();
+  receiveAck(sent, at + 1000, 'awaiting_user');
+  activateResponseWaits(sent, [newer], at + 2000);
+  activateResponseWaits(sent, [original, newer], at + 3000);
+  receiveAck(sent, at + 3000, 'awaiting_user');
+  assert.deepEqual(Object.values(sent.transport.response_waits).map(w => [w.version, w.state]), [[2, 'sent']]);
+
+  const acknowledged = state();
+  receiveAck(acknowledged, at + 1000, 'awaiting_user');
+  receiveAck(acknowledged, at + 2000, 'applied', 2);
+  activateResponseWaits(acknowledged, [original], at + 3000);
+  receiveAck(acknowledged, at + 3000, 'awaiting_user');
+  assert.equal(acknowledged.transport.response_waits[key], undefined);
+  assert.equal(hasResponseWait(acknowledged, at + 3000), false);
+});
+
+test('a 0.3.3 ack schema leaves the wait open on awaiting_user and completes on applied', () => {
+  const fixture = new URL('../../../e2e/test/fixtures/agent-0.3.3/inner-sync.schema.json', import.meta.url);
+  const ajv = new Ajv({ strict: false, validateFormats: false });
+  const released = existsSync(fixture) ? JSON.parse(readFileSync(fixture, 'utf8')) : {
+    $defs: { ack: { type: 'object', required: ['status'], properties: { status: { enum: ['applied', 'rejected', 'deleted_by_user'] } } } },
+  };
+  const validReleasedAck = ajv.compile({ ...released, $ref: '#/$defs/ack' });
+  const s = state(), at = now().getTime(), key = responseWaitKey(correlation());
+  const receive = (status, receivedAt) => {
+    const inner = acknowledgement(status);
+    const acks = inner.acks.filter(validReleasedAck);
+    assert.equal(acks.length, status === 'applied' ? 1 : 0);
+    completeResponseWaits(s, keys.dev1.member_id, keys.dev1.pk, { ...inner, acks }, receivedAt);
+  };
+  receive('awaiting_user', at + 1000);
+  assert.equal(s.transport.response_waits[key].state, 'sent');
+  assert.equal(s.transport.response_waits[key].expires_at, at + RESPONSE_WAIT_MS);
+  assert.equal(hasResponseWait(s, at + 1000), true);
+  receive('applied', at + 2000);
+  assert.equal(hasResponseWait(s, at + 2000), false);
 });
 
 test('outbox admission captures the inbox boundary under its existing lock and retries preserve it', t => {

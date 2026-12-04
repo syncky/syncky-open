@@ -55,6 +55,28 @@ test("only a clean exit with one known result line counts, and a child holding t
   assert.deepEqual(await runServiceScript("service", "install", { env: {}, script: "/bin/sleep 5", timeoutMs: 200 }), { result: "service-unavailable", supervisor: "none" });
 });
 
+test("the result parser accepts two targets only for scheduler removal in gateway order", async () => {
+  const parse = (kind, mode, line) => runServiceScript(kind, mode, { env: {}, script: `printf '%s\\n' '${line}'` });
+  assert.deepEqual(await parse("scheduler", "remove", "scheduler-removed openclaw hermes"), {
+    result: "scheduler-removed", gateway: "openclaw", gateways: ["openclaw", "hermes"],
+  }, "removal from both gateways must keep the primary gateway and name both gateways");
+  assert.deepEqual(await parse("scheduler", "remove", "scheduler-removed hermes"), {
+    result: "scheduler-removed", gateway: "hermes",
+  }, "removal from one gateway must keep its existing result shape");
+  const rejected = [
+    ["scheduler", "remove", "scheduler-removed hermes openclaw", { result: "scheduler-remove-failed", gateway: "none" }],
+    ["scheduler", "remove", "scheduler-removed openclaw openclaw", { result: "scheduler-remove-failed", gateway: "none" }],
+    ["scheduler", "remove", "scheduler-not-found openclaw hermes", { result: "scheduler-remove-failed", gateway: "none" }],
+    ["scheduler", "install", "scheduler-installed openclaw hermes", { result: "scheduler-unavailable", gateway: "none" }],
+    ["scheduler", "install", "scheduler-removed openclaw hermes", { result: "scheduler-unavailable", gateway: "none" }],
+    ["scheduler", "verify", "scheduler-registered openclaw hermes", { result: "scheduler-unverified", gateway: "none" }],
+    ["service", "remove", "service-removed launchd systemd", { result: "service-remove-failed", supervisor: "none" }],
+  ];
+  for (const [kind, mode, line, fallback] of rejected) {
+    assert.deepEqual(await parse(kind, mode, line), fallback, `${kind} ${mode} would report an invalid two-target result as valid (${line})`);
+  }
+});
+
 const stub = String.raw`#!/bin/sh
 tool=$(basename "$0")
 printf '%s %s\n' "$tool" "$1" >>"$TEST_STATE/calls"

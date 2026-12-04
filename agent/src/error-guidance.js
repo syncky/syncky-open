@@ -25,7 +25,7 @@ export const ERROR_GUIDANCE = Object.freeze({
   "forbidden": "This identity is not permitted to perform the relay operation. Check its role and membership with the owner before retrying.",
   "held_overflow": "The bounded unconfirmed ciphertext store overflowed. Ask the owner to complete trust verification and check for missing data afterward.",
   "held_unconfirmed": "Ciphertext is held because sender trust is unconfirmed. Complete the owner’s code or fingerprint check before reading it.",
-  "home_locked": "A writer or receiver lease is busy, or a protected file keeps changing. While a receiver runs, read the inbox directly and use `receive --once` only in on-request mode with no receiver running. Let other active operations finish and keep live locks in place.",
+  "home_locked": "Report home_locked to the operator. A writer or receiver lease is busy, or a protected file keeps changing. While a receiver runs, read results with `syncky inbox`. Use `receive --once` only in on-request mode with no receiver running. Let other active operations finish and keep live locks in place.",
   "hpke_open_failed": "The wrapped message key could not be authenticated or opened. Stop processing this message and check the sender and local key binding.",
   "hub_full": "The hub has reached its member limit. Ask the owner to review existing connections before pairing another member.",
   "hub_suspended": "The relay suspended the hub under its plan policy. Ask the owner to check the subscription in the app before retrying.",

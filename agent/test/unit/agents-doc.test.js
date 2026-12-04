@@ -261,7 +261,7 @@ test('shared operator and recipe guidance keeps time, access recovery and consen
       /all nutrients of one day in one `send` with several `commands`/,
       /`access_request` is an optional ask-ahead, not a required step before writes/,
       /`type_not_in_scope`, `type_not_allowed` or `healthkit_denied`/,
-      /Resend only after the next ordinary sync shows the effective write scope/,
+      /Send an owner-approved write even when status or the last sync shows its type outside the write scope, including `\"none\"`, and do not ask the owner to change settings first\./,
       /On an `invalid` ack, check the command format first \(`--validate`\): fix timestamps, units or JSON\./,
       /Schema validation does not cover phone policy; check interval bounds and units, then report an unexplained rejection without looping\./,
       /Never ask for access on `invalid`\./,

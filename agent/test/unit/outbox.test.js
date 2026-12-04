@@ -197,7 +197,8 @@ test('response correlations stay beside ciphertext, activate only after success,
   await flush(); assert.equal(Object.keys(readHomeState(home).transport.response_waits ?? {}).length, 0);
   at += 400000; await flush();
   const waits = Object.values(readHomeState(home).transport.response_waits);
-  assert.equal(waits.length, 3); assert.ok(waits.every(w => w.expires_at === at + 900000));
+  assert.equal(waits.length, 2); assert.ok(waits.every(w => w.expires_at === at + 900000));
+  assert.deepEqual(waits.map(w => `${w.command_id}:${w.version}`).sort(), ['one:2', 'two:1']);
   at += 100000; await send(); await flush();
   assert.deepEqual(Object.values(readHomeState(home).transport.response_waits), waits);
   assert.equal(queue.list()[0].body, queued.body);

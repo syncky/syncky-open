@@ -1,5 +1,5 @@
 import { random, digest, equal, pkceChallenge } from "./crypto.js";
-import { fail, json, method, data, exactRedirect, redirectAllowed, activeGrant, mutation, session, page, escaped, input } from "./security.js";
+import { fail, json, method, data, exactRedirect, redirectAllowed, activeGrant, mutation, session, page, escaped, input, canonicalResource } from "./security.js";
 
 export const resourcePath = "/.well-known/oauth-protected-resource/mcp";
 const REFRESH_REUSE_GRACE = 30;
@@ -46,13 +46,17 @@ async function newTokens() {
   return { access, refresh, accessHash: await digest(access), refreshHash: await digest(refresh) };
 }
 
+function grantScope(grant) {
+  return [...JSON.parse(grant.read_types_json).map(t => "read:" + t), ...JSON.parse(grant.write_types_json).map(t => "write:" + t)].join(" ");
+}
+
 function persistTokens(store, tokens, binding, now) {
   for (const [kind, hash, expires] of [["access", tokens.accessHash, now + 300], ["refresh", tokens.refreshHash, Math.min(now + 7 * 86400, binding.family_expires_at)]]) {
     store.sql.run("INSERT INTO oauth_tokens(token_hash, kind, client_id, redirect_uri, resource, issuer, grant_id, family, family_expires_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       hash, kind, binding.client_id, binding.redirect_uri, binding.resource, binding.issuer, binding.grant_id, binding.family, binding.family_expires_at, expires);
   }
   const grant = activeGrant(store, binding.grant_id, binding.client_id);
-  return [...JSON.parse(grant.read_types_json).map(t => "read:" + t), ...JSON.parse(grant.write_types_json).map(t => "write:" + t)].join(" ");
+  return grantScope(grant);
 }
 
 function validBinding(store, row, client, origin) {
@@ -63,7 +67,8 @@ function validBinding(store, row, client, origin) {
 async function token(request, store, now, origin) {
   const body = await data(request);
   const client = await clientAuth(request, body, store);
-  if (body.resource !== origin + "/mcp") return oauthError(400, "invalid_target");
+  const resource = canonicalResource(body.resource);
+  if (resource !== origin + "/mcp") return oauthError(400, "invalid_target");
   const tokens = await newTokens();
   let granted = false, scope;
   if (body.grant_type === "authorization_code") {
@@ -73,7 +78,7 @@ async function token(request, store, now, origin) {
       const row = store.sql.all("SELECT * FROM auth_codes WHERE code_hash = ?", hash)[0];
       if (!row) {
         const used = store.sql.all("SELECT * FROM consumed_codes WHERE code_hash = ?", hash)[0];
-        if (used && used.expires_at > now && used.client_id === client.id && used.redirect_uri === body.redirect_uri && used.resource === body.resource && used.issuer === origin && equal(used.challenge, challenge)) store.sql.run("UPDATE oauth_tokens SET revoked = 1 WHERE family = ?", used.family);
+        if (used && used.expires_at > now && used.client_id === client.id && used.redirect_uri === body.redirect_uri && used.resource === resource && used.issuer === origin && equal(used.challenge, challenge)) store.sql.run("UPDATE oauth_tokens SET revoked = 1 WHERE family = ?", used.family);
         return false;
       }
       if (row.expires_at <= now || row.redirect_uri !== body.redirect_uri || !equal(row.challenge, challenge) || !validBinding(store, row, client, origin)) return false;
@@ -120,7 +125,7 @@ export async function authorizeMcp(request, store, now, origin) {
   if (!token || token.revoked || token.used || token.expires_at <= now || token.family_expires_at <= now || token.issuer !== origin || token.resource !== origin + "/mcp") return { response: denied() };
   const grant = activeGrant(store, token.grant_id, token.client_id), client = store.sql.all("SELECT * FROM clients WHERE id = ?", token.client_id)[0];
   if (!grant || !client || grant.redirect_uri !== token.redirect_uri || !JSON.parse(client.redirects_json).includes(token.redirect_uri)) return { response: denied() };
-  if (!grant.consented) return { response: json(403, { ok: false, code: "consent_required" }) };
+  if (!grant.consented) return { response: json(403, { ok: false, code: "consent_required" }, { "WWW-Authenticate": `Bearer error="insufficient_scope", scope="${grantScope(grant)}", resource_metadata="${origin + resourcePath}"` }) };
   const sentOrigin = request.headers.get("origin");
   const origins = [origin, ...JSON.parse(client.redirects_json).filter(uri => redirectAllowed(store, uri)).map(uri => new URL(uri).origin)];
   if (sentOrigin !== null && !origins.includes(sentOrigin)) return { response: json(403, { ok: false, code: "invalid_origin" }) };
@@ -174,6 +179,7 @@ export async function oauth(request, deps, origin) {
     if (path === "/.well-known/oauth-authorization-server") return json(200, {
       issuer: origin, authorization_endpoint: origin + "/oauth/authorize", token_endpoint: origin + "/oauth/token", registration_endpoint: origin + "/oauth/register", revocation_endpoint: origin + "/oauth/revoke",
       response_types_supported: ["code"], grant_types_supported: ["authorization_code", "refresh_token"], token_endpoint_auth_methods_supported: ["none", "client_secret_basic"], code_challenge_methods_supported: ["S256"],
+      authorization_response_iss_parameter_supported: true,
     });
     fail(404, "not_found");
   }

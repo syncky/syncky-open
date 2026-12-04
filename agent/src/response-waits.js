@@ -6,6 +6,7 @@ import { loadJson } from './protocol-files.js';
 import { LARGE_ACCESS_EXPIRED_NOTICE, V1_ACCESS_EXPIRED_NOTICE } from './error-guidance.js';
 
 export const RESPONSE_WAIT_MS = 900000;
+const AWAITING_USER_MS = 86400000 + 600000;
 const ACCESS_OUTCOME_RETENTION_MS = 7 * 86400000;
 const keepsAccessOutcome = w => w.kind === 'access' && (w.large_access || w.pairing_id);
 const retainsExpiredWait = (w, at) => keepsAccessOutcome(w) && w.expires_at + ACCESS_OUTCOME_RETENTION_MS > at;
@@ -30,20 +31,26 @@ export function validResponseCorrelation(w) {
 
 export function validResponseWaits(waits) {
   return waits === undefined || (object(waits) && Object.entries(waits).every(([key, w]) => {
-    if (!object(w) || !time(w.expires_at) || !['queued', 'sent'].includes(w.state) || (w.completed_at !== undefined && !time(w.completed_at))) return false;
+    if (!object(w) || !time(w.expires_at) || (w.completed_at !== undefined && !time(w.completed_at))) return false;
+    if (!['queued', 'sent'].includes(w.state) && !(w.kind === 'command' && w.state === 'awaiting_user' && w.completed_at === undefined)) return false;
     if (w.kind === 'pairing') return key === `pairing:${w.pairing_id}` && isPairingId(w.pairing_id) && time(w.opened_at)
       && isRequestRef(w.request_ref) && ((w.member_id === null && w.public_key === null) || (isMemberId(w.member_id) && isB64u(w.public_key, { length: 32 })))
       && Object.keys(w).every(k => ['kind', 'pairing_id', 'request_ref', 'member_id', 'public_key', 'state', 'opened_at', 'expires_at'].includes(k));
-    const { state, completed_at, merged_into, ...correlation } = w;
+    const { state, completed_at, merged_into, outcome, ...correlation } = w;
     return (merged_into === undefined || (w.kind === 'access' && isRequestRef(merged_into) && merged_into !== w.request_ref))
-      && key === responseWaitKey(w) && validResponseCorrelation({ ...correlation, expires_at: w.kind === 'command' ? null : w.expires_at });
+      && key === responseWaitKey(w) && validResponseCorrelation({ ...correlation, expires_at: w.kind === 'command' ? null : w.expires_at })
+      && validCommandOutcome(w);
   }));
 }
 
 export function validCommandWaitDeadlines(deadlines) {
-  return deadlines === undefined || (object(deadlines) && Object.entries(deadlines).every(([key, w]) => object(w)
-    && w.kind === 'command' && key === responseWaitKey(w) && time(w.expires_at) && w.expires_at === w.opened_at + RESPONSE_WAIT_MS
-    && validResponseCorrelation({ ...w, expires_at: null })));
+  return deadlines === undefined || (object(deadlines) && Object.entries(deadlines).every(([key, w]) => {
+    if (!object(w) || w.kind !== 'command' || key !== responseWaitKey(w)) return false;
+    const { awaiting_user_at, completed_at, outcome, ...correlation } = w;
+    return (awaiting_user_at === undefined || time(awaiting_user_at)) && (completed_at === undefined || time(completed_at))
+      && time(w.expires_at) && w.expires_at === (awaiting_user_at === undefined ? w.opened_at + RESPONSE_WAIT_MS : awaiting_user_at + AWAITING_USER_MS)
+      && validResponseCorrelation({ ...correlation, expires_at: null }) && validCommandOutcome(w);
+  }));
 }
 
 export function responseCorrelations(inner, member, at, { largeAccess, pairingId, msgId } = {}) {
@@ -63,10 +70,6 @@ export function maintainResponseWaits(state, at) {
   const deadlinesBefore = JSON.stringify(state.transport.command_wait_deadlines);
   const pairingOpened = Object.fromEntries(Object.entries(previous).filter(([, w]) => w.kind === 'pairing').map(([key, w]) => [key, w.opened_at]));
   const hubGone = [true, '1'].includes(state.transport.hub_revoked) || [true, '1'].includes(state.transport.hub_deleted);
-  for (const [key, w] of Object.entries(state.transport.command_wait_deadlines ?? {})) {
-    const m = state.members[w.member_id];
-    if (hubGone || !m || m.public_key !== w.public_key || m.state !== 'confirmed' || m.unpair_reason) delete state.transport.command_wait_deadlines[key];
-  }
   for (const [key, w] of Object.entries(waits)) {
     const m = state.members[w.member_id];
     if (w.kind === 'pairing' || (w.expires_at <= at && !retainsExpiredWait(w, at)) || hubGone || !m
@@ -75,6 +78,11 @@ export function maintainResponseWaits(state, at) {
   }
   const expired = Object.entries(waits).filter(([, w]) => w.expires_at <= at).sort(([, a], [, b]) => b.expires_at - a.expires_at);
   for (const [key] of expired.slice(100)) delete waits[key];
+  for (const [key, w] of Object.entries(state.transport.command_wait_deadlines ?? {})) {
+    const m = state.members[w.member_id];
+    if (hubGone || !m || m.public_key !== w.public_key || m.state !== 'confirmed' || m.unpair_reason) delete state.transport.command_wait_deadlines[key];
+    else if (w.outcome && !waits[key]) delete w.outcome;
+  }
   for (const row of Object.values(state.pairings)) {
     if (hubGone || row.access?.state !== 'awaiting' || Date.parse(row.access.deadline_at) <= at) continue;
     const m = state.members[row.member_id];
@@ -96,16 +104,35 @@ export function activateResponseWaits(state, entries, at) {
       const key = responseWaitKey(correlation);
       if (seen.has(key)) continue;
       seen.add(key);
-      let opened_at = sentAt, expires_at = correlation.expires_at ?? sentAt + RESPONSE_WAIT_MS;
+      let opened_at = sentAt, expires_at = correlation.expires_at ?? sentAt + RESPONSE_WAIT_MS, waitState = 'sent';
       if (correlation.kind === 'command') {
         const deadlines = state.transport.command_wait_deadlines ??= {}, prior = state.transport.response_waits?.[key];
-        deadlines[key] ??= { ...correlation, opened_at: prior?.opened_at ?? sentAt, expires_at: prior?.expires_at ?? expires_at };
-        ({ opened_at, expires_at } = deadlines[key]);
+        if (!deadlines[key]) {
+          const related = Object.entries({ ...state.transport.response_waits, ...deadlines }).filter(([, w]) => sameCommand(correlation, w));
+          opened_at = prior?.opened_at ?? sentAt;
+          const deadline = deadlines[key] = { ...correlation, opened_at, expires_at: opened_at + RESPONSE_WAIT_MS };
+          if (related.some(([, w]) => w.version > correlation.version)) {
+            deadline.completed_at = at;
+            delete state.transport.response_waits?.[key];
+            continue;
+          }
+          for (const [olderKey, w] of related) {
+            if (w.version >= correlation.version) continue;
+            if (deadlines[olderKey]) deadlines[olderKey].completed_at ??= at;
+            delete state.transport.response_waits?.[olderKey];
+          }
+          if (prior?.completed_at !== undefined) deadline.completed_at = prior.completed_at;
+          if (!prior) activated.push(correlation);
+        }
+        const deadline = deadlines[key];
+        if (deadline.completed_at !== undefined) continue;
+        ({ opened_at, expires_at } = deadline);
+        if (deadline.awaiting_user_at !== undefined) waitState = 'awaiting_user';
       }
       state.transport.response_waits ??= {};
       if ((expires_at > at || retainsExpiredWait({ ...correlation, expires_at }, at)) && !state.transport.response_waits[key]) {
-        state.transport.response_waits[key] = { ...correlation, state: 'sent', opened_at, expires_at };
-        activated.push(correlation);
+        state.transport.response_waits[key] = { ...correlation, state: waitState, opened_at, expires_at };
+        if (correlation.kind !== 'command') activated.push(correlation);
       }
     }
   }
@@ -124,15 +151,71 @@ function valid(type, inner) {
   return validators[type](inner);
 }
 
+function validCommandOutcome({ kind, command_id, version, completed_at, outcome }) {
+  return outcome === undefined || (kind === 'command' && completed_at !== undefined && object(outcome)
+    && outcome.status !== 'awaiting_user' && Object.keys(outcome).every(k => ['status', 'reason', 'detail'].includes(k))
+    && valid('ack', { command_id, version, ...outcome }));
+}
+
+const sameCommand = (a, b) => a.command_id === b.command_id && a.member_id === b.member_id && a.public_key === b.public_key;
+const beforeSend = (w, record) => record && ((record.public_key !== undefined && record.public_key !== w.public_key)
+  || (w.inbox_after !== undefined ? (record.cursor ?? record.seq) <= w.inbox_after
+    : (record.accepted_at ?? Date.parse(record.received_at)) < w.opened_at));
+
+function completeCommandWaits(state, memberId, publicKey, acks, at, record) {
+  const latest = new Map();
+  for (const ack of acks) {
+    if (!version(ack?.version) || !valid('ack', ack)) continue;
+    const previous = latest.get(ack.command_id);
+    if (!previous || ack.version > previous.version || (ack.version === previous.version && ack.status !== 'awaiting_user')) {
+      latest.set(ack.command_id, ack);
+    }
+  }
+  if (!latest.size) return;
+  const waits = state.transport.response_waits ?? {}, deadlines = state.transport.command_wait_deadlines ?? {};
+  for (const [key, w] of Object.entries({ ...deadlines, ...waits })) {
+    if (w.kind !== 'command' || w.member_id !== memberId || w.public_key !== publicKey || beforeSend(w, record)) continue;
+    const ack = latest.get(w.command_id);
+    if (!ack || ack.version < w.version) continue;
+    if (ack.version === w.version && (w.completed_at !== undefined || deadlines[key]?.completed_at !== undefined)) continue;
+    const { state: waitState, completed_at, outcome, awaiting_user_at, ...correlation } = w;
+    const deadline = deadlines[key] ??= { ...correlation, expires_at: w.opened_at + RESPONSE_WAIT_MS };
+    state.transport.command_wait_deadlines = deadlines;
+    if (ack.version > w.version) {
+      deadline.completed_at ??= at;
+      delete waits[key];
+    } else if (ack.status !== 'awaiting_user') {
+      deadline.completed_at = at;
+      const originalExpiry = w.opened_at + RESPONSE_WAIT_MS;
+      const wasAwaiting = deadline.awaiting_user_at !== undefined || waitState === 'awaiting_user';
+      const expires_at = wasAwaiting ? Math.max(originalExpiry, at + RESPONSE_WAIT_MS) : originalExpiry;
+      if (expires_at > at) {
+        const { status, reason, detail } = ack;
+        deadline.outcome = { status, ...(reason !== undefined && { reason }), ...(detail !== undefined && { detail }) };
+        Object.assign(waits[key] ??= correlation, { state: 'sent', expires_at, completed_at: at, outcome: deadline.outcome });
+        state.transport.response_waits = waits;
+      }
+    } else {
+      deadline.awaiting_user_at ??= record?.accepted_at ?? at;
+      deadline.expires_at = deadline.awaiting_user_at + AWAITING_USER_MS;
+      if (deadline.expires_at > at) {
+        const { awaiting_user_at, ...held } = deadline;
+        waits[key] = { ...held, state: 'awaiting_user' };
+        state.transport.response_waits = waits;
+      }
+    }
+  }
+}
+
 export function completeResponseWaits(state, memberId, publicKey, inner, at, record) {
   if (state.members[memberId]?.state !== 'confirmed' || state.members[memberId].public_key !== publicKey || inner.v !== 1) return;
+  if (inner.type === 'sync' && Array.isArray(inner.acks)) completeCommandWaits(state, memberId, publicKey, inner.acks, at, record);
   const waits = Object.values(state.transport.response_waits ?? {});
   const accessReply = inner.type === 'access_reply' && valid(inner.type, inner);
   for (const w of waits) {
-    if (w.kind === 'pairing' || w.member_id !== memberId || w.public_key !== publicKey || w.state !== 'sent' || w.completed_at !== undefined
+    if (w.kind === 'pairing' || w.kind === 'command' || w.member_id !== memberId || w.public_key !== publicKey || w.state !== 'sent' || w.completed_at !== undefined
       || (keepsAccessOutcome(w) && (record?.accepted_at ?? at) >= w.expires_at)) continue;
-    if (record && (record.public_key !== undefined && record.public_key !== publicKey
-      || (w.inbox_after !== undefined ? (record.cursor ?? record.seq) <= w.inbox_after : (record.accepted_at ?? Date.parse(record.received_at)) < w.opened_at))) continue;
+    if (beforeSend(w, record)) continue;
     let matched = false;
     if (w.kind === 'access' && accessReply) {
       if (inner.outcome === 'merged' && inner.request_ref === w.request_ref) {
@@ -155,20 +238,20 @@ export function completeResponseWaits(state, memberId, publicKey, inner, at, rec
         && (inner.merged_refs?.length || inner[side].length === w[side].length));
     }
     if (w.kind === 'diagnostics' && ['diagnostics', 'diagnostics_reply'].includes(inner.type) && inner.request_ref === w.request_ref) matched = valid(inner.type, inner);
-    if (w.kind === 'command' && inner.type === 'sync' && Array.isArray(inner.acks)) matched = inner.acks.some(a => a?.command_id === w.command_id && a.version === w.version && valid('ack', a));
     // Recovery must not reopen a completed correlation before its original expiry.
     if (matched) w.completed_at = at;
   }
   maintainResponseWaits(state, at);
 }
 
-const unanswered = w => w.completed_at === undefined && (w.state === 'sent' || w.kind === 'pairing');
+const unanswered = w => w.completed_at === undefined && (w.state === 'sent' || w.state === 'awaiting_user' || w.kind === 'pairing');
+const connectionExpiry = w => w.kind === 'command' ? Math.min(w.expires_at, w.opened_at + RESPONSE_WAIT_MS) : w.expires_at;
 export const hasResponseWait = (state, at = 0) => Object.values(state.transport.response_waits ?? {}).some(w => w.expires_at > at && unanswered(w));
 
 export function latestCommandWaitStart(state, at) {
   let latest = -1;
   for (const wait of Object.values(state.transport.response_waits ?? {})) {
-    if (wait.kind === 'command' && wait.opened_at <= at && wait.expires_at > at && unanswered(wait)) latest = Math.max(latest, wait.opened_at);
+    if (wait.kind === 'command' && wait.opened_at <= at && connectionExpiry(wait) > at && unanswered(wait)) latest = Math.max(latest, wait.opened_at);
   }
   return latest;
 }
@@ -176,13 +259,13 @@ export function latestCommandWaitStart(state, at) {
 export function responseWaitUntil(state) {
   let until = 0;
   for (const wait of Object.values(state.transport.response_waits ?? {})) {
-    if (unanswered(wait)) until = Math.max(until, wait.expires_at);
+    if (unanswered(wait)) until = Math.max(until, connectionExpiry(wait));
   }
   return until;
 }
 
 export function responseWaitView(w, at) {
-  const view = Object.fromEntries(['kind', 'member_id', 'msg_id', 'state', 'opened_at', 'expires_at', 'completed_at']
+  const view = Object.fromEntries(['kind', 'member_id', 'msg_id', 'state', 'opened_at', 'expires_at', 'completed_at', 'command_id', 'version', 'outcome']
     .filter(k => w[k] !== undefined).map(k => [k, w[k]]));
   if (keepsAccessOutcome(w) && w.completed_at === undefined && w.expires_at <= at) {
     view.state = 'no_reply';

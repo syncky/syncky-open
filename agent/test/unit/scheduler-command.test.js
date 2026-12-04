@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -16,7 +16,19 @@ case "$tool" in
     running=$(cat "$TEST_STATE/running" 2>/dev/null)
     case "$1" in
       -e) [ -z "$running" ] || printf '  1 /bin/sh %s\n%6s %s\n' "$TEST_STATE/other" "$running" "$TEST_PROCESS_ARGS" ;;
-      -p) [ -n "$running" ] && [ "$2" = "$running" ] && printf '%s\n' "$TEST_PROCESS_ARGS" ;;
+      -p)
+        if [ "$2" = 4243 ] && [ -n "$TEST_LOCK_ARGS" ]; then
+          printf '%s\n' "$TEST_LOCK_ARGS"
+        elif [ -n "$running" ] && [ "$2" = "$running" ]; then
+          if [ -n "$TEST_VISIBLE_AFTER" ]; then
+            checks=$(cat "$TEST_STATE/alive-checks" 2>/dev/null)
+            [ -n "$checks" ] || checks=0
+            checks=$((checks + 1))
+            printf '%s\n' "$checks" >"$TEST_STATE/alive-checks"
+            [ "$checks" -ge "$TEST_VISIBLE_AFTER" ] || exit 1
+          fi
+          printf '%s\n' "$TEST_PROCESS_ARGS"
+        fi ;;
     esac ;;
   nohup|setsid) exec "$@" ;;
   timeout) [ "$1" = 30 ] || exit 2; shift; exec "$@" ;;
@@ -51,8 +63,13 @@ if (tool === "hermes" && args[1] === "status") {
 } else if (tool === "openclaw" && args[1] === "list") {
   if (!args.includes("--json")) process.exit(2);
   if (down) { process.stdout.write(JSON.stringify({ ok: false, error: {} })); process.exit(1); }
-  if (process.env.TEST_FAILURE === "receiver-then-list" && jobs.length && fs.existsSync(path.join(state, "listed-after-add"))) process.exit(1);
-  if (jobs.length) fs.writeFileSync(path.join(state, "listed-after-add"), "");
+  if (jobs.length) {
+    const listed = path.join(state, "listed-after-add");
+    const first = !fs.existsSync(listed);
+    fs.writeFileSync(listed, "");
+    if (process.env.TEST_FAILURE === "receiver-then-list" && !first) process.exit(1);
+    if (["first-list-after-add", "add-after-register-then-list"].includes(process.env.TEST_FAILURE) && first) process.exit(1);
+  }
   process.stdout.write(JSON.stringify({ jobs, total: jobs.length, hasMore: false }));
 } else if (down) {
   process.exit(1);
@@ -62,9 +79,10 @@ if (tool === "hermes" && args[1] === "status") {
   if (job) job.payload = { kind: "command", argv: JSON.parse(flag("--command-argv")) };
   else jobs.push({ id: "job-" + (jobs.length + 1), name: flag("--name"), declarationKey: flag("--declaration-key"), payload: { kind: "command", argv: JSON.parse(flag("--command-argv")) } });
   save();
-  if (process.env.TEST_FAILURE === "add-after-register") process.exit(124);
+  if (["add-after-register", "add-after-register-then-list"].includes(process.env.TEST_FAILURE)) process.exit(124);
 } else if (tool === "hermes" && args[1] === "create") {
   if (process.env.TEST_FAILURE === "add" || args[2] !== "every 1m" || !args.includes("--no-agent") || flag("--deliver") !== "local") process.exit(1);
+  if (process.env.TEST_SLOW_ADD === "1") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
   jobs.push({ id: "job-" + (jobs.length + 1), name: flag("--name"), script: flag("--script") }); save();
   if (process.env.TEST_FAILURE === "add-after-register") process.exit(124);
 } else if ((tool === "openclaw" && args[1] === "rm") || (tool === "hermes" && args[1] === "remove")) {
@@ -95,6 +113,7 @@ function fixture(t, { host = "openclaw", customHome = false, setsid = false, tim
   const scriptDir = host === "hermes" ? join(home, ".hermes/scripts") : join(home, ".openclaw");
   const jobScript = join(scriptDir, name + ".sh");
   const settings = join(home, ".config/syncky-agent", name + ".env");
+  const lock = join(home, ".config/syncky-agent", name + ".lock");
   const value = "https://recipe.invalid/quote'backslash\\\nnext='literal'\n";
   const env = {
     PATH: bin, HOME: home, SYNCKY_RUNNER: join(bin, "runner"), SYNCKY_RELAY_URL: value, TEST_STATE: state,
@@ -102,14 +121,31 @@ function fixture(t, { host = "openclaw", customHome = false, setsid = false, tim
     ...(customHome ? { SYNCKY_AGENT_HOME: agent } : {}),
   };
   const read = key => existsSync(join(state, key)) ? readFileSync(join(state, key), "utf8") : "";
-  function run(expected, { mode, overrides } = {}) {
-    const result = spawnSync("/bin/sh", ["-c", script, "syncky-scheduler", mode ?? "install"], { env: { ...env, ...overrides }, encoding: "utf8", timeout: 15000 });
-    assert.equal(result.error, undefined);
+  const args = (mode = "install") => ["-c", script, "syncky-scheduler", mode];
+  const options = overrides => ({ env: { ...env, ...overrides }, timeout: 15000 });
+  function assertQuietExit(result) {
     assert.equal(result.status, 0, "the script must exit successfully for each result");
     assert.ok(!result.stdout.includes("recipe.invalid") && result.stderr === "", "the script exposed a setting or command diagnostic");
+  }
+  function run(expected, { mode, overrides } = {}) {
+    const result = spawnSync("/bin/sh", args(mode), { ...options(overrides), encoding: "utf8" });
+    assert.equal(result.error, undefined);
+    assertQuietExit(result);
     assert.equal(result.stdout, expected + "\n", `expected exactly one result line (${expected})`);
   }
-  const tick = () => spawnSync("/bin/sh", [jobScript], { env: { PATH: bin, HOME: home, TEST_STATE: state, TEST_PROCESS_ARGS: env.TEST_PROCESS_ARGS }, encoding: "utf8" });
+  async function installAsync(overrides) {
+    const result = await new Promise((resolve, reject) => {
+      const child = spawn("/bin/sh", args(), options(overrides));
+      let stdout = "", stderr = "";
+      child.stdout.setEncoding("utf8").on("data", data => { stdout += data; });
+      child.stderr.setEncoding("utf8").on("data", data => { stderr += data; });
+      child.on("error", reject);
+      child.on("close", status => resolve({ status, stdout, stderr }));
+    });
+    assertQuietExit(result);
+    return result.stdout;
+  }
+  const tick = overrides => spawnSync("/bin/sh", [jobScript], { env: { PATH: bin, HOME: home, TEST_STATE: state, TEST_PROCESS_ARGS: env.TEST_PROCESS_ARGS, ...overrides }, encoding: "utf8" });
   const jobsFile = host === "hermes" ? join(home, ".hermes/cron/jobs.json") : join(state, "jobs.json");
   const jobs = () => existsSync(jobsFile) ? JSON.parse(readFileSync(jobsFile, "utf8")).jobs : [];
   const setJobs = list => { mkdirSync(join(jobsFile, ".."), { recursive: true }); writeFileSync(jobsFile, JSON.stringify({ jobs: list })); };
@@ -118,7 +154,7 @@ function fixture(t, { host = "openclaw", customHome = false, setsid = false, tim
     assert.ok(check(), label);
   };
   return {
-    home, agent, state, script: jobScript, settings, value, name, jobs, setJobs, tick, read, waitFor,
+    home, agent, state, script: jobScript, settings, lock, value, name, jobs, setJobs, tick, read, waitFor, installAsync,
     install: (expected, options) => run(expected, options),
     verify: (expected, options) => run(expected, { ...options, mode: "verify" }),
     remove: (expected, options) => run(expected, { ...options, mode: "remove" }),
@@ -158,6 +194,21 @@ for (const host of ["openclaw", "hermes"]) {
     assert.equal(f.starts(), 1);
   });
 
+  test(`${host}: reuse refreshes a watchdog that predates receiver lock adoption`, t => {
+    const f = fixture(t, { host });
+    f.install(`scheduler-installed ${host}`);
+    const oldScript = readFileSync(f.script, "utf8").replace(/^if \[ -d "\$SYNCKY_AGENT_HOME\/\.receiver\.lock" \][\s\S]*?^fi\n/m, "");
+    assert.ok(!oldScript.includes(".receiver.lock"), "the old watchdog fixture still contains the receiver lock check");
+    writeFileSync(f.script, oldScript);
+
+    f.install(`scheduler-reused ${host}`);
+    assert.equal(f.jobs().length, 1, "refreshing the watchdog must leave a single scheduled job");
+    const addCalls = host === "hermes" ? /^hermes cron create /gm : /^openclaw cron add /gm;
+    assert.equal(f.calls().match(addCalls)?.length, 1, "refreshing the watchdog must not register the job again");
+    assert.ok(readFileSync(f.script, "utf8").includes(".receiver.lock"), "the reused watchdog still lacks the receiver lock check");
+    assert.equal(statSync(f.script).mode & 0o777, 0o700, "refreshing the watchdog must preserve its private executable mode");
+  });
+
   test(`${host}: turning it off removes the job, the script and the settings but leaves the receiver`, t => {
     const f = fixture(t, { host });
     f.install(`scheduler-installed ${host}`);
@@ -165,7 +216,109 @@ for (const host of ["openclaw", "hermes"]) {
     assert.deepEqual(f.jobs(), []);
     assert.ok(!existsSync(f.script) && !existsSync(f.settings));
     assert.ok(existsSync(join(f.state, "running")), "the request decides whether to stop the receiver");
+    assert.ok(!existsSync(f.lock), "turn-off must release the scheduler lock so a later install can proceed");
     f.remove(`scheduler-not-found ${host}`);
+  });
+}
+
+test("reuse keeps the existing watchdog when the requested runner cannot be resolved", t => {
+  const f = fixture(t);
+  f.install("scheduler-installed openclaw");
+  const existingScript = readFileSync(f.script, "utf8") + ":\n";
+  writeFileSync(f.script, existingScript);
+
+  f.install("scheduler-reused openclaw", { overrides: { SYNCKY_RUNNER: join(f.state, "missing-runner") } });
+  assert.equal(readFileSync(f.script, "utf8"), existingScript, "reuse replaced a working watchdog with one whose runner is missing");
+});
+
+test("concurrent Hermes installs add one job and start one receiver", async t => {
+  const f = fixture(t, { host: "hermes" });
+  const overrides = { TEST_SLOW_ADD: "1" };
+  const results = await Promise.all([f.installAsync(overrides), f.installAsync(overrides)]);
+  assert.deepEqual(results.sort(), ["scheduler-installed hermes\n", "scheduler-reused hermes\n"], "the second install must reuse the registration made by the first");
+  assert.equal(f.calls().match(/^hermes cron create /gm)?.length, 1, "overlapping installs must not both create a Hermes registration");
+  assert.equal(f.jobs().length, 1, "duplicate Hermes jobs would tick every minute");
+  assert.equal(f.starts(), 1, "overlapping installs must not start a second receiver");
+  assert.ok(!existsSync(f.lock), "both installs must release the scheduler lock after exiting");
+});
+
+test("install recovers a scheduler lock whose owner exited", t => {
+  const f = fixture(t);
+  mkdirSync(f.lock, { recursive: true });
+  writeFileSync(join(f.lock, "pid"), "999999\n");
+  f.install("scheduler-installed openclaw");
+  assert.equal(f.jobs().length, 1, "a dead lock owner must not block a new job registration");
+  assert.ok(!existsSync(f.lock), "install must release the lock it took after recovering the stale lock");
+});
+
+for (const [description, pid, age] of [
+  ["a missing PID file", undefined, 10],
+  ["an empty PID file", "", 10],
+  ["an invalid PID file", "invalid\n", 10],
+  ["a live PID past the scheduler deadline", process.pid + "\n", 400],
+]) {
+  test(`install recovers a stale scheduler lock with ${description}`, t => {
+    const f = fixture(t);
+    mkdirSync(f.lock, { recursive: true });
+    if (pid !== undefined) writeFileSync(join(f.lock, "pid"), pid);
+    const modified = new Date(Date.now() - age * 1000);
+    utimesSync(f.lock, modified, modified);
+    f.install("scheduler-installed openclaw");
+    assert.equal(f.jobs().length, 1, `a stale lock with ${description} must not block job registration`);
+    assert.ok(!existsSync(f.lock), "install must release the lock it took after clearing the stale one");
+  });
+}
+
+test("fresh and reused installs accept a receiver visible on the twelfth liveness check", t => {
+  const f = fixture(t);
+  const options = { overrides: { TEST_VISIBLE_AFTER: "12" } };
+  f.install("scheduler-installed openclaw", options);
+  assert.equal(f.read("alive-checks").trim(), "12", "fresh install must wait for the slow receiver before reporting success");
+  rmSync(join(f.state, "alive-checks"));
+  f.install("scheduler-reused openclaw", options);
+  assert.equal(f.read("alive-checks").trim(), "12", "reuse must wait past the previous ten-check limit");
+  assert.equal(f.starts(), 1, "reuse must keep the existing receiver while its liveness checks catch up");
+});
+
+test("install and later ticks adopt a receiver lock owner without a --home argument", t => {
+  const f = fixture(t);
+  const dir = join(f.agent, ".receiver.lock");
+  const pidFile = join(f.agent, "receive.pid");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "4243-0123456789abcdef01234567.json"), JSON.stringify({ pid: 4243, role: "receiver" }));
+  const overrides = { TEST_LOCK_ARGS: "runner receive" };
+  f.install("scheduler-installed openclaw", { overrides });
+  assert.equal(f.starts(), 0, "install must adopt the lock owner without launching a duplicate receiver");
+  assert.equal(readFileSync(pidFile, "utf8"), "4243\n", "install must record the receiver lock owner's PID");
+  rmSync(pidFile);
+  for (let i = 0; i < 3; i++) {
+    const tick = f.tick(overrides);
+    assert.equal(tick.status, 0, "adopting the receiver lock owner must complete the tick");
+    assert.equal(tick.stdout + tick.stderr, "", "a receiver adopted by the watchdog must not produce a chat message");
+  }
+  assert.equal(f.starts(), 0, "ticks must not launch a receiver while the lock owner is still running");
+  assert.equal(readFileSync(pidFile, "utf8"), "4243\n", "ticks must restore receive.pid from the lock owner");
+});
+
+test("install starts its own receiver when a receiver lock owner names another home", t => {
+  const f = fixture(t);
+  const dir = join(f.agent, ".receiver.lock");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "4243-0123456789abcdef01234567.json"), JSON.stringify({ pid: 4243, role: "receiver" }));
+  f.install("scheduler-installed openclaw", { overrides: { TEST_LOCK_ARGS: "runner --home /other/home receive" } });
+  assert.equal(f.starts(), 1, "install adopted the receiver lock owner from another home instead of starting this home's receiver");
+});
+
+for (const [role, args] of [["once", "runner receive"], ["receiver", "runner receive --once"]]) {
+  test(`the watchdog rejects a one-shot lock owner with role ${role} and args ${args}`, t => {
+    const f = fixture(t);
+    f.install("scheduler-installed openclaw");
+    rmSync(join(f.state, "running"));
+    const dir = join(f.agent, ".receiver.lock");
+    mkdirSync(dir);
+    writeFileSync(join(dir, "4243-0123456789abcdef01234567.json"), JSON.stringify({ pid: 4243, role }));
+    f.tick({ TEST_LOCK_ARGS: args });
+    f.waitFor(() => f.starts() === 2, "the watchdog adopted a one-shot lock owner instead of starting a persistent receiver");
   });
 }
 
@@ -174,6 +327,14 @@ test("a verified background job for this home is adopted instead of starting a s
   f.running();
   f.install("scheduler-installed openclaw");
   assert.equal(f.starts(), 0);
+});
+
+test("the watchdog starts a persistent receiver when the process list shows a one-shot receiver for this home", t => {
+  const f = fixture(t);
+  f.install("scheduler-installed openclaw");
+  f.tick({ TEST_PROCESS_ARGS: `runner --once --home ${f.agent} receive` });
+  f.waitFor(() => f.starts() === 2,
+    "the watchdog adopted the one-shot process from the process list instead of starting a persistent receiver");
 });
 
 test("a tick finds this home's running receiver even when receive.pid names a lost race, instead of starting one per minute", t => {
@@ -233,6 +394,16 @@ test("a job that cannot be added, times out after registering, or whose receiver
   }
 });
 
+test("OpenClaw rolls back a registered job when the first lookup fails after add succeeds or times out", t => {
+  for (const failure of ["first-list-after-add", "add-after-register-then-list"]) {
+    const f = fixture(t);
+    f.install("scheduler-unavailable openclaw", { overrides: { TEST_FAILURE: failure } });
+    assert.deepEqual(f.jobs(), [], `${failure}: a failed first lookup must not leave the registered job ticking a deleted script`);
+    assert.ok(!existsSync(f.script) && !existsSync(f.settings), `${failure}: rollback must remove the script and settings written for the failed install`);
+    assert.ok(!existsSync(f.lock), `${failure}: rollback must release the scheduler lock`);
+  }
+});
+
 test("detection works without a timeout command, and Hermes without its cron folder is unavailable", t => {
   const f = fixture(t, { timeout: false });
   f.install("scheduler-installed openclaw");
@@ -256,7 +427,7 @@ test("hermes without a serving gateway gets the fallback, because its jobs would
   assert.ok(!existsSync(f.script) && !existsSync(f.settings));
   f.install("scheduler-unavailable hermes", { overrides: { TEST_FAILURE: "unserved-after-create" } });
   assert.deepEqual(f.jobs(), [], "a job created where no scheduler serves it must be removed");
-  assert.ok(!existsSync(f.script) && !existsSync(f.settings));
+  assert.ok(!existsSync(f.script) && !existsSync(f.settings), "a failed Hermes status check must roll back the script and settings");
 });
 
 test("a tick empties a receiver log over 1 MB before restarting the receiver", t => {
@@ -311,7 +482,7 @@ test("turn-off removes this home's jobs from both gateways when both are reachab
   const hermesJobs = join(f.home, ".hermes/cron/jobs.json");
   writeFileSync(hermesJobs, JSON.stringify({ jobs: [{ id: "job-7", name: f.name, script: f.name + ".sh" }] }));
   f.verify("scheduler-registered openclaw");
-  f.remove("scheduler-removed openclaw");
+  f.remove("scheduler-removed openclaw hermes");
   assert.deepEqual(f.jobs(), []);
   assert.deepEqual(JSON.parse(readFileSync(hermesJobs, "utf8")).jobs, [], "the job in the second gateway would keep restarting the receiver");
   assert.ok(!existsSync(f.script) && !existsSync(hermesScript) && !existsSync(f.settings));
@@ -321,9 +492,15 @@ test("turn-off removes this home's jobs from both gateways when both are reachab
 test("verify reports whether this home's job is registered without adding, removing or starting anything", t => {
   const f = fixture(t);
   f.verify("scheduler-not-found openclaw");
+  assert.ok(!existsSync(join(f.settings, "..")), "verify must leave the settings directory absent on a clean home");
+  f.remove("scheduler-not-found openclaw");
   f.install("scheduler-installed openclaw");
   const calls = f.calls().length, starts = f.starts();
+  mkdirSync(f.lock);
+  const lockOwner = join(f.lock, "pid");
+  writeFileSync(lockOwner, process.pid + "\n");
   f.verify("scheduler-registered openclaw");
+  assert.equal(readFileSync(lockOwner, "utf8"), process.pid + "\n", "verify must leave an active scheduler lock untouched");
   f.setJobs(f.jobs().map(job => ({ ...job, enabled: false })));
   f.verify("scheduler-unverified openclaw");
   assert.ok(!/cron (add|rm)/.test(f.calls().slice(calls)));

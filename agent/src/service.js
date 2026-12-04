@@ -45,8 +45,12 @@ export function runServiceScript(kind, mode, { env, script = serviceScript(kind)
       done = true; clearTimeout(timer); clearTimeout(killTimer); child?.stdout?.destroy(); resolve(outcome);
     };
     const settle = () => {
+      if (timedOut || exitCode !== 0) return finish(fallback);
+      if (kind === "scheduler" && mode === "remove" && output === "scheduler-removed openclaw hermes\n") {
+        return finish({ result: "scheduler-removed", gateway: "openclaw", gateways: ["openclaw", "hermes"] });
+      }
       const match = /^([a-z-]+) ([a-z0-9]+)\n$/.exec(output);
-      finish(!timedOut && exitCode === 0 && match && allowed.includes(match[1]) && spec.targets.includes(match[2]) ? { result: match[1], [spec.field]: match[2] } : fallback);
+      finish(match && allowed.includes(match[1]) && spec.targets.includes(match[2]) ? { result: match[1], [spec.field]: match[2] } : fallback);
     };
     try {
       child = spawn("/bin/sh", ["-c", script, `syncky-${kind}`, mode], { env: runEnv, stdio: ["ignore", "pipe", "ignore"], detached: true });

@@ -110,9 +110,9 @@ describe("thin feature skill", () => {
         /all nutrients of one day in one `send` with several `commands`/,
         /`access_request` is an optional ask-ahead, not a required step before writes/,
         /`type_not_in_scope`, `type_not_allowed` or `healthkit_denied`/,
-        /tell the owner to allow that type on the phone/,
+        /For any other catalog-writable type, list for the owner the cases that may apply/,
         /`access_request` for exactly those write types if the phone has not asked yet/,
-        /Resend only after the next ordinary sync shows the effective write scope/,
+        /Send an owner-approved write even when status or the last sync shows its type outside the write scope, including `\"none\"`, and do not ask the owner to change settings first\./,
         /On an `invalid` ack, check the command format first \(`--validate`\): fix timestamps, units or JSON\./,
         /Schema validation does not cover phone policy; check interval bounds and units, then report an unexplained rejection without looping\./,
         /Never ask for access on `invalid`\./,
@@ -198,7 +198,7 @@ describe("thin feature skill", () => {
 
   it("checks the scheduled job removal gateway only when a scheduled job is saved for this home", () => {
     const scheduled = SKILL.split("\n## Scheduled job\n")[1];
-    assert.match(scheduled, /When a scheduled job is saved for this home, the removal result must name its gateway\. If it names another gateway or `none`/, "turn-off on a plain service host stops at scheduler-not-found none");
+    assert.match(scheduled, /When a scheduled job is saved for this home, the removal result must name its gateway\. For JSON, check `gateways` when present, otherwise `gateway`\. If it does not name the saved gateway/, "turn-off on a plain service host stops at scheduler-not-found none, or a removal from both gateways fails for a saved Hermes job");
   });
 
   it("uses the fallback notice only when no startup registration can restart the receiver", () => {
@@ -238,11 +238,11 @@ describe("thin feature skill", () => {
     assert.match(check, /If it returns `service-unavailable`, follow its scheduled job and background-job fallback and tell the owner/, "a data check can skip the host scheduler and restore only a job that dies at restart");
     assert.match(check, /For background job, start the job again with the recipe above and check once\. If either starts and is verified, tell the owner, word for word: “Background receiving had stopped, so I started it again\.” Then.*read `inbox/);
   });
-  it("preserves first-reply order and requires step 7 to copy every sentence of the matching notice word for word", () => {
+  it("keeps the text QR when the host cannot send the image and requires the complete receiving notice in first-reply order", () => {
     const items = [...ONBOARDING.matchAll(/^\d\. (.*)$/gm)].map(([, item]) => item);
     const expected = [
-      /^If `pair` printed a `MEDIA:` line, that entire line unchanged as the first plain-text line\. If it printed none, leave this item out without mentioning it\.$/,
-      /fenced `text` QR exactly as printed.*including spaces/,
+      /^If `pair` printed a `MEDIA:` line, that entire line unchanged as the first plain-text line, outside any code block:.*send the file named on that line with that tool first.*same visible channel\. If it printed none, leave this item out without mentioning it\.$/,
+      /^If `pair` printed no `MEDIA:` line, or your host cannot send its image, include the fenced `text` QR exactly as printed, including spaces\. Leave dimensions outside\. Otherwise, leave the text QR out\.$/,
       /^The HTTPS pairing link exactly as printed\./,
       /pairing code exactly as printed, if present/,
       /^The `Link expires:` line exactly as printed\./,
@@ -251,6 +251,9 @@ describe("thin feature skill", () => {
     ];
     assert.equal(items.length, expected.length);
     items.forEach((item, index) => assert.match(item, expected[index]));
+    assert.match(ONBOARDING, /run `pair --show-qr` with the same runner, not `pair`, and use the same image or text QR rules above\./);
+    assert.match(ONBOARDING, /If the image cannot be sent, the owner says it did not arrive, or they ask for the QR as text, paste the QR block from `pair --show-qr` instead\. Never draw or save a QR image yourself\./);
+    assert.match(ONBOARDING, /Pairing maintenance removes that local copy on completion, replacement or expiry when it runs; cleanup failures can leave the file behind\./);
     assert.match(ONBOARDING, /^Choose the matching receiving notice below and copy it word for word\.$\n\n- Verified startup service/m);
     assert.match(ONBOARDING, /^- Verified startup service for this home installed now \(not macOS\):/m, "a new LaunchAgent can get the generic notice that omits sign-in");
     assert.match(ONBOARDING, /^- Verified startup service for this home reused \(not macOS\):/m, "a reused LaunchAgent can get the generic notice that omits sign-in");

@@ -121,7 +121,11 @@ it("keeps internal tool-list failures in a safe JSON-RPC envelope with a zero ID
 
 it("validates headers, JSON-RPC shapes, protocol versions and 64 KiB bodies with safe errors", async (t) => {
   const b = await connected(t);
-  for (const [headers, status] of [[{ "Content-Type": "text/plain" }, 415], [{ Accept: "text/event-stream" }, 406], [{ "MCP-Protocol-Version": "unknown" }, 400], [{ "MCP-Protocol-Version": "" }, 400], [{ Origin: "https://attacker.example" }, 403]]) assert.equal((await rpc(b, b.accessToken, "ping", undefined, headers)).status, status);
+  for (const [headers, status] of [[{ "Content-Type": "text/plain" }, 415], [{ Accept: "text/event-stream" }, 406], [{ "MCP-Protocol-Version": "unknown" }, 400], [{ "MCP-Protocol-Version": "" }, 400]]) assert.equal((await rpc(b, b.accessToken, "ping", undefined, headers)).status, status);
+  const denied = await rpc(b, b.accessToken, "ping", undefined, { Origin: "https://attacker.example" });
+  assert.equal(denied.status, 403);
+  assert.equal(denied.headers.get("www-authenticate"), null);
+  assert.deepEqual(await denied.json(), { ok: false, code: "invalid_origin" });
   for (const Origin of [origin, "https://claude.ai"]) assert.equal((await rpc(b, b.accessToken, "ping", undefined, { Origin })).status, 200);
   for (const extra of [{ jsonrpc: "1.0" }, { id: {} }, { id: "x".repeat(129) }, { method: 1 }, { params: [] }]) {
     const value = await (await rpc(b, b.accessToken, "ping", undefined, {}, extra)).json();

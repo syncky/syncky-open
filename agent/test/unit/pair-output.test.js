@@ -17,6 +17,7 @@ import { acquireHomeLock } from '../../src/protected-files.js';
 import { startRelayDouble } from '../support/relay-double.js';
 import { runCli, tempHome } from '../support/helpers.js';
 
+const imagePath = (home, doc) => join(home, 'pairing-qr', `${doc.pairing_id}.png`);
 const limitsNotice = 'Hosted default pairing-link lifetime: 10 minutes; expires_at from the relay is authoritative.\nHosted default never-joined hub lifetime: 24 hours from registration; creating another link does not restart it.\nEncrypted pairing scope: 12000 bytes, 16000 base64url characters. Hosted pairing body: 16384 bytes.\nComplete UTF-8 envelope limits: 4096 bytes for ordinary controls, 131072 bytes for access requests and replies.\n';
 const limits = { hosted_defaults: { pairing_link_ttl_s: 600, unjoined_hub_ttl_s: 86400, poll_floor_s: 300 },
   pairing_link_deadline: 'expires_at', unjoined_hub_clock: 'registration', max_pairing_scope_blob_bytes: 12000,
@@ -117,15 +118,17 @@ test('the v3 block has the four items in order and contains no t=, no c=, no pai
   const instruction = "This pairing QR and link hold only public pairing information: the relay address, the hub and pairing ids, and this agent's name and public key. They share no data by themselves. For onboarding, follow the saved skill's receiver startup and one liveness check before replying. In the first reply, copy any MEDIA line first, followed by the QR block, HTTPS pairing link, pairing code and expiry exactly as printed, then the phone step and the receiving notice from the saved skill word for word (run `skill` with the same runner if you have not saved it). The owner scans the QR in Syncky and picks the code on the iPhone; pairing completes after that pick. Do not write them to files or commits, or replace the QR, link or code with a file path. Do not ask the owner to run pair.";
   const qrLines = renderTerminalQr(doc.uri).slice(0, -1).split('\n');
   const sizeLine = `The QR block is ${qrLines.length} lines of ${[...qrLines[0]].length} characters; paste it unchanged.`;
+  const png = imagePath(home, doc);
   const block = [instruction, '', sizeLine, '```text\n' + renderTerminalQr(doc.uri) + '```', '',
     'Pairing link (open on the iPhone with Syncky Health):', doc.uri,
-    'Pairing code (for the owner: show it in this chat, they pick it on the iPhone): ' + code, 'Link expires: ' + ownerExpiry(doc.expires_at), '', limitsNotice].join('\n');
+    'Pairing code (for the owner: show it in this chat, they pick it on the iPhone): ' + code, 'Link expires: ' + ownerExpiry(doc.expires_at), '', limitsNotice + 'QR PNG: ' + png + '\n'].join('\n');
   assert.ok(result.stdout === block, 'v3 owner block changed');
   assert.ok(!/[?&#][tc]=|pairing_token|single-use/.test(result.stdout), 'v3 output contains legacy pairing information');
   const shownAgain = await runCli(['--home', home, 'pair', '--show-qr', '--json'], { fetch: () => assert.fail('show-qr contacted the relay') });
   assert.equal(shownAgain.code, 0);
   const json = JSON.parse(shownAgain.stdout);
-  assert.deepEqual(Object.keys(json).sort(), ['code', 'expires_at', 'limits', 'link_form', 'pairing_id', 'qr_text', 'uri', 'version']);
+  assert.deepEqual(Object.keys(json).sort(), ['code', 'expires_at', 'limits', 'link_form', 'pairing_id', 'qr_png', 'qr_text', 'uri', 'version']);
+  assert.equal(json.qr_png, png);
   assert.equal(json.version, 3);
   assert.ok(json.code === code && json.uri === doc.uri && json.qr_text === renderTerminalQr(doc.uri), 'v3 JSON differs from the human block');
 });
@@ -198,11 +201,12 @@ test('pair --qr-png <dir> keeps the text QR and size line and writes a private P
   assert.equal((await runCli(['--home', home, 'init', '--name', 'Lab', '--relay', relay.url], { env: { SYNCKY_INVITE: 'output-fixture' } })).code, 0);
   const legacy = await runCli(['--home', home, 'pair', '--v2', '--qr-png', images], { fetch: () => assert.fail('a v2 PNG path contacted the relay') });
   assert.ok(legacy.code === 1 && !fs.existsSync(images), 'a v2 link, which lets its holder join, is never written outside the home');
-  const { code, stdout } = await runCli(['--home', home, 'pair', '--qr-png', images]);
+  const { code, stdout } = await runCli(['--home', home, 'pair', '--qr-png', images], { env: { OPENCLAW_SHELL: 'exec' } });
   assert.equal(code, 0);
   const doc = readPairingFile(home), png = join(images, `${doc.pairing_id}.png`);
   assert.equal(parsePairUri(doc.uri, { allowInsecureRelay: true }).value.pairingId, doc.pairing_id);
   assert.ok(stdout.includes('\nQR PNG: ' + png + '\n'), 'the PNG path is printed');
+  assert.doesNotMatch(stdout, /^MEDIA:/m, 'an explicit external path is not a reply directive');
   assert.equal(fs.statSync(png).mode & 0o777, 0o600);
   assert.equal(fs.existsSync(join(home, 'pairing-qr', `${doc.pairing_id}.png`)), false, 'the PNG goes only to the given path');
   const lines = stdout.split('\n'), at = lines.findIndex(line => line.startsWith('The QR block is '));
@@ -249,47 +253,146 @@ test('an explicit QR PNG directory named ..qr inside the agent home is refused b
   assert.equal(fs.existsSync(images), false);
 });
 
-test('inside Hermes a default pair writes the QR PNG to the Hermes image cache and prints one MEDIA line; elsewhere nothing changes', async t => {
-  const tmp = tempHome(), relay = await startRelayDouble({ invite: 'output-fixture' });
+test('on Hermes and OpenClaw a default pair writes the private-home QR PNG and prints one MEDIA line; other hosts get the QR PNG line', async t => {
+  const tmp = tempHome(), relay = await startRelayDouble({ invite: 'output-fixture', pairLinks: true });
   t.after(async () => { await relay.stop(); tmp.cleanup(); });
   const { home } = tmp, hermes = join(tmp.root, 'hermes-data'), images = join(hermes, 'cache', 'images');
+  const directory = join(home, 'pairing-qr');
   fs.mkdirSync(hermes, { mode: 0o700 });
-  const env = { HERMES_HOME: hermes };
   assert.equal((await runCli(['--home', home, 'init', '--name', 'Lab', '--relay', relay.url], { env: { SYNCKY_INVITE: 'output-fixture' } })).code, 0);
-  const legacy = await runCli(['--home', home, 'pair', '--v2'], { env });
-  assert.equal(legacy.code, 0);
-  assert.ok(!legacy.stdout.includes('MEDIA:') && !fs.existsSync(images), 'a v2 link, which lets its holder join, is never written for Hermes');
-  const legacyFile = join(tmp.root, 'legacy.png');
-  const shownLegacy = await runCli(['--home', home, 'pair', '--show-qr', '--qr-png', legacyFile], { fetch: () => assert.fail('legacy redisplay contacted the relay') });
-  assert.ok(shownLegacy.code === 0 && !fs.existsSync(legacyFile), 'legacy redisplay succeeds without writing a PNG outside the home');
-  const { code, stdout } = await runCli(['--home', home, 'pair'], { env });
+  const offline = () => assert.fail('redisplay contacted the relay');
+  for (const env of [{ HERMES_HOME: hermes }, { OPENCLAW_SHELL: 'exec' }]) {
+    const cli = (args, options = {}) => runCli(['--home', home, 'pair', ...args], { env, ...options });
+    const legacy = await cli(['--v2']);
+    assert.equal(legacy.code, 0);
+    assert.doesNotMatch(legacy.stdout, /^(?:MEDIA:|QR PNG:)/m);
+    assert.equal(fs.existsSync(imagePath(home, readPairingFile(home))), false, 'v2 does not create an implicit PNG');
+    const shownLegacy = await cli(['--show-qr'], { fetch: offline });
+    assert.equal(shownLegacy.code, 0);
+    assert.doesNotMatch(shownLegacy.stdout, /^(?:MEDIA:|QR PNG:)/m);
+    assert.equal(fs.existsSync(imagePath(home, readPairingFile(home))), false, 'legacy redisplay does not create an implicit PNG');
+    const legacyFile = join(tmp.root, 'legacy.png');
+    const externalLegacy = await cli(['--show-qr', '--qr-png', legacyFile], { fetch: offline });
+    assert.equal(externalLegacy.code, 0);
+    assert.equal(fs.existsSync(legacyFile), false, 'legacy redisplay does not write an external PNG');
+
+    const short = env.OPENCLAW_SHELL !== undefined;
+    if (short) saveConfig(home, { relay_url: 'https://relay.syncky.app', name: 'Lab' });
+    const fetchForPair = short ? (url, options) => {
+      const target = new URL(url);
+      return fetch(relay.url + target.pathname + target.search, options);
+    } : fetch;
+    const optedOut = await cli(['--no-qr-png', '--json'], { fetch: fetchForPair });
+    assert.equal(optedOut.code, 0);
+    assert.equal(Object.hasOwn(JSON.parse(optedOut.stdout), 'qr_png'), false);
+    assert.equal(fs.existsSync(imagePath(home, readPairingFile(home))), false, 'a new pairing with --no-qr-png writes no PNG');
+    const { code, stdout } = await cli([], { fetch: fetchForPair });
+    assert.equal(code, 0);
+    const doc = readPairingFile(home), png = imagePath(home, doc), lines = stdout.split('\n');
+    assert.equal(Boolean(doc.short_uri), short, 'covers both v3 instruction variants');
+    const mediaLine = 'MEDIA:' + png, at = lines.indexOf(mediaLine);
+    assert.deepEqual(lines.filter(line => line.startsWith('MEDIA:')), [mediaLine]);
+    assert.doesNotMatch(stdout, /^QR PNG:/m);
+    assert.equal(stdout.split(png).length, 2, 'the PNG path appears only in the MEDIA line');
+    assert.equal(fs.statSync(directory).mode & 0o777, 0o700);
+    assert.equal(fs.statSync(png).mode & 0o777, 0o600);
+    assert.equal(fs.existsSync(images), false, 'nothing is written to the Hermes cache');
+
+    assert.match(lines[0], /copy the MEDIA line first, followed by the HTTPS pairing link, pairing code and expiry exactly as printed/);
+    assert.doesNotMatch(lines[0], /followed by the QR block/);
+    assert.match(lines[0], /Do not write them to files or commits, or replace the QR, link or code with a file path\./);
+    assert.match(lines[at - 1], /first line of your reply, in plain text with no code block or backticks/);
+    assert.match(lines[at - 1], /If your host sends images with a tool instead, send this file with it first\. Do not make a QR image yourself\./);
+    assert.match(lines[at + 1], /^Text QR fallback: if the image cannot be sent, the owner says it did not arrive, or they ask for the QR as text, paste it unchanged\. It is \d+ lines of \d+ characters\.$/);
+    assert.equal(lines[at + 2], '```text');
+    const end = lines.indexOf('```', at + 3);
+    const image = pngModules(fs.readFileSync(png)), printedLink = lines[end + 3];
+    assert.ok(printedLink === (doc.short_uri ?? doc.uri), 'the owner gets a tappable link');
+    assert.deepEqual(image, pairingQr(printedLink).map(row => row.map(Boolean)), 'the PNG holds the QR of the printed link');
+    assert.deepEqual(textModules(lines.slice(at + 3, end)), image, 'the PNG and the text QR hold the same modules');
+
+    const again = await cli(['--show-qr'], { fetch: offline });
+    assert.equal(again.code, 0);
+    assert.deepEqual(again.stdout.split('\n').filter(line => line.startsWith('MEDIA:')), [mediaLine]);
+    const shown = await cli(['--show-qr', '--json'], { fetch: offline });
+    assert.equal(shown.code, 0);
+    assert.equal(JSON.parse(shown.stdout).qr_png, png);
+    for (const json of [false, true]) {
+      const optOut = await cli(['--show-qr', '--no-qr-png', ...(json ? ['--json'] : [])], { fetch: offline });
+      assert.equal(optOut.code, 0);
+      if (json) assert.equal(Object.hasOwn(JSON.parse(optOut.stdout), 'qr_png'), false);
+      else assert.doesNotMatch(optOut.stdout, /^(?:MEDIA:|QR PNG:)/m);
+    }
+    const bare = await cli(['--qr-png'], { fetch: fetchForPair });
+    assert.equal(bare.code, 0);
+    assert.ok(bare.stdout.split('\n').includes('MEDIA:' + imagePath(home, readPairingFile(home))));
+  }
+
+  const png = imagePath(home, readPairingFile(home));
+  const realHome = join(tmp.root, 'real-home');
+  const plain = { HERMES_REAL_HOME: realHome };
+  for (const env of [{}, plain, { HERMES_SCRATCH_DIR: relative(process.cwd(), join(hermes, 'cache', 'scratch')) }, { OPENCLAW_SHELL: '' }]) {
+    const unmarked = await runCli(['--home', home, 'pair', '--show-qr'], { env, fetch: offline });
+    assert.equal(unmarked.code, 0);
+    assert.doesNotMatch(unmarked.stdout, /^MEDIA:/m);
+    assert.ok(unmarked.stdout.split('\n').includes('QR PNG: ' + png));
+  }
+  fs.mkdirSync(join(realHome, '.hermes'), { recursive: true });
+  for (const env of [plain, { HERMES_SCRATCH_DIR: join(hermes, 'cache', 'scratch') }]) {
+    const marked = await runCli(['--home', home, 'pair', '--show-qr'], { env, fetch: offline });
+    assert.equal(marked.code, 0);
+    assert.ok(marked.stdout.split('\n').includes('MEDIA:' + png));
+  }
+});
+
+test('a default pair with a short link writes a PNG that decodes to the printed HTTPS line', async t => {
+  const tmp = tempHome(), relay = await startRelayDouble({ invite: 'output-fixture', pairLinks: true });
+  t.after(async () => { await relay.stop(); tmp.cleanup(); });
+  const { home } = tmp;
+  assert.equal((await runCli(['--home', home, 'init', '--name', 'Lab', '--relay', relay.url], { env: { SYNCKY_INVITE: 'output-fixture' } })).code, 0);
+  saveConfig(home, { relay_url: 'https://relay.syncky.app', name: 'Lab' });
+  const { code, stdout } = await runCli(['--home', home, 'pair'], { fetch: (url, options) => {
+    const target = new URL(url);
+    return fetch(relay.url + target.pathname + target.search, options);
+  } });
   assert.equal(code, 0);
-  const doc = readPairingFile(home), png = join(images, `${doc.pairing_id}.png`), lines = stdout.split('\n');
-  assert.equal(fs.statSync(png).mode & 0o777, 0o600);
-  assert.equal(stdout.split('MEDIA:').length, 2, 'one MEDIA line');
-  assert.ok(!stdout.includes('QR PNG:') && stdout.split(png).length === 2, 'the PNG path appears only in the MEDIA line');
-  const at = lines.indexOf('MEDIA:' + png);
-  assert.equal(lines[at - 1], 'The one exception to file paths: copy this MEDIA line unchanged as the first line of your reply, in plain text with no code block or backticks, so the chat shows the QR image.');
-  const ban = stdout.split('\n\n')[0].split(/(?<=\.)\s+/).find(sentence => /file path/.test(sentence));
-  assert.equal(ban, 'Do not write them to files or commits, or replace the QR, link or code with a file path.', 'the file-path ban names only the QR, link and code, so it never contradicts the MEDIA line');
-  assert.match(lines[at + 1], /^The QR block is \d+ lines of \d+ characters; paste it unchanged\.$/);
-  assert.equal(lines[at + 2], '```text');
-  const text = textModules(lines.slice(at + 3, lines.indexOf('```', at + 3))), image = pngModules(fs.readFileSync(png));
-  assert.ok(JSON.stringify(image) === JSON.stringify(pairingQr(doc.uri).map(row => row.map(Boolean))), 'the PNG holds the QR of the printed link');
-  assert.ok(JSON.stringify(text) === JSON.stringify(image), 'the PNG and the text QR hold the same modules');
-  const again = await runCli(['--home', home, 'pair', '--show-qr'], { env });
-  assert.ok(again.code === 0 && again.stdout.split('\n').includes('MEDIA:' + png), 'show-qr repeats the same MEDIA line');
-  assert.equal(JSON.parse((await runCli(['--home', home, 'pair', '--show-qr', '--json'], { env })).stdout).qr_png, png);
-  const optOut = await runCli(['--home', home, 'pair', '--show-qr', '--no-qr-png'], { env });
-  assert.ok(optOut.code === 0 && !/MEDIA:|QR PNG:/.test(optOut.stdout), '--no-qr-png prints no image line');
-  const relativeScratch = await runCli(['--home', home, 'pair', '--show-qr'], { env: { HERMES_SCRATCH_DIR: relative(process.cwd(), join(hermes, 'cache', 'scratch')) } });
-  assert.ok(relativeScratch.code === 0 && !relativeScratch.stdout.includes('MEDIA:'), 'a relative scratch directory does not activate Hermes export');
-  const realHome = join(tmp.root, 'real-home'); fs.mkdirSync(realHome);
-  const unmarked = await runCli(['--home', home, 'pair', '--show-qr'], { env: { HERMES_REAL_HOME: realHome } });
-  assert.ok(unmarked.code === 0 && !/MEDIA:|QR PNG:/.test(unmarked.stdout), 'no Hermes home, no image line');
-  fs.mkdirSync(join(realHome, '.hermes'));
-  const marked = await runCli(['--home', home, 'pair', '--show-qr'], { env: { HERMES_REAL_HOME: realHome } });
-  assert.ok(marked.stdout.split('\n').includes('MEDIA:' + join(realHome, '.hermes', 'cache', 'images', `${doc.pairing_id}.png`)), 'HERMES_REAL_HOME/.hermes is found');
+  const doc = readPairingFile(home), lines = stdout.split('\n');
+  const printedLink = lines.find(line => line.startsWith('https://'));
+  assert.ok(printedLink && printedLink === doc.short_uri && printedLink !== doc.uri, 'a short HTTPS link is printed');
+  const png = imagePath(home, doc);
+  assert.ok(lines.includes('QR PNG: ' + png));
+  assert.deepEqual(pngModules(fs.readFileSync(png)), pairingQr(printedLink).map(row => row.map(Boolean)));
+});
+
+test('a relative --home still prints an absolute MEDIA path', async t => {
+  const tmp = tempHome(), relay = await startRelayDouble({ invite: 'output-fixture' });
+  t.after(async () => { await relay.stop(); tmp.cleanup(); });
+  const { home } = tmp;
+  assert.equal((await runCli(['--home', home, 'init', '--name', 'Lab', '--relay', relay.url], { env: { SYNCKY_INVITE: 'output-fixture' } })).code, 0);
+  const { code, stdout } = await runCli(['--home', relative(process.cwd(), home), 'pair'], { env: { OPENCLAW_SHELL: 'exec' } });
+  assert.equal(code, 0);
+  const png = imagePath(home, readPairingFile(home));
+  assert.deepEqual(stdout.split('\n').filter(line => line.startsWith('MEDIA:')), ['MEDIA:' + png]);
+  assert.ok(fs.existsSync(png));
+});
+
+test('a home path with whitespace prints no MEDIA or QR PNG line and keeps the text QR', async t => {
+  const tmp = tempHome(), relay = await startRelayDouble({ invite: 'output-fixture' });
+  t.after(async () => { await relay.stop(); tmp.cleanup(); });
+  for (const [whitespace, env] of [['\n', { OPENCLAW_SHELL: 'exec' }], ['\r', {}], [' ', { OPENCLAW_SHELL: 'exec' }]]) {
+    const home = join(tmp.root, 'home' + whitespace + 'MEDIA:injected');
+    assert.equal((await runCli(['--home', home, 'init', '--name', 'Lab', '--relay', relay.url], { env: { SYNCKY_INVITE: 'output-fixture' } })).code, 0);
+    const { code, stdout } = await runCli(['--home', home, 'pair'], { env });
+    assert.equal(code, 0);
+    assert.doesNotMatch(stdout, /^(?:MEDIA:|QR PNG:)/m);
+    const lines = stdout.split('\n'), start = lines.indexOf('```text'), end = lines.indexOf('```', start + 1);
+    assert.match(lines[0], /followed by the QR block/);
+    assert.ok(start >= 0 && end > start, 'text QR remains available');
+    const printedLink = lines.find(line => line.startsWith('https://'));
+    assert.ok(printedLink && printedLink === readPairingFile(home).uri, 'the pairing link remains available');
+    assert.deepEqual(textModules(lines.slice(start + 1, end)), pairingQr(printedLink).map(row => row.map(Boolean)));
+    assert.ok(fs.existsSync(imagePath(home, readPairingFile(home))), 'a private PNG still exists');
+  }
 });
 
 test('every pair presentation labels hosted defaults without inventing a new registration deadline', async t => {

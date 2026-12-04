@@ -9,7 +9,7 @@ import { createRuntime, readSkill, validateSend, AGENT_VERSION, INBOX_MAX_LIMIT 
 import { createSkillUpdater } from './skill-update.js';
 import { registerAgent } from './register.js';
 import { createPairingService, readPairingFile } from './pairing.js';
-import { hermesImageDirectory, isInsideDirectory } from './pair-qr.js';
+import { hermesRoot, hostMediaDirective, isInsideDirectory } from './pair-qr.js';
 import { pairOutput } from './pair-output.js';
 import { readHomeState } from './home-state.js';
 import { loadSecrets } from './secrets.js';
@@ -348,7 +348,7 @@ export async function main(argv, { env = process.env, stdout = process.stdout, s
       if (!SERVICE_MODES.includes(positionals[0])) throw new UsageError(`${command} requires install, verify or remove`);
       if (!isAbsolute(home)) throw new UsageError(`${command} requires an absolute agent home`);
       const outcome = await runServiceScript(command, positionals[0], { env: { ...env, SYNCKY_AGENT_HOME: home } });
-      if (flags.json) json(outcome); else print(`${outcome.result} ${outcome.supervisor ?? outcome.gateway}\n`);
+      if (flags.json) json(outcome); else print(`${outcome.result} ${outcome.gateways?.join(' ') ?? outcome.supervisor ?? outcome.gateway}\n`);
       return 0;
     }
     if (command === 'selftest') { const result = await runSelftest({ dir: protocolDir(env) }); json(result); return result.ok ? 0 : 4; }
@@ -451,14 +451,18 @@ export async function main(argv, { env = process.env, stdout = process.stdout, s
       if (!isAbsolute(flags['qr-png']) || isInsideDirectory(home, flags['qr-png'])) throw new UsageError('a QR PNG path must be absolute and outside the agent home');
     }
     if (flags['qr-png'] !== undefined && flags['no-qr-png']) throw new UsageError('--qr-png and --no-qr-png cannot be combined');
-    const hostQrDirectory = command === 'pair' && flags['qr-png'] === undefined && !flags['no-qr-png'] && !flags.v1 && !flags.v2 ? hermesImageDirectory(env, home) : null;
-    const images = { qrPng: flags['qr-png'], qrSvg: flags['qr-svg'], hostQrDirectory };
+    const defaultPng = command === 'pair' && flags['qr-png'] === undefined && !flags['no-qr-png'] && !flags.v1 && !flags.v2;
+    const images = { qrPng: flags['qr-png'], qrSvg: flags['qr-svg'], defaultPng, hermesRoot: command === 'pair' ? hermesRoot(env, { fs }) : null };
     const started = command === 'pair' ? flags['show-qr'] ? await retryHomeLock(() => pairing.showPairing(images)) : await pairing.startPairing({ ...images, v1: flags.v1, v2: flags.v2,
       ...(flags.read !== undefined && { read: flags.read.split(',') }), ...(flags.write !== undefined && { write: flags.write.split(',') }) }) : await retryHomeLock(() => pairing.currentPairing({ includeCompleted: true }));
     if (!started) throw new LocalStateError('pairing_expired','no pending pairing');
-    if (command === 'pair') print(pairOutput(started, { json: flags.json, noQr: flags['no-qr'],
-      pngRequested: typeof flags['qr-png'] === 'string',
-      media: hostQrDirectory !== null && started.qr_png === join(hostQrDirectory, `${started.pairing_id}.png`) }));
+    if (command === 'pair') {
+      if (flags['no-qr-png']) delete started.qr_png;
+      const pngRequested = typeof flags['qr-png'] === 'string';
+      const media = started.version === 3 && !flags['no-qr-png'] && !pngRequested && hostMediaDirective(env, { fs })
+        && started.qr_png === resolve(home, 'pairing-qr', `${started.pairing_id}.png`);
+      print(pairOutput(started, { json: flags.json, noQr: flags['no-qr'], noQrPng: flags['no-qr-png'], pngRequested, media }));
+    }
     if (command === 'pair' && !flags.wait) {
       if (!flags['show-qr'] && [2, 3].includes(started.version)) spawnPairWaiter(home, started.pairing_id, { spawn, env, logger, flags });
       return 0;

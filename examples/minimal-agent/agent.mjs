@@ -371,14 +371,14 @@ export async function handleMessage(home, state, msg) {
         if (state.active_pairing && PAIRING_ID_RE.test(b.pairing_id) && b.pairing_id !== state.active_pairing) state.members[b.member_id].pick_until = 0;
       }
       if (msg.event === "member_revoked" && known && !members.some((m) => m.member_id === b.member_id)) Object.assign(known, { state: "revoked", answer: undefined });
-      for (const c of Object.values(state.commands)) if (msg.event === "message_expired" && c.msg_id === b.msg_id && ["pending", "sent"].includes(c.state)) c.state = "expired";
+      for (const c of Object.values(state.commands)) if (msg.event === "message_expired" && c.msg_id === b.msg_id && ["pending", "sent"].includes(c.state) && !c.awaiting_user) c.state = "expired";
       return console.log(`${tag}: ${clean(msg.event)}${typeof b.member_id === "string" ? ` ${clean(b.member_id)}` : ""}`);
     }
     const list = (x) => (Array.isArray(x) ? x : []), types = list(inner.samples).map((s) => (/^[a-z0-9_]{1,64}$/.test(s?.type) ? s.type : "unknown"));
     for (const a of list(inner.acks)) {
       const c = Object.hasOwn(state.commands, a?.command_id) ? state.commands[a.command_id] : null;
       if (c?.to !== msg.from || (a.version ?? 1) !== c.version || !(["pending", "sent", "expired"].includes(c.state) || (c.state === "applied" && a.status === "deleted_by_user"))) continue;
-      if (["applied", "rejected", "deleted_by_user"].includes(a.status)) { c.state = a.status; delete c.reason; delete c.detail; }
+      if (a.status === "awaiting_user" && a.reason === undefined && a.detail === undefined) Object.assign(c, { state: "sent", awaiting_user: true }); else if (["applied", "rejected", "deleted_by_user"].includes(a.status)) { c.state = a.status; delete c.awaiting_user; delete c.reason; delete c.detail; }
       if (a.status === "rejected") c.reason = /^[a-z_]{1,32}$/.test(a.reason) ? a.reason : "unknown";
       if (a.status === "rejected" && typeof a.detail === "string" && /^[a-z_]{1,32}$/.test(a.detail)) c.detail = a.detail;
     }
@@ -443,8 +443,8 @@ async function sendWater(home, state, { liters, to }) {
   const plaintext = JSON.stringify({ v: 1, type: "commands", commands: [{ command_id, version: 1, op: "write", type: "dietary_water", value: liters, unit: "L", start: at, end: at }] });
   const envelope = await sealEnvelope({ hubId: state.hub_id, from: state.member_id, sk: state.sk, recipients: [{ member_id: to, pk: target.pk }], plaintext, msgId });
   const res = await relayCall(state, "POST", "/v1/messages", { body: JSON.stringify(envelope) });
-  updateState(home, ({ commands: { [command_id]: c } }) => c.state === "pending" && Object.assign(c, { state: "sent", seq: res?.seq }));
-  console.log(`Sent ${command_id} to ${to}. The phone applies it on its next sync; poll then shows its ack.`);
+  updateState(home, ({ commands: { [command_id]: c } }) => (c.state === "pending" || c.awaiting_user) && Object.assign(c, { state: "sent", seq: res?.seq }));
+  console.log(`Sent ${command_id} to ${to}. Poll for the phone's acknowledgment.`);
 }
 const COMMANDS = {
   init: { options: { relay: { type: "string" }, invite: { type: "string" }, name: { type: "string" } } },
@@ -489,7 +489,7 @@ async function main(argv) {
   if (name === "send-water") return sendWater(home, state, values);
   console.log(`relay ${state.relay}\nhub ${state.hub_id}, this agent ${state.member_id} "${clean(state.name)}"\nlast seq ${state.last_seq}`);
   for (const [id, m] of Object.entries(state.members)) console.log(`member ${id} "${clean(m.name)}": ${m.state === "joined" ? "not confirmed" : m.state}`);
-  for (const [id, c] of Object.entries(state.commands)) console.log(`command ${id} v${c.version} dietary_water to ${c.to}: ${c.state}${c.reason ? ` (${c.reason}${c.detail ? `/${c.detail}` : ""})` : ""}`);
+  for (const [id, c] of Object.entries(state.commands)) console.log(`command ${id} v${c.version} dietary_water to ${c.to}: ${c.state}${c.awaiting_user ? " (awaiting_user)" : ""}${c.reason ? ` (${c.reason}${c.detail ? `/${c.detail}` : ""})` : ""}`);
 }
 if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
   process.umask(0o077);

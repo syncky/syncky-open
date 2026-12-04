@@ -143,7 +143,9 @@ test('status and MCP omit pairing, access and diagnostics refs and wait keys whi
       const status = output.json.result?.structuredContent ?? output.json;
       assert.deepEqual(status.transport.response_waits.map(w => w.kind).sort(), ['access', 'command', 'diagnostics', ...(completed ? [] : ['pairing'])]);
       for (const ref of [requestedScope.request_ref, accessRef, diagnosticsRef]) assert.ok(!(output.stdout + output.stderr).includes(ref));
-      assert.doesNotMatch(output.stdout + output.stderr, /"request_ref"\s*:|private-command/);
+      assert.doesNotMatch(output.stdout + output.stderr, /"request_ref"\s*:/);
+      const command = status.transport.response_waits.find(w => w.kind === 'command');
+      assert.equal(command.command_id, 'private-command'); assert.equal(command.version, 2);
       assert.deepEqual(status.transport.response_waits.filter(w => w.completed_at !== undefined).map(w => w.kind).sort(), completed ? ['access', 'diagnostics'] : []);
     }
   }

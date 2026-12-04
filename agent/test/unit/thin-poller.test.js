@@ -15,7 +15,7 @@ import { createThinTransport } from "../../src/thin-transport.js";
 import { createThinPairing } from "../../src/thin-pairing.js";
 import { createPairingService, readPairingFile } from "../../src/pairing.js";
 import { createOutbox } from "../../src/outbox.js";
-import { activateResponseWaits } from "../../src/response-waits.js";
+import { activateResponseWaits, completeResponseWaits, RESPONSE_WAIT_MS } from "../../src/response-waits.js";
 import { acquireHomeLock } from "../../src/protected-files.js";
 import { pairProof } from "../../src/pair-code.js";
 import { b64uDecode } from "../../src/encoding.js";
@@ -32,6 +32,39 @@ function receiverFixture(t, relay, homeFixture = setup(t), extra = {}) {
   });
   return { home, clock, steps, sockets, poller };
 }
+
+test('awaiting wait polls at 300 s and opens no socket after the window', async t => {
+  const polls = [];
+  const relay = { async getMessages(_query, { commandAck }) {
+    polls.push({ at: clock.now(), commandAck }); return { messages: [] };
+  } };
+  const { home, clock, steps, sockets, poller } = receiverFixture(t, relay);
+  const at = clock.now(), sentAt = at - RESPONSE_WAIT_MS, lastPoll = at - 299000;
+  updateHomeState(home, s => {
+    s.transport.last_poll_at = s.transport.poll_attempt_at = lastPoll;
+    activateResponseWaits(s, [{ state: 'sent', sent_at: new Date(sentAt).toISOString(), response_waits: [{ kind: 'command',
+      member_id: keys.dev1.member_id, public_key: keys.dev1.pk, command_id: 'one', version: 1, opened_at: sentAt, expires_at: null }] }], lastPoll);
+    completeResponseWaits(s, keys.dev1.member_id, keys.dev1.pk, { v: 1, type: 'sync',
+      acks: [{ command_id: 'one', version: 1, status: 'awaiting_user' }] }, lastPoll);
+  });
+  const receiver = poller.start();
+  try {
+    let paused = await steps.next();
+    assert.deepEqual(polls, []);
+    assert.equal(sockets.length, 0);
+    assert.equal(readHomeState(home).transport.next_poll_at, lastPoll + 300000);
+    clock.advance(1000);
+    paused.resume();
+    paused = await steps.next();
+    assert.deepEqual(polls, [{ at: at + 1000, commandAck: false }]);
+    assert.equal(readHomeState(home).transport.next_poll_at, at + 301000);
+    clock.advance(300000);
+    paused.resume();
+    await steps.next();
+    assert.deepEqual(polls, [{ at: at + 1000, commandAck: false }, { at: at + 301000, commandAck: false }]);
+    assert.equal(sockets.length, 0);
+  } finally { await receiver.stop(); }
+});
 
 test('subscription and hints wake the single cursor owner after ACK, including hints during pagination', async t => {
   const homeFixture = setup(t), calls = [];

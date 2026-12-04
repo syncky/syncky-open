@@ -33,6 +33,15 @@ export function canonicalOrigin(value) {
       !(url.protocol === "https:" || url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(hostname))) fail(400, "invalid_origin");
   return url.origin;
 }
+export function canonicalResource(value) {
+  if (typeof value !== "string" || value.length > 2048 || /[?#]/.test(value)) return null;
+  if (!/^https?:\/\//i.test(value) || /[\s\x00-\x1f\x7f\\]/.test(value)) return null;
+  let url;
+  try { url = new URL(value); } catch { return null; }
+  if (url.username || url.password) return null;
+  const path = url.pathname;
+  return url.origin + (path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path);
+}
 export function checkOrigin(request, store, publicUrl) {
   const url = new URL(request.url);
   const actual = canonicalOrigin(request.url);

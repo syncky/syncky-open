@@ -358,7 +358,7 @@
       "properties": {
         "command_id": { "$ref": "#/$defs/command_id" },
         "version": { "$ref": "#/$defs/version" },
-        "status": { "type": "string", "enum": ["applied", "rejected", "deleted_by_user"] },
+        "status": { "type": "string", "enum": ["applied", "rejected", "deleted_by_user", "awaiting_user"] },
         "reason": { "type": "string", "enum": ["type_not_allowed", "type_not_in_scope", "value_out_of_range", "healthkit_denied", "invalid"] },
         "detail": { "type": "string", "pattern": "^[a-z_]{1,32}$" }
       },

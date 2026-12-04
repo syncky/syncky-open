@@ -40,7 +40,9 @@ export function client(runtime) {
     check(page.status === 200 && html.includes("Local AI") && html.includes("steps") && html.includes("health and fitness") && html.includes("claude.ai"), "runtime consent disclosure");
     const approval = await b.post("/oauth/authorize", { consent: hidden(html, "consent"), scope, decision: "approve" });
     check(approval.status === 303, "runtime explicit consent");
-    const code = new URL(approval.headers.get("location")).searchParams.get("code");
+    const location = new URL(approval.headers.get("location"));
+    check(location.searchParams.get("iss") === b.origin, "runtime authorization response issuer");
+    const code = location.searchParams.get("code");
     const exchange = { grant_type: "authorization_code", client_id: registered.client_id, code, code_verifier: verifier, redirect_uri: callback, resource: b.origin + "/mcp" };
     const headers = registered.client_secret ? { Authorization: "Basic " + btoa(registered.client_id + ":" + registered.client_secret) } : {};
     if (beforeExchange) await beforeExchange(exchange, headers);
@@ -189,6 +191,7 @@ export async function authorization(runtime) {
   for (const method of ["initialize", "notifications/initialized", "ping", "tools/list", "tools/call", "unknown"]) {
     const denied = await b.rpc(tokens.access_token, method, method === "tools/call" ? { name: "syncky_query", arguments: { type: "steps" } } : undefined);
     check(denied.status === 403 && (await denied.json()).code === "consent_required", "runtime every MCP method requires consent");
+    check(denied.headers.get("www-authenticate") === `Bearer error="insufficient_scope", scope="read:steps", resource_metadata="${b.origin}/.well-known/oauth-protected-resource/mcp"`, "runtime MCP consent challenge");
   }
   await runtime.run("UPDATE grants SET consented = 1 WHERE client_id = ?", registered.client_id);
   for (const token of [b.token, runtime.password, b.cookie.split("=")[1]]) check((await b.rpc(token)).status === 401, "runtime credential separation MCP");

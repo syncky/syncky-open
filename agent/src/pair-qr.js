@@ -67,14 +67,33 @@ export function isInsideDirectory(parent, path, { fs = nodeFs } = {}) {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
-// Hermes delivers a reply line `MEDIA:<path>` as an attachment and always accepts files under its cache/images.
-export function hermesImageDirectory(env = {}, home, { fs = nodeFs } = {}) {
+export function hermesRoot(env = {}, { fs = nodeFs } = {}) {
   const directory = path => { try { return isAbsolute(path) && fs.statSync(path).isDirectory() ? path : null; } catch { return null; } };
   const scratch = typeof env.HERMES_SCRATCH_DIR === 'string' && isAbsolute(env.HERMES_SCRATCH_DIR) && /[/\\]cache[/\\]scratch[/\\]?$/.test(env.HERMES_SCRATCH_DIR) ? dirname(dirname(resolve(env.HERMES_SCRATCH_DIR))) : '';
-  const root = directory(env.HERMES_HOME ?? '') ?? directory(scratch) ?? (env.HERMES_REAL_HOME ? directory(join(env.HERMES_REAL_HOME, '.hermes')) : null);
-  if (!root) return null;
-  const images = join(root, 'cache', 'images');
-  return isInsideDirectory(home, images, { fs }) ? null : images;
+  return directory(env.HERMES_HOME ?? '') ?? directory(scratch) ?? (env.HERMES_REAL_HOME ? directory(join(env.HERMES_REAL_HOME, '.hermes')) : null);
+}
+
+// Hermes strict media delivery trusts recent files for 600 seconds, the pairing link lifetime.
+export function hostMediaDirective(env = {}, { fs = nodeFs } = {}) {
+  return hermesRoot(env, { fs }) !== null || (typeof env.OPENCLAW_SHELL === 'string' && env.OPENCLAW_SHELL.length > 0);
+}
+
+export function cleanupHermesQrCopies(root, ids, { fs = nodeFs } = {}) {
+  if (!root || !process.getuid) return;
+  let images;
+  try {
+    const realRoot = fs.realpathSync(root), cache = join(realRoot, 'cache');
+    images = join(cache, 'images');
+    if (![realRoot, cache, images].every(path => fs.lstatSync(path).isDirectory())) return;
+  } catch { return; }
+  const uid = process.getuid();
+  for (const id of ids) {
+    if (!isPairingId(id)) continue;
+    try {
+      const path = join(images, `${id}.png`), stat = fs.lstatSync(path);
+      if (stat.isFile() && stat.uid === uid) fs.unlinkSync(path);
+    } catch {}
+  }
 }
 
 export function createHostQrImage(doc, displayedUri, target, { publicLink = false, fs = nodeFs } = {}) {
@@ -112,14 +131,22 @@ export function cleanupPairingQr(home, liveId, { fs = nodeFs } = {}) {
     privateStat(home, { fs, directory: true });
     const directory = join(home, 'pairing-qr');
     if (!privateStat(directory, { fs, directory: true, optional: true })) return;
+    const keepLive = isPairingId(liveId);
     for (const name of fs.readdirSync(directory)) {
-      if (isPairingId(liveId) && ['png', 'svg'].some(format => name === `${liveId}.${format}`)) continue;
+      if (keepLive && ['png', 'svg'].some(format => name === `${liveId}.${format}`)) continue;
       try {
         const path = join(directory, name);
         if (fs.lstatSync(path).isFile()) fs.unlinkSync(path);
       } catch {}
     }
-    syncDirectory(directory, { fs });
+    let directoryToSync = directory;
+    if (!keepLive) {
+      try {
+        fs.rmdirSync(directory);
+        directoryToSync = home;
+      } catch {}
+    }
+    syncDirectory(directoryToSync, { fs });
   } catch {}
 }
 

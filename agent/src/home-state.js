@@ -8,7 +8,7 @@ import { atomicPrivateWrite, parsePrivateJson, privateDirectory, privateStat, re
 import { rewriteInbox, iterateInbox, inboxMetadata, inboxCursor, validInboxReplay } from "./inbox.js";
 import { validPairingAccess, validV1Intent } from './pairing-access.js';
 import { validScopeRelease } from './scope-release.js';
-import { validResponseCorrelation, validResponseWaits, validCommandWaitDeadlines, maintainResponseWaits } from "./response-waits.js";
+import { validResponseCorrelation, validResponseWaits, validCommandWaitDeadlines, maintainResponseWaits, RESPONSE_WAIT_MS } from "./response-waits.js";
 
 export const STATE_FILE = "state.json";
 export const MIGRATION_FILE = "migration.json";
@@ -85,10 +85,64 @@ export function newHomeState(identity) {
   return validateHomeState({ version: 1, identity: { ...identity }, members: { [identity.member_id]: { member_id: identity.member_id, public_key: identity.public_key, role: "agent", state: "self" } }, pairings: {}, transport: { cursor: 0, acked_seq: 0, pending_ack: null } });
 }
 
+const waitFields = ["response_waits", "command_wait_deadlines"];
+
+function restoreCommandWaits(state) {
+  const transport = state?.transport, extensions = transport?.command_wait_extensions;
+  if (extensions === undefined) return state;
+  if (!object(extensions)) throw corrupt();
+  for (const field of waitFields) {
+    const details = extensions[field], rows = transport[field];
+    if (details === undefined) continue;
+    if (!object(details) || (rows !== undefined && !object(rows))) throw corrupt();
+    for (const [key, extra] of Object.entries(details)) {
+      if (!object(extra)) throw corrupt();
+      if (!rows || !Object.hasOwn(rows, key)) continue;
+      const legacy = rows[key];
+      if (!object(legacy) || legacy.kind !== "command") throw corrupt();
+      if (extra.state === "awaiting_user" && legacy.completed_at !== undefined) continue;
+      rows[key] = { ...legacy, ...extra };
+    }
+  }
+  delete transport.command_wait_extensions;
+  return state;
+}
+
+export function writeHomeState(home, state, options) {
+  validateHomeState(state);
+  const transport = { ...state.transport }, extensions = {};
+  for (const field of waitFields) {
+    const rows = transport[field];
+    if (rows === undefined) continue;
+    const stored = { ...rows }, details = {};
+    for (const [key, wait] of Object.entries(rows)) {
+      if (wait.kind !== "command") continue;
+      const { awaiting_user_at, outcome, ...legacy } = wait;
+      const extra = { awaiting_user_at, outcome };
+      if (field === "command_wait_deadlines") {
+        extra.completed_at = legacy.completed_at;
+        delete legacy.completed_at;
+      }
+      if (wait.state === "awaiting_user") {
+        extra.state = wait.state;
+        legacy.state = "sent";
+      }
+      legacy.expires_at = wait.opened_at + RESPONSE_WAIT_MS;
+      if (wait.expires_at !== legacy.expires_at) extra.expires_at = wait.expires_at;
+      if (Object.values(extra).some(value => value !== undefined)) details[key] = extra;
+      stored[key] = legacy;
+    }
+    transport[field] = stored;
+    if (Object.keys(details).length) extensions[field] = details;
+  }
+  if (Object.keys(extensions).length) transport.command_wait_extensions = extensions;
+  atomicPrivateWrite(join(home, STATE_FILE), JSON.stringify({ ...state, transport }) + "\n", options);
+}
+
 export function readHomeState(home, { fs = nodeFs } = {}) {
   const bytes = readPrivateFile(join(home, STATE_FILE), { fs, optional: true });
   if (!bytes) throw new LocalStateError(detectLegacyFiles(home, { fs }).length ? "migration_required" : "not_initialized", "thin home state is required");
-  const state = validateHomeState(parsePrivateJson(bytes));
+  const state = validateHomeState(restoreCommandWaits(parsePrivateJson(bytes)));
   if (state.migration) {
     const marker = readPrivateFile(join(home, MIGRATION_FILE), { fs, optional: true });
     if (!marker) throw new LocalStateError("migration_required", "offline migration has not activated");
@@ -103,7 +157,7 @@ export function createHomeState(home, identity, { fs = nodeFs } = {}) {
     if (readPrivateFile(join(home, STATE_FILE), { fs, optional: true })) throw new LocalStateError("already_initialized", "thin home is initialized");
     if (detectLegacyFiles(home, { fs }).length) throw new LocalStateError("migration_required", "offline legacy export is required");
     const state = newHomeState(identity);
-    atomicPrivateWrite(join(home, STATE_FILE), JSON.stringify(state) + "\n", { fs });
+    writeHomeState(home, state, { fs });
     return state;
   }, { fs });
 }
@@ -114,8 +168,7 @@ export function updateHomeState(home, change, { fs = nodeFs } = {}) {
     const result = change(state);
     if (result && typeof result.then === "function") throw new LocalStateError("tx_async", "home mutation must be synchronous");
     if (JSON.stringify(state.identity) !== identity) throw new LocalStateError("key_mismatch", "thin home identity cannot change");
-    validateHomeState(state);
-    atomicPrivateWrite(join(home, STATE_FILE), JSON.stringify(state) + "\n", { fs });
+    writeHomeState(home, state, { fs });
     return result;
   }, { fs });
 }
@@ -220,7 +273,7 @@ export function forgetThinMember(home, memberId, { yes = false, fs = nodeFs } = 
     if (!yes) return counts;
     member.state = "revoked"; member.pair_code = null; member.pair_proof = null;
     maintainResponseWaits(state, Date.now());
-    atomicPrivateWrite(join(home, STATE_FILE), JSON.stringify(state) + "\n", { fs });
+    writeHomeState(home, state, { fs });
     rewriteInbox(home, l => l.record.from !== memberId, { fs });
     for (const [area, entries] of [["held", held], ["outbox", outbox]]) {
       for (const e of entries.filter(belongs)) removePrivateFile(join(home, area, `${e.msg_id}.json`), { fs });

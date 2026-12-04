@@ -10,6 +10,7 @@ import { ERROR_GUIDANCE, errorHint } from '../../src/error-guidance.js';
 import { RelayError } from '../../src/relay-client.js';
 import { pairingWaitHome } from '../support/relay-socket.js';
 import { RESPONSE_WAIT_MS } from '../../src/response-waits.js';
+import { acquireHomeLock } from '../../src/protected-files.js';
 
 test('pair accepts explicit read and write scopes', () => {
   assert.equal(parseArgs(['pair', '--read', 'steps,body_mass', '--write', 'body_mass']).flags.read, 'steps,body_mass');
@@ -138,11 +139,38 @@ function commandReceiveHome(t) {
     assert.equal(result.code, 0);
     assert.equal(JSON.parse(result.stdout).state, 'sent');
   };
-  return { run, receive, send, queries, advance: ms => { at += ms; },
+  return { home, run, receive, send, queries, advance: ms => { at += ms; },
     limitNextPoll: (seconds, reason) => { retryAfter = { seconds, reason }; },
     deliver: async (seq, acks) => { messages = [await delivery(transport, seq, { v: 1, type: 'sync', samples: [], acks, more: false })]; },
   };
 }
+
+test('receive --once under a receiver exits home_locked with inbox guidance', async t => {
+  const phone = commandReceiveHome(t);
+  await phone.deliver(1, []);
+  await phone.receive();
+  phone.advance(1000);
+  await phone.send();
+  phone.advance(2000);
+  await phone.deliver(3, [{ command_id: 'write-1', version: 1, status: 'awaiting_user' }]);
+  assert.equal((await phone.receive()).fetched, 1);
+  const status = await phone.run(['status', '--json']);
+  assert.equal(status.code, 0);
+  assert.equal(JSON.parse(status.stdout).transport.response_waits.find(w => w.kind === 'command').state, 'awaiting_user');
+  const receiver = acquireHomeLock(phone.home, 'receiver', { role: 'receiver' });
+  try {
+    const result = await phone.run(['receive', '--once'], { sleep: async () => {} });
+    assert.equal(result.code, 4);
+    const failure = JSON.parse(result.stderr);
+    assert.equal(failure.error, 'home_locked');
+    assert.match(failure.hint, /syncky inbox/);
+    assert.equal(failure.receiver_running, undefined);
+    const inbox = await phone.run(['inbox', '--json']);
+    assert.equal(inbox.code, 0);
+    assert.equal(JSON.parse(inbox.stdout).records.at(-1).inner.acks[0].status, 'awaiting_user');
+    assert.deepEqual(phone.queries, [null, '1']);
+  } finally { receiver.release(); }
+});
 
 for (const status of ['applied', 'rejected']) test(`receive --once collects the ${status} write acknowledgment seconds after a post-sync send`, async t => {
   const phone = commandReceiveHome(t);

@@ -632,14 +632,14 @@ test('command replies match every target, id and version and unpair clears remai
   pairing.join({ member_id: 'm_dev_2', role: 'device', public_key: keys.dev2.pk }, { verified: true });
   pairing.confirmFingerprint('m_dev_2', readHomeState(home).members.m_dev_2.fingerprint);
   const send = createGenericSender({ home, transport, self, now });
-  const innerText = JSON.stringify({ v: 1, type: 'commands', commands: [{ command_id: 'one', version: 1 }, { command_id: 'one', version: 2 }, { command_id: 'two', version: 1 }] });
+  const innerText = JSON.stringify({ v: 1, type: 'commands', commands: [{ command_id: 'one', version: 2 }, { command_id: 'two', version: 1 }, { command_id: 'three', version: 1 }] });
   for (const to of ['m_dev_1', 'm_dev_2']) await send({ type: 'commands', to, innerText });
   await createOutbox({ home, now, relay: { postMessage: async () => ({ seq: 1 }) } }).flush();
   const active = () => Object.values(readHomeState(home).transport.response_waits).filter(w => w.completed_at === undefined);
   const inbound = createThinInbound({ home, transport, self, now });
-  await inbound.receive(await delivery(transport, 1, { v: 1, type: 'sync', more: false, acks: [{ command_id: 'one', version: 3, status: 'applied' }, { command_id: 'two', version: 1, status: 'rejected' }] }));
+  await inbound.receive(await delivery(transport, 1, { v: 1, type: 'sync', more: false, acks: [{ command_id: 'one', version: 1, status: 'applied' }, { command_id: 'two', version: 1, status: 'rejected' }] }));
   assert.equal(active().length, 6);
-  await inbound.receive(await delivery(transport, 2, { v: 1, type: 'sync', more: false, acks: [{ command_id: 'one', version: 1, status: 'applied' }, { command_id: 'one', version: 2, status: 'rejected', reason: 'invalid' }] }));
+  await inbound.receive(await delivery(transport, 2, { v: 1, type: 'sync', more: false, acks: [{ command_id: 'three', version: 1, status: 'applied' }, { command_id: 'one', version: 2, status: 'rejected', reason: 'invalid' }] }));
   assert.equal(active().length, 4);
   assert.equal(active().filter(w => w.member_id === 'm_dev_2').length, 3);
   await inbound.receive(await delivery(transport, 3, { v: 1, type: 'unpair', reason: 'user' }));

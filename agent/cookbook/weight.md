@@ -16,7 +16,7 @@ Catalog names and units come from [types](../../protocol/types.json) and [units]
 <!-- syncky:permissions-step -->
 ## Permissions
 
-Use existing shared data first. If the task needs a type outside the phone’s reported scope, explain what is missing and obtain approval for a request covering only those types. Use the relevant fields in the examples below and follow [access setup and recovery](README.md#access-setup-and-recovery). Replace the historical request_ref and timestamps before sending.
+Use existing shared data first. If the task needs to read a type outside the phone’s reported scope, explain what is missing and obtain approval for a request covering only those types. Asking ahead for write types is optional: an owner-approved write is sent even when its type is outside the write scope, and the phone can hold it until the owner taps **Allow** on the Home card. Use the relevant fields in the examples below and follow [access setup and recovery](README.md#access-setup-and-recovery). Replace the historical request_ref and timestamps before sending.
 
 ```sh
 syncky send --type access_request --json - <<'JSON'
@@ -32,7 +32,7 @@ syncky send --type access_request --json - <<'JSON'
 JSON
 ```
 
-A queued request is not a grant; wait for the next ordinary sync to confirm effective scope before writing.
+A queued request is not a grant; wait for the next ordinary sync to confirm effective read scope. An owner-approved write does not wait for it.
 
 Allow adds only approved types to Health selection, without selecting their categories. Existing selected categories and individually allowed types are preserved. Existing read `all` stays `all` and follows later Health selection changes. Decline revokes nothing. The reply alone never updates cached scope.
 

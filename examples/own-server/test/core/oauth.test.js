@@ -9,6 +9,7 @@ it("issuer and routes use only the deployment origin; discovery never reflects a
   await b.login();
   const metadata = await (await b.get("/.well-known/oauth-authorization-server")).json();
   assert.equal(metadata.issuer, origin);
+  assert.equal(metadata.authorization_response_iss_parameter_supported, true);
   for (const field of ["authorization_endpoint", "token_endpoint", "registration_endpoint", "revocation_endpoint"]) assert.ok(metadata[field].startsWith(origin + "/oauth/"));
   assert.deepEqual(metadata.code_challenge_methods_supported, ["S256"]);
   assert.deepEqual(metadata.grant_types_supported, ["authorization_code", "refresh_token"]);
@@ -63,6 +64,39 @@ it("authorization rejects invalid redirects, plain/missing PKCE, resources and u
   const params = new URLSearchParams({ response_type: "code", client_id: client.client_id, redirect_uri: callback, resource: origin + "/mcp", code_challenge_method: "S256", code_challenge: challenge(secret()), scope: "read:steps" });
   params.append("redirect_uri", callback);
   assert.equal((await b.get("/oauth/authorize?" + params)).status, 400);
+});
+
+it("authorize and token accept equivalent resource forms and reject other forms", async (t) => {
+  const b = await browser(t);
+  await b.login();
+  const client = await b.register();
+  for (const resource of ["HTTPS://RECEIVER.EXAMPLE/mcp", "https://receiver.example:443/mcp", origin + "/mcp/"]) {
+    const { code, verifier } = await b.authorize(client, { resource });
+    const exchange = await b.token(client, code, verifier, { resource });
+    assert.equal(exchange.status, 200);
+    const { refresh_token } = await exchange.json();
+    const refresh = await b.post("/oauth/token", { grant_type: "refresh_token", client_id: client.client_id, refresh_token, resource });
+    assert.equal(refresh.status, 200);
+    const { access_token } = await refresh.json();
+    assert.equal((await b.mcp(access_token)).status, 200);
+  }
+  for (const resource of [origin + "/mcp#x", origin + "/mcp?", origin + "/mcp?x=1", origin + "/mcp//", "https://user@receiver.example/mcp", origin + "/MCP", "https://other.example/mcp", "http://receiver.example/mcp", "https:receiver.example/mcp", "https:/receiver.example/mcp", "https:\\\\receiver.example\\mcp", " https://receiver.example/mcp", "https://receiver.example/m\tcp"]) {
+    const { page } = await b.authorize(client, { resource }, false);
+    assert.equal(page.status, 400);
+    assert.equal(page.headers.get("location"), null);
+    const { code, verifier } = await b.authorize(client);
+    const exchange = await b.token(client, code, verifier, { resource });
+    assert.equal(exchange.status, 400);
+    assert.equal((await exchange.json()).error, "invalid_target");
+  }
+  const resource = origin + "/mcp";
+  const { code, verifier } = await b.authorize(client, { resource });
+  const exchange = await b.token(client, code, verifier, { resource });
+  assert.equal(exchange.status, 200);
+  const { access_token, refresh_token } = await exchange.json();
+  assert.equal((await b.token(client, code, verifier, { resource: "HTTPS://RECEIVER.EXAMPLE/mcp/" })).status, 400);
+  assert.equal((await b.mcp(access_token)).status, 401);
+  assert.equal((await b.post("/oauth/token", { grant_type: "refresh_token", client_id: client.client_id, refresh_token, resource })).status, 400);
 });
 
 it("codes bind client, redirect, resource and verifier; are single use; expire at sixty seconds", async (t) => {

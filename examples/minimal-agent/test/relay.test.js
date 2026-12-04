@@ -840,6 +840,24 @@ describe("poll (E11, E12)", () => {
     assert.deepEqual(ackRequests(relay.requests), [7]);
   });
 
+  it("awaiting_user keeps sent and applied follows", async (t) => {
+    const pages = [];
+    const relay = await pagedRelay(t, pages);
+    const commands = { c_1: { to: "m_dev_1", version: 1, msg_id: uuidv7(), state: "sent" } };
+    const s = await seeded(t, relay.url, { commands });
+    pages.push(page([await syncFrom(s.device, s.agent, 1, { acks: [{ command_id: "c_1", version: 1, status: "awaiting_user" }] })]));
+    const interim = await run(["poll", "--once"], { home: s.home });
+    assert.equal(interim.status, 0, interim.stderr);
+    assert.deepEqual(loadState(s.home).commands.c_1, { ...commands.c_1, awaiting_user: true });
+    const waiting = await run(["status"], { home: s.home });
+    assert.match(waiting.stdout, /command c_1 v1 dietary_water to m_dev_1: sent \(awaiting_user\)/);
+    pages.push(page([await syncFrom(s.device, s.agent, 2, { acks: [{ command_id: "c_1", version: 1, status: "applied" }] })]));
+    const applied = await run(["poll", "--once"], { home: s.home });
+    assert.equal(applied.status, 0, applied.stderr);
+    assert.deepEqual(loadState(s.home).commands.c_1, { ...commands.c_1, state: "applied" });
+    assert.deepEqual(ackRequests(relay.requests), [1, 2]);
+  });
+
   it("applies app acks to sent commands and ignores acks from the wrong sender or version", async (t) => {
     const pages = [];
     const relay = await pagedRelay(t, pages);

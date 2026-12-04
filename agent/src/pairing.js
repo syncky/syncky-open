@@ -11,13 +11,13 @@ import { buildShortPairUri, isShortName, linkFingerprint, parseShortPairUri, sho
 import { buildPairUri, isPairUriName, issuedHttpsPairUri, parseIssuedPairUri, PAIR_SECRET_BYTES } from './pair-uri.js';
 import { registerSecret } from './log.js';
 import { RelayError } from './relay-client.js';
-import { readHomeState, updateHomeState, forgetThinMember, STATE_FILE, validateHomeState } from './home-state.js';
+import { readHomeState, updateHomeState, forgetThinMember, writeHomeState } from './home-state.js';
 import { createThinPairing, validateMemberPairing } from './thin-pairing.js';
 import { atomicPrivateWrite, parsePrivateJson, privateStat, readPrivateFile, removePrivateFile, withHomeLock } from './protected-files.js';
 import { retryHomeLock } from './thin-lock.js';
 import { accessRequestFits, isStoredRequestedScope, validateAccessScope } from './access-scope.js';
 import { cancelPairingAccess, maintainPairingAccess, PAIRING_REPLY_MS, v1AccessMember, validV1Scope } from './pairing-access.js';
-import { cleanupPairingQr, createHostQrImage, createPairingQrFiles } from './pair-qr.js';
+import { cleanupHermesQrCopies, cleanupPairingQr, createHostQrImage, createPairingQrFiles, pairingQr, qrPng as encodeQrPng } from './pair-qr.js';
 import { sealPairingScope } from './pairing-scope-blob.js';
 import { errorHint, PAIRING_SIZE_HINT } from './error-guidance.js';
 
@@ -46,11 +46,21 @@ export function readPairingFile(home, { fs = nodeFs } = {}) {
 
 export function createPairingService({ home, relay, publicKey, agentName, urlScheme, now = () => new Date(), fs = nodeFs }) {
   const options = { fs }, pairing = createThinPairing(home, { fs, now });
-  function pairingImages(doc, displayedUri, { qrPng, qrSvg, hostQrDirectory }, publicLink) {
+  function pairingImages(doc, displayedUri, { qrPng, qrSvg, defaultPng }, publicLink) {
     const explicit = typeof qrPng === 'string';
-    const files = createPairingQrFiles(home, doc, displayedUri, { qrPng: explicit ? undefined : qrPng, qrSvg }, options);
-    const outside = createHostQrImage(doc, displayedUri, explicit ? qrPng : qrPng === undefined ? hostQrDirectory : null, { publicLink, ...options });
-    return explicit || outside ? { ...files, qr_png: outside ?? undefined } : files;
+    const privatePng = publicLink && (qrPng === true || (qrPng === undefined && defaultPng));
+    const files = createPairingQrFiles(home, doc, displayedUri, { qrPng: explicit || privatePng ? undefined : qrPng, qrSvg }, options);
+    if (explicit) return { ...files, qr_png: createHostQrImage(doc, displayedUri, qrPng, { publicLink, ...options }) ?? undefined };
+    if (!privatePng) return files;
+    try {
+      const directory = resolve(home, 'pairing-qr'), path = join(directory, `${doc.pairing_id}.png`);
+      if (privateStat(directory, { ...options, directory: true, optional: true })) {
+        const existing = readPrivateFile(path, { ...options, optional: true });
+        if (existing?.equals(encodeQrPng(pairingQr(displayedUri)))) return { ...files, qr_png: path };
+        if (existing) fs.unlinkSync(path);
+      }
+      return { ...files, ...createPairingQrFiles(home, doc, displayedUri, { qrPng: true }, options) };
+    } catch { return { ...files, qr_png: undefined }; }
   }
   function pendingPairingId() {
     try { return readPairingFile(home, options)?.pairing_id; }
@@ -100,13 +110,13 @@ export function createPairingService({ home, relay, publicKey, agentName, urlSch
       if (state.pairings[id]?.status === 'completed') return;
       if (state.pairings[id]) { state.pairings[id].status = 'expired'; cancelPairingAccess(state.pairings[id]); }
       maintainResponseWaits(state, now().getTime());
-      atomicPrivateWrite(join(home, STATE_FILE), JSON.stringify(validateHomeState(state)) + '\n', options);
+      writeHomeState(home, state, options);
       const doc = readPairingFile(home, options);
       if (doc?.pairing_id === id) { cleanupPairingQr(home, null, options); removePrivateFile(join(home, PAIRING_FILE), options); }
     }, options);
   }
   return {
-    async startPairing({ v1 = false, v2 = false, read, write, qrPng, qrSvg, hostQrDirectory } = {}) {
+    async startPairing({ v1 = false, v2 = false, read, write, qrPng, qrSvg, defaultPng, hermesRoot } = {}) {
       if (v1 && v2) throw new LocalStateError('invalid_input', 'choose one pairing version');
       const isPublic = !v1 && !v2;
       const { identity, latestId, pendingId } = await retryHomeLock(() => {
@@ -187,20 +197,23 @@ export function createPairingService({ home, relay, publicKey, agentName, urlSch
         maintainResponseWaits(current, now().getTime());
         const writePairing = () => atomicPrivateWrite(join(home, PAIRING_FILE), JSON.stringify(doc) + '\n', options);
         if (!isPublic) writePairing();
-        atomicPrivateWrite(join(home, STATE_FILE), JSON.stringify(validateHomeState(current)) + '\n', options);
+        writeHomeState(home, current, options);
         if (isPublic) writePairing();
         cleanupPairingQr(home, doc.pairing_id, options);
-        return pairingImages(doc, shortUri ?? uri, { qrPng, qrSvg, hostQrDirectory }, isPublic);
+        cleanupHermesQrCopies(hermesRoot, Object.keys(current.pairings).filter(id => id !== doc.pairing_id), options);
+        return pairingImages(doc, shortUri ?? uri, { qrPng, qrSvg, defaultPng }, isPublic);
       }, options));
       return view(doc, images, answer);
     },
-    showPairing({ qrPng, qrSvg, hostQrDirectory } = {}) {
+    showPairing({ qrPng, qrSvg, defaultPng, hermesRoot } = {}) {
       const pending = this.currentPairing();
-      if (!pending) throw new LocalStateError('pairing_expired', 'no live pending pairing; start a new pairing');
       return withHomeLock(home, () => {
         const { doc, state } = snapshot();
         const row = doc && state.pairings[doc.pairing_id];
-        if (!doc || doc.pairing_id !== pending.pairing_id || row?.status !== 'pending' || Date.parse(doc.expires_at) <= now().getTime()
+        const liveId = row?.status === 'pending' && Date.parse(doc.expires_at) > now().getTime() ? doc.pairing_id : undefined;
+        cleanupHermesQrCopies(hermesRoot, Object.keys(state.pairings).filter(id => id !== liveId), options);
+        if (!pending) throw new LocalStateError('pairing_expired', 'no live pending pairing; start a new pairing');
+        if (liveId !== pending.pairing_id || Date.parse(doc.expires_at) <= now().getTime()
           || (row.version === 3 && row.pick_answer === undefined)) throw new LocalStateError('pairing_expired', 'no live pending pairing');
         const parsed = parseIssuedPairUri(doc.uri);
         if (!parsed.ok) throw new LocalStateError('pairing_expired', 'the pending pairing link cannot be shown; start a new pairing');
@@ -217,7 +230,7 @@ export function createPairingService({ home, relay, publicKey, agentName, urlSch
           shown = { ...doc, uri: https };
           atomicPrivateWrite(join(home, PAIRING_FILE), JSON.stringify(shown) + '\n', options);
         }
-        return view(shown, pairingImages(shown, shown.short_uri ?? shown.uri, { qrPng, qrSvg, hostQrDirectory }, row.version === 3), row.pick_answer);
+        return view(shown, pairingImages(shown, shown.short_uri ?? shown.uri, { qrPng, qrSvg, defaultPng }, row.version === 3), row.pick_answer);
       }, options);
     },
     currentPairing({ includeCompleted = false, includeExpired = false, graceMs = 0 } = {}) {

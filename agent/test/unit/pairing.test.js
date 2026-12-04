@@ -284,21 +284,19 @@ test('a fresh process shows the same short link and code and status and wait mak
   assert.equal(f.requests.filter(path => path === 'E22').length, 1);
 });
 
-test('home PNG and SVG, external PNG and the created and reused Hermes image decode to the displayed short link', async t => {
+test('home PNG and SVG, external PNG and the reused private PNG on Hermes decode to the displayed short link', async t => {
   const f = shortFixture(t), tmp = tempHome();
   t.after(tmp.cleanup);
   const env = { HERMES_HOME: tmp.root };
   const issued = await f.start(['--qr-png', '--qr-svg']);
   const external = JSON.parse((await f.cli(['pair', '--show-qr', '--json', '--qr-png', join(tmp.root, 'external.png')])).stdout);
-  const create = await f.cli(['pair', '--show-qr', '--json'], { env });
-  const hermes = JSON.parse(create.stdout).qr_png;
-  const inode = fs.statSync(hermes).ino;
+  const inode = fs.statSync(issued.qr_png).ino;
   const reuse = JSON.parse((await f.cli(['pair', '--show-qr', '--json'], { env })).stdout).qr_png;
-  assert.equal(reuse, hermes);
+  assert.equal(reuse, issued.qr_png);
   assert.equal(fs.statSync(reuse).ino, inode);
   assert.equal(issued.link_form, 'short');
   assert.equal(f.requests.filter(path => path === 'E22').length, 1);
-  for (const path of [issued.qr_png, external.qr_png, hermes, reuse]) {
+  for (const path of [issued.qr_png, external.qr_png]) {
     assert.ok(await decodeQr(pngModules(fs.readFileSync(path)), 4) === issued.uri, 'PNG decoded to a different link');
   }
   assert.ok(await decodeQr(svgModules(fs.readFileSync(issued.qr_svg, 'utf8')), 0) === issued.uri, 'SVG decoded to a different link');

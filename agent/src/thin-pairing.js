@@ -6,7 +6,7 @@ import { deviceName, isB64u, isTimestamp } from "./encoding.js";
 import { isMemberId, isPairingId, uuidv7 } from "./ids.js";
 import { fingerprint, normalizeFingerprint } from "./fingerprint.js";
 import { pairCode, pairPickMatches, pairProof, pairProofMatches } from "./pair-code.js";
-import { cipherEntries, readHomeState, STATE_FILE, updateHomeState, validateHomeState } from "./home-state.js";
+import { cipherEntries, readHomeState, updateHomeState, writeHomeState } from "./home-state.js";
 import { atomicPrivateWrite, parsePrivateJson, privateStat, readPrivateFile, removePrivateFile, syncDirectory, withHomeLock } from "./protected-files.js";
 import { joinGraceUntil } from "./transport-time.js";
 import { isStoredRequestedScope } from './access-scope.js';
@@ -202,7 +202,7 @@ export function createThinPairing(home, { fs = nodeFs, now = () => new Date() } 
         if (state.transport.fast_poll?.devices) state.transport.fast_poll.devices = state.transport.fast_poll.devices.filter(device => device !== id);
         maintainResponseWaits(state, now().getTime());
         // Persist the trust change first so a retry can finish interrupted cleanup.
-        atomicPrivateWrite(join(home, STATE_FILE), JSON.stringify(validateHomeState(state)) + "\n", options);
+        writeHomeState(home, state, options);
         for (const entry of cipherEntries(home, "held", options)) {
           if (entry.from === id || entry.held_member === id) removePrivateFile(join(home, "held", `${entry.msg_id}.json`), options);
         }

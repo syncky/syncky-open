@@ -21,6 +21,7 @@ it("consent CSP permits only the selected validated callback origin through appr
       const location = new URL(response.headers.get("location"));
       assert.equal(location.origin + location.pathname, redirect_uri);
       assert.equal(location.searchParams.get("state"), auth.params.state);
+      assert.equal(location.searchParams.get("iss"), origin);
       assert.equal(location.searchParams.has("code"), decision === "approve");
       assert.equal(location.searchParams.has("error"), decision === "deny");
     }
@@ -57,6 +58,7 @@ it("MCP without consent returns 403 consent_required for every method; clients a
   for (const method of ["initialize", "notifications/initialized", "ping", "tools/list", "tools/call", "unknown"]) {
     const response = await b.mcp(tokens.access_token, method);
     assert.equal(response.status, 403);
+    assert.equal(response.headers.get("www-authenticate"), `Bearer error="insufficient_scope", scope="read:steps", resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"`);
     assert.equal((await response.json()).code, "consent_required");
     assert.equal((await b.mcp(undefined, method)).status, 401);
   }

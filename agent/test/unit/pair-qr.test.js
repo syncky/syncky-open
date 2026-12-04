@@ -11,10 +11,12 @@ import { createPairingService, readPairingFile } from '../../src/pairing.js';
 import { cleanupPairingQr, createHostQrImage, createPairingQrFiles, pairingQr, qrPng, qrSvg, renderTerminalQr } from '../../src/pair-qr.js';
 import { buildPairUri, parsePairUri } from '../../src/pair-uri.js';
 import { ownerExpiry } from '../../src/pair-output.js';
-import { createLogger } from '../../src/log.js';
 import { acquireHomeLock } from '../../src/protected-files.js';
 import { identity, keys } from '../support/thin-home.js';
 import { runCli, tempHome } from '../support/helpers.js';
+import { pngModules, textModules } from '../support/qr-decode.js';
+import { createFakePhone } from '../support/fake-phone.js';
+import { startRelayDouble } from '../support/relay-double.js';
 
 const uri = buildPairUri({ relayBase: 'https://relay.syncky.app', hubId: identity.hub_id, pairingToken: `pt_${'T'.repeat(43)}`, agentPublicKey: keys.agent.pk, agentName: 'My agent', pairSecret: 'A'.repeat(22) });
 
@@ -25,9 +27,15 @@ function fixture(t) {
   saveConfig(home, { relay_url: 'https://relay.syncky.app', name: 'My agent' });
   let at = Date.parse('2026-11-16T10:00:00Z'), count = 0;
   const now = () => new Date(at), advance = ms => { at += ms; };
-  const fetch = async (_url, opts) => Response.json(opts.method === 'POST' ? { pairing_id: `p_${String(++count).padStart(22, 'A')}`,
-    pairing_token: `pt_${'T'.repeat(43)}`, expires_at: new Date(at + 600000).toISOString(),
-    ...(Object.hasOwn(JSON.parse(opts.body ?? '{}'), 'pairing_scope_blob') && { pairing_scope_stored: true }) } : { status: 'pending' });
+  const fetch = async (url, opts) => {
+    if (url.endsWith('/v1/pair-links')) return Response.json({}, { status: 201 });
+    if (opts.method !== 'POST') return Response.json({ status: 'pending' });
+    const body = JSON.parse(opts.body ?? '{}');
+    return Response.json({ pairing_id: `p_${String(++count).padStart(22, 'A')}`,
+      ...(body.public ? { public_join: true } : { pairing_token: `pt_${'T'.repeat(43)}` }),
+      expires_at: new Date(at + 600000).toISOString(),
+      ...(Object.hasOwn(body, 'pairing_scope_blob') && { pairing_scope_stored: true }) });
+  };
   const receiver = acquireHomeLock(home, 'receiver');
   t.after(() => { receiver.release(); tmp.cleanup(); });
   const cli = (args, options) => runCli(['--home', home, ...args], { fetch, now, spawn: () => assert.fail('unexpected waiter'), ...options });
@@ -208,6 +216,75 @@ test('show-qr offers an existing PNG for attachment without replacing the pendin
   assert.ok(fs.readFileSync(started.qr_png).equals(png), 'the existing PNG changed');
 });
 
+test('bare --qr-png redisplays the default pairing image on OpenClaw and plain hosts', async t => {
+  const f = fixture(t), initial = await f.cli(['pair', '--json']);
+  assert.equal(initial.code, 0);
+  const { qr_png } = JSON.parse(initial.stdout), inode = fs.statSync(qr_png).ino;
+  for (const [env, line] of [[{ OPENCLAW_SHELL: 'exec' }, 'MEDIA:'], [{}, 'QR PNG: ']]) {
+    const shown = await f.cli(['pair', '--show-qr', '--qr-png'], { env, fetch: () => assert.fail('show-qr must be offline') });
+    assert.equal(shown.code, 0, shown.stderr);
+    assert.deepEqual(shown.stdout.split('\n').filter(line => /^(?:MEDIA:|QR PNG:)/.test(line)), [line + qr_png]);
+    assert.equal(fs.statSync(qr_png).ino, inode);
+  }
+});
+
+test('the text QR redisplay hint keeps --no-qr-png when images are disabled', async t => {
+  const f = fixture(t);
+  const result = await f.cli(['pair', '--no-qr', '--no-qr-png'], { env: { OPENCLAW_SHELL: 'exec' } });
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /^Run `pair --show-qr --no-qr-png` with the same runner for this home, omitting `--no-qr`,/m);
+});
+
+for (const flags of [[], ['--qr-png']]) test(`show-qr${flags.length ? ' --qr-png' : ''} replaces a truncated PNG and reuses an intact one`, async t => {
+  const f = fixture(t), initial = await f.cli(['pair', '--json']);
+  assert.equal(initial.code, 0);
+  const started = JSON.parse(initial.stdout), path = imagePath(f.home, started);
+  assert.equal(started.qr_png, path);
+  fs.truncateSync(path, 8);
+  assert.equal(fs.statSync(path).mode & 0o777, 0o600);
+  for (const restore of [true, false]) {
+    const inode = fs.statSync(path).ino, stamp = new Date('2026-01-01T00:00:00Z');
+    if (!restore) fs.utimesSync(path, stamp, stamp);
+    const shown = await f.cli(['pair', '--show-qr', ...flags, '--json'], { fetch: () => assert.fail('show-qr must be offline') });
+    assert.equal(shown.code, 0);
+    const output = JSON.parse(shown.stdout);
+    assert.ok(output.uri === started.uri && output.pairing_id === started.pairing_id, 'redisplay changed the pending pairing');
+    assert.equal(output.qr_png, path);
+    assert.deepEqual(pngModules(fs.readFileSync(path)), pairingQr(output.uri).map(row => row.map(Boolean)));
+    if (!restore) {
+      assert.equal(fs.statSync(path).ino, inode, 'redisplay replaced a valid image');
+      assert.equal(fs.statSync(path).mtimeMs, stamp.getTime(), 'redisplay rewrote a valid image');
+    }
+  }
+});
+
+test('a failed PNG write leaves pairing working', async t => {
+  const f = fixture(t), open = fs.openSync, write = fs.writeSync;
+  const directory = join(f.home, 'pairing-qr');
+  let pngFd, failed = false;
+  t.mock.method(fs, 'openSync', (path, flags, mode) => {
+    const fd = open(path, flags, mode);
+    if (typeof path === 'string' && path.startsWith(directory + '/') && path.endsWith('.png')) pngFd = fd;
+    return fd;
+  });
+  t.mock.method(fs, 'writeSync', (fd, ...args) => {
+    if (fd !== pngFd || failed) return write(fd, ...args);
+    failed = true;
+    write(fd, args[0].subarray(0, 8));
+    throw Object.assign(new Error('full'), { code: 'ENOSPC' });
+  });
+  const result = await f.cli(['pair'], { env: { OPENCLAW_SHELL: 'exec' } });
+  assert.equal(result.code, 0);
+  assert.equal(failed, true, 'the PNG write actually failed after writing bytes');
+  assert.doesNotMatch(result.stdout, /^(?:MEDIA:|QR PNG:)/m);
+  const lines = result.stdout.split('\n'), start = lines.indexOf('```text'), end = lines.indexOf('```', start + 1);
+  assert.ok(start >= 0 && end > start, 'fallback QR remains available');
+  const doc = readPairingFile(f.home), printedLink = lines.find(line => line.startsWith('https://'));
+  assert.ok(printedLink && printedLink === (doc.short_uri ?? doc.uri), 'the owner still gets the link');
+  assert.deepEqual(textModules(lines.slice(start + 1, end)), pairingQr(printedLink).map(row => row.map(Boolean)));
+  assert.deepEqual(fs.readdirSync(directory), [], 'partial image remains in the private home');
+});
+
 test('show-qr converts a pending custom-scheme link from an older agent to its HTTPS link once', async t => {
   const f = fixture(t);
   const started = JSON.parse((await f.cli(['pair', '--v2', '--json'])).stdout);
@@ -267,14 +344,148 @@ for (const action of ['show', 'wait', 'waiter', 'receiver', 'refresh', 'replace'
   assert.equal(fs.existsSync(png), false);
 });
 
+test('sweeping an expired default pairing removes the QR directory and later reads succeed with the state lock held', async t => {
+  const f = fixture(t), started = await f.cli(['pair', '--json']);
+  assert.equal(started.code, 0, started.stderr);
+  const { qr_png } = JSON.parse(started.stdout);
+  assert.ok(fs.existsSync(qr_png));
+  f.advance(600001);
+  assert.equal(f.service.currentPairing(), null);
+  assert.equal(fs.existsSync(join(f.home, 'pairing-qr')), false);
+
+  const lock = acquireHomeLock(f.home, 'state');
+  try { assert.equal(f.service.currentPairing(), null); }
+  finally { lock.release(); }
+});
+
+test('the default PNG is removed when the phone joins and when pair runs again', async t => {
+  const tmp = tempHome(), relay = await startRelayDouble({ invite: 'qr-cleanup' });
+  t.after(async () => { await relay.stop(); tmp.cleanup(); });
+  const { home } = tmp;
+  const cli = (args, options) => runCli(['--home', home, ...args], options);
+  assert.equal((await cli(['init', '--name', 'Lab', '--relay', relay.url], { env: { SYNCKY_INVITE: 'qr-cleanup' } })).code, 0);
+  const pair = async () => {
+    const result = await cli(['pair', '--json']);
+    assert.equal(result.code, 0);
+    const started = JSON.parse(result.stdout);
+    assert.equal(started.qr_png, imagePath(home, started));
+    assert.ok(fs.existsSync(started.qr_png));
+    return started;
+  };
+  const replaced = await pair(), live = await pair();
+  assert.equal(fs.existsSync(replaced.qr_png), false, 'a superseded QR can still be attached');
+  const phone = createFakePhone({ relayUrl: relay.url });
+  await phone.pair(live.uri);
+  await phone.sendPairPick(live.code.split(' ').at(-1));
+  assert.equal((await cli(['receive', '--once'])).code, 0);
+  assert.equal(readHomeState(home).pairings[live.pairing_id].status, 'completed');
+  assert.equal(fs.existsSync(live.qr_png), false, 'a joined phone leaves its QR available for attachment');
+});
+
+test('after expiry `receive --once` removes the PNG; with no receiver the pair-waiter removes it', async t => {
+  for (const command of ['receive', 'pair-waiter']) {
+    const f = fixture(t), result = await f.cli(['pair', '--json']);
+    assert.equal(result.code, 0);
+    const { pairing_id, qr_png } = JSON.parse(result.stdout);
+    assert.ok(fs.existsSync(qr_png));
+    f.receiver.release();
+    if (command === 'receive') {
+      f.advance(600001);
+      const received = await f.cli(['receive', '--once'], { fetch: async url => Response.json(
+        new URL(url).pathname.includes('/pairings/') ? { status: 'expired' }
+          : new URL(url).pathname === '/v1/members' ? { members: [] } : { messages: [], has_more: false }) });
+      assert.equal(received.code, 0);
+    } else {
+      const stop = new AbortController(), afterExpiry = Promise.withResolvers();
+      let slept = false, waited;
+      const waiting = f.cli(['pair-waiter', pairing_id], { signal: stop.signal, sleep: async () => {
+        if (slept) {
+          afterExpiry.resolve(true);
+          return new Promise(() => {});
+        }
+        slept = true;
+        assert.ok(fs.existsSync(qr_png));
+        f.advance(600001);
+      } });
+      try {
+        assert.equal(await Promise.race([afterExpiry.promise, waiting.then(() => false)]), true, 'the waiter reached a second sleep after expiry');
+        assert.equal(fs.existsSync(qr_png), false, 'the running waiter left an expired QR behind');
+      } finally {
+        stop.abort();
+        waited = await waiting;
+      }
+      assert.equal(waited.code, 0);
+      assert.match(waited.stderr, /pair_waiter_stopped/);
+    }
+    assert.equal(fs.existsSync(qr_png), false, `${command} left an expired QR behind`);
+  }
+});
+
+test('Hermes QR redisplay keeps the live exported PNG and removes an old cache copy', async t => {
+  const f = fixture(t), root = join(f.root, 'hermes'), images = join(root, 'cache', 'images');
+  fs.mkdirSync(images, { recursive: true, mode: 0o700 });
+  const env = { HERMES_HOME: root };
+  const old = await f.cli(['pair', '--json'], { env });
+  assert.equal(old.code, 0);
+  const exported = await f.cli(['pair', '--qr-png', images, '--json'], { env });
+  assert.equal(exported.code, 0);
+  const { pairing_id, qr_png } = JSON.parse(exported.stdout);
+  assert.equal(qr_png, join(images, `${pairing_id}.png`));
+  const png = fs.readFileSync(qr_png), oldCopy = join(images, `${JSON.parse(old.stdout).pairing_id}.png`);
+  fs.writeFileSync(oldCopy, 'old');
+
+  assert.equal((await f.cli(['pair', '--show-qr'], { env })).code, 0);
+  assert.deepEqual(fs.readFileSync(qr_png), png);
+  assert.equal(fs.existsSync(oldCopy), false);
+});
+
+test('Hermes pairing removes old QR copies through a symlinked home and leaves unrelated files alone', async t => {
+  const f = fixture(t), root = join(f.root, 'hermes'), cache = join(root, 'cache'), images = join(cache, 'images');
+  const linkedRoot = join(f.root, 'hermes-link');
+  fs.mkdirSync(images, { recursive: true, mode: 0o700 });
+  fs.symlinkSync(root, linkedRoot, 'dir');
+  const start = async () => {
+    const result = await f.cli(['pair', '--json']);
+    assert.equal(result.code, 0);
+    return JSON.parse(result.stdout);
+  };
+  const old = await start(), live = await start();
+  const oldCopy = join(images, `${old.pairing_id}.png`), liveCopy = join(images, `${live.pairing_id}.png`);
+  const unrelated = join(images, `p_${'z'.repeat(22)}.png`);
+  const cli = (args, home = root) => f.cli(['pair', ...args], { env: { HERMES_HOME: home } });
+  fs.writeFileSync(oldCopy, 'old');
+  fs.writeFileSync(unrelated, 'keep');
+  const redisplayed = await cli(['--show-qr'], linkedRoot);
+  assert.equal(redisplayed.code, 0);
+  assert.ok(redisplayed.stdout.split('\n').includes('MEDIA:' + live.qr_png));
+  assert.equal(fs.existsSync(oldCopy), false);
+
+  fs.writeFileSync(oldCopy, 'old');
+  fs.symlinkSync(unrelated, liveCopy);
+  assert.equal((await cli([])).code, 0);
+  assert.equal(fs.existsSync(oldCopy), false);
+  assert.ok(fs.lstatSync(liveCopy).isSymbolicLink());
+  assert.equal(fs.readFileSync(unrelated, 'utf8'), 'keep');
+
+  const moved = join(f.root, 'other-directory');
+  fs.renameSync(images, moved);
+  fs.symlinkSync(moved, images, 'dir');
+  const redirected = join(moved, `${old.pairing_id}.png`);
+  fs.writeFileSync(redirected, 'keep');
+  assert.equal((await cli([])).code, 0);
+  assert.equal(fs.readFileSync(redirected, 'utf8'), 'keep');
+});
+
 for (const action of ['show', 'pair']) test(`${action} sweeps crash orphans even with no pending pairing`, async t => {
   const f = fixture(t), directory = join(f.home, 'pairing-qr');
   fs.mkdirSync(directory, { mode: 0o700 });
   for (const name of [`${imageDoc.pairing_id}.png`, 'crash-left.tmp']) fs.writeFileSync(join(directory, name), 'private');
   const result = await f.cli(action === 'show' ? ['pair', '--show-qr', '--qr-png'] : ['pair', '--v2', '--json']);
   assert.equal(result.code, action === 'show' ? 4 : 0);
-  if (action === 'show') { assert.equal(result.stdout, ''); assert.equal(JSON.parse(result.stderr).error, 'pairing_expired'); }
-  assert.deepEqual(fs.readdirSync(directory), []);
+  if (action === 'show') {
+    assert.equal(result.stdout, ''); assert.equal(JSON.parse(result.stderr).error, 'pairing_expired');
+    assert.equal(fs.existsSync(directory), false);
+  } else assert.deepEqual(fs.readdirSync(directory), []);
 });
 
 test('sweep keeps live PNG/SVG, removes every stale regular file, and ignores symlinks and directories', async t => {
@@ -318,17 +529,26 @@ test('old qr_files records are accepted but never used as output or cleanup path
 
 test('only pair output carries URI, QR text and image paths; logs, receive and MCP stay credential-free', async t => {
   const f = fixture(t), started = await f.cli(['pair', '--v2', '--qr-png', '--json']); assert.equal(started.code, 0);
-  const doc = readPairingFile(f.home), output = JSON.parse(started.stdout), path = output.qr_png, secrets = [doc.uri, doc.pairing_token, doc.pair_secret, output.qr_text, path];
+  const legacy = readPairingFile(f.home), output = JSON.parse(started.stdout);
+  const current = await f.cli(['pair'], { env: { OPENCLAW_SHELL: 'exec', SYNCKY_LOG_LEVEL: 'debug' } });
+  assert.equal(current.code, 0);
+  const doc = readPairingFile(f.home), path = imagePath(f.home, doc), lines = current.stdout.split('\n');
+  const code = lines.find(line => line.startsWith('Pairing code ('))?.split(': ').at(-1);
+  assert.ok(/^\d{3} \d{3} \d{3}$/.test(code ?? ''), 'pair did not print the expected code format');
+  assert.ok(doc.short_uri && lines.includes('MEDIA:' + path), 'the private v3 presentation was exercised');
+  const secrets = [legacy.uri, legacy.pairing_token, legacy.pair_secret, output.qr_text, output.qr_png,
+    doc.uri, doc.short_uri, code, renderTerminalQr(doc.short_uri ?? doc.uri), path].filter(value => value !== undefined);
   f.receiver.release();
   const calls = ['syncky_status', 'syncky_inbox'].map((name, i) => JSON.stringify({ jsonrpc: '2.0', id: i + 1, method: 'tools/call', params: { name, arguments: {} } })).join('\n') + '\n';
-  const messages = [started.stderr];
+  const messages = [started.stderr, current.stderr];
   for (const args of [['status', '--json'], ['receive', '--once'], ['mcp']]) {
     const result = await f.cli(args, { stdin: Readable.from([calls]), fetch: async url => Response.json(new URL(url).pathname.includes('/pairings/') ? { status: 'pending' } : new URL(url).pathname === '/v1/members' ? { members: [] } : { messages: [], has_more: false }) });
     assert.equal(result.code, 0, result.stderr); messages.push(result.stdout + result.stderr);
   }
-  const logger = createLogger({ level: 'debug', sink: line => messages.push(line) });
-  logger.info('pair_metadata', { ...output, qr_files: [{ path }] });
-  for (const text of messages) for (const secret of secrets) assert.ok(!text.includes(secret), 'private pairing presentation leaked');
+  for (const text of messages) for (const secret of secrets) {
+    const escaped = JSON.stringify(secret).slice(1, -1);
+    assert.ok(!text.includes(secret) && !text.includes(escaped), 'private pairing presentation leaked');
+  }
   assert.ok(!JSON.stringify(readHomeState(f.home)).includes(path));
 });
 
