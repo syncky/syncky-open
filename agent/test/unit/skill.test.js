@@ -100,7 +100,7 @@ describe("thin feature skill", () => {
       assert.match(document, /status --json.*send_lanes.*pending/);
     }
   });
-  it('skill and setup bound daily totals and separate access recovery from format and save failures', () => {
+  it('skill and setup keep daily totals in bounds and prevent resending writes that await consent', () => {
     for (const document of [...SKILLS, readFileSync(join(AGENT_DIR, 'SETUP.md'), 'utf8')]) {
       for (const pattern of [
         /`end` must not be later than now \+ 1 h.*`invalid`/,
@@ -108,20 +108,19 @@ describe("thin feature skill", () => {
         /Never use the end of the day/,
         /same `command_id` with `version` \+ 1/,
         /all nutrients of one day in one `send` with several `commands`/,
-        /`access_request` is an optional ask-ahead, not a required step before writes/,
-        /`type_not_in_scope`, `type_not_allowed` or `healthkit_denied`/,
-        /For any other catalog-writable type, list for the owner the cases that may apply/,
-        /`access_request` for exactly those write types if the phone has not asked yet/,
-        /Send an owner-approved write even when status or the last sync shows its type outside the write scope, including `\"none\"`, and do not ask the owner to change settings first\./,
+        /To write, send the write\. Use `access_request` to ask for read types; write names in it still work\./,
+        /Send an owner-approved write even when the last sync shows its type outside the write scope, including `"none"`\./,
+        /When the phone answers `awaiting_user` in a command ack or in `request_status` for access or diagnostics, ask the owner to open Syncky and answer the card on Home\. Do not resend\. The final result follows\./,
+        /On `unsupported_on_device`, tell the owner this iPhone cannot write the type and do not retry\./,
         /On an `invalid` ack, check the command format first \(`--validate`\): fix timestamps, units or JSON\./,
         /Schema validation does not cover phone policy; check interval bounds and units, then report an unexplained rejection without looping\./,
         /Never ask for access on `invalid`\./,
         /After a phone rejection, keep the same `command_id` and increment `version` before retrying; the phone caches completed rejections\./,
-        /A refused write creates no access request or automatic system consent prompt; its Home card may offer an owner-tapped Allow action\./,
         /No phone app version or access-request capability is exposed in sync or status/,
         /If no matching `access_reply` arrives after an `access_request`, have the owner open Syncky and sync; if it remains missing, check whether consent is still pending on the phone and whether the request expired, then suggest the owner check for an app update without looping\./,
         /phone may be offline or consent pending; missing replies establish neither consent nor a decline/,
-        /renewed explicit owner intent and phone availability/,
+        /On `declined_by_user`, do not resend the command until the owner asks again\./,
+        /On `declined_recently` in an access reply, ask again only with renewed explicit approval and at or after `next_available_at`\./,
         /finite positive TTL up to 24 h.*`0 < expires_at - created_at <= 24h`/,
       ]) assert.match(document, pattern);
     }

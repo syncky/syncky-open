@@ -3,8 +3,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import Ajv from 'ajv/dist/2020.js';
-import { activateResponseWaits, completeResponseWaits, hasResponseWait, latestCommandWaitStart, maintainResponseWaits, RESPONSE_WAIT_MS, responseWaitKey, responseWaitUntil, responseWaitView, validResponseCorrelation } from '../../src/response-waits.js';
+import { activateResponseWaits, completeResponseWaits, hasResponseWait, latestFastPollWaitStart, maintainResponseWaits, RESPONSE_WAIT_MS, responseWaitKey, responseWaitUntil, responseWaitView, validResponseCorrelation } from '../../src/response-waits.js';
 import { createCipherFiles, newHomeState, readHomeState, updateHomeState, validateHomeState } from '../../src/home-state.js';
+import { formatTimestamp } from '../../src/encoding.js';
 import { createInbox } from '../../src/inbox.js';
 import { localStatus } from '../../src/runtime.js';
 import { validateHomeState as validateHomeState033 } from '../fixtures/agent-0.3.3/home-state.js';
@@ -75,8 +76,8 @@ test('awaiting_user keeps the wait for 24 h', () => {
   assert.equal(responseWaitView(s.transport.response_waits[key], at).state, 'awaiting_user');
   assert.equal(s.transport.response_waits[key].expires_at, expiry);
   assert.equal(responseWaitUntil(s), openedAt + RESPONSE_WAIT_MS);
-  assert.equal(latestCommandWaitStart(s, at), openedAt);
-  assert.equal(latestCommandWaitStart(s, openedAt + RESPONSE_WAIT_MS), -1);
+  assert.equal(latestFastPollWaitStart(s, at), openedAt);
+  assert.equal(latestFastPollWaitStart(s, openedAt + RESPONSE_WAIT_MS), -1);
   assert.equal(hasResponseWait(s, expiry - 1), true);
   receiveAck(s, expiry - 1, 'awaiting_user');
   assert.equal(s.transport.response_waits[key].expires_at, expiry);
@@ -261,4 +262,58 @@ test('expired access notices are bounded, member-bound and no longer affect poll
   s.members.m_dev_1.public_key = keys.dev2.pk;
   maintainResponseWaits(s, at + 110);
   assert.equal(Object.keys(s.transport.response_waits).length, 0);
+});
+
+test('request status is bound to the sent kind, member, key, reference and inbox boundary', () => {
+  const s = state(), at = now().getTime();
+  const wait = { kind: 'access', member_id: keys.dev1.member_id, public_key: keys.dev1.pk, opened_at: at,
+    expires_at: at + 3600000, request_ref: 'a'.repeat(32), read: [], write: ['dietary_water'], inbox_after: 10 };
+  const key = responseWaitKey(wait);
+  activateResponseWaits(s, [{ state: 'sent', sent_at: now().toISOString(), response_waits: [wait] }], at);
+  s.members.m_dev_2 = { member_id: keys.dev2.member_id, public_key: keys.dev2.pk, role: 'device', state: 'confirmed' };
+  const interim = { v: 1, type: 'request_status', request: 'access_request', request_ref: wait.request_ref,
+    status: 'awaiting_user', expires_at: formatTimestamp(wait.expires_at) };
+  const receive = (inner, record = {}, member = keys.dev1) => completeResponseWaits(s, member.member_id, member.pk, inner, at + 1000, { cursor: 11, ...record });
+  for (const fields of [{ request: 'diagnostics_request' }, { request_ref: 'b'.repeat(32) }, { status: 'future_status' }, { expires_at: 'yesterday' }]) {
+    receive({ ...interim, ...fields });
+  }
+  receive(interim, { cursor: 10 });
+  receive(interim, { kind: 'data' });
+  receive(interim, { public_key: keys.dev2.pk });
+  receive(interim, {}, keys.dev2);
+  assert.equal(s.transport.response_waits[key].state, 'sent');
+  receive(interim);
+  assert.equal(s.transport.response_waits[key].state, 'awaiting_user');
+});
+
+test('phone deadlines cannot extend a request past its original deadline plus ten minutes or reset its wait', t => {
+  for (const hours of [1, 3]) {
+    const { home } = setup(t), at = now().getTime();
+    const wait = { kind: 'access', member_id: keys.dev1.member_id, public_key: keys.dev1.pk, opened_at: at, large_access: true,
+      expires_at: at + 7200000, request_ref: 'a'.repeat(32), read: ['steps'], write: [] };
+    const key = responseWaitKey(wait);
+    updateHomeState(home, s => activateResponseWaits(s, [{ state: 'sent', sent_at: now().toISOString(), response_waits: [wait] }], at));
+    const interim = { v: 1, type: 'request_status', request: 'access_request', request_ref: wait.request_ref,
+      status: 'awaiting_user', expires_at: formatTimestamp(at + hours * 3600000) };
+    updateHomeState(home, s => completeResponseWaits(s, wait.member_id, wait.public_key, interim, at + 1000));
+    updateHomeState(home, s => completeResponseWaits(s, wait.member_id, wait.public_key, { ...interim, expires_at: formatTimestamp(at + 86400000) }, at + 2000));
+    const expected = at + Math.min(hours, 2) * 3600000 + 600000;
+    const saved = readHomeState(home);
+    assert.equal(responseWaitView(saved.transport.response_waits[key], expected - 1).state, 'awaiting_user');
+    assert.equal(responseWaitView(saved.transport.response_waits[key], expected).state, 'no_reply');
+    assert.equal(hasResponseWait(saved, expected), false);
+  }
+});
+
+test('an unsupported write reports that this iPhone cannot write the type and discourages retries', t => {
+  const { home } = setup(t), at = now().getTime();
+  updateHomeState(home, s => {
+    activateResponseWaits(s, [{ state: 'sent', sent_at: now().toISOString(), response_waits: [correlation()] }], at);
+    const inner = acknowledgement('rejected');
+    Object.assign(inner.acks[0], { reason: 'type_not_in_scope', detail: 'unsupported_on_device' });
+    completeResponseWaits(s, keys.dev1.member_id, keys.dev1.pk, inner, at + 1000);
+  });
+  const [wait] = localStatus(home, { status: () => ({}) }, at + 1000).transport.response_waits;
+  assert.equal(wait.outcome.detail, 'unsupported_on_device');
+  assert.match(wait.notice, /iPhone cannot write.*Do not retry/);
 });

@@ -6,7 +6,7 @@ import { cipherEntries, createCipherFiles, readHomeState, updateHomeState } from
 import { retryHomeLock } from "./thin-lock.js";
 import { privateStat, removePrivateFile, syncDirectory, withHomeLock } from "./protected-files.js";
 import { iterateInbox, committedInboxRecord } from "./inbox.js";
-import { activateResponseWaits, completeResponseWaits } from "./response-waits.js";
+import { activateResponseWaits, completeResponseWaits, RESPONSE_WAIT_MS } from "./response-waits.js";
 import { isAccessEnvelope, MAX_ACCESS_ENVELOPE_BYTES, MAX_CONTROL_ENVELOPE_BYTES } from './thin-transport.js';
 import { v1AccessMember } from './pairing-access.js';
 
@@ -100,14 +100,18 @@ export function createOutbox({ home, relay, fs, now = () => new Date(), maxAttem
           next_attempt_at: retryAt, retry_after_until: limited ? retryAt : 0, lease_owner: null, lease_until: 0 }, owned);
         break;
       } finally { timers.clearTimeout(timer); }
-      await change(entry.msg_id, { state: "sent", seq: result.seq, sent_at: now().toISOString(), code: null, relay_code: null, relay_status: null, lease_owner: null, lease_until: 0 }, owned);
+      await change(entry.msg_id, { state: "sent", seq: result.seq, sent_at: now().toISOString(), code: null, relay_code: null, relay_status: null,
+        lease_owner: null, lease_until: 0, ...(entry.kind === "data" && !result.duplicate && { data_sent_at: at }) }, owned);
       await recoverWaits();
     }
   }
   async function recoverWaits() {
-    const sent = (await candidates()).filter(e => e.state === "sent" && e.response_waits?.length);
+    const at = now().getTime();
+    const sent = (await candidates()).filter(e => e.state === "sent" && (e.response_waits?.length || e.data_sent_at > at - RESPONSE_WAIT_MS));
     if (sent.length) await retryHomeLock(() => updateHomeState(home, s => {
-      const activated = activateResponseWaits(s, sent, now().getTime());
+      const latestDataSend = Math.max(s.transport.last_data_send_at ?? -1, ...sent.map(e => e.data_sent_at ?? -1));
+      if (latestDataSend >= 0) s.transport.last_data_send_at = latestDataSend;
+      const activated = activateResponseWaits(s, sent, at);
       if (!activated.length) return;
       for (const { record } of iterateInbox(home, { fs, afterSeq: Math.min(...activated.map(w => w.inbox_after ?? -1)) })) {
         if (!committedInboxRecord(record, s)) continue;

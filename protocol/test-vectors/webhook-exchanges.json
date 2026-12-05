@@ -407,6 +407,139 @@
         "Authorization": "Bearer vec_token_N_2Y13AA1iajwMKegGliR7uA-JPcykkrnx_oquTiDU0"
       },
       "body": ""
+    },
+    {
+      "name": "signed_http_interim",
+      "kind": "reply",
+      "url": "http://receiver.local/hook/every-kind",
+      "signing": true,
+      "secret": "whsec_mgHtkTuuLB_wsJa221vi031K8GmN9QbtPNq_RV8uD8c",
+      "delivery": "01a13940-fe30-7630-9d7f-9da6e6de1e3d",
+      "t": "1791961923",
+      "now": 1791961924,
+      "content_type": "application/json",
+      "body": "{\"v\":1,\"type\":\"commands\",\"commands\":[{\"command_id\":\"c_1\",\"version\":1,\"op\":\"write\",\"type\":\"dietary_water\",\"value\":0.25,\"unit\":\"L\",\"start\":\"2026-10-14T07:00:00Z\",\"end\":\"2026-10-14T07:00:00Z\"},{\"command_id\":\"c_2\",\"version\":1,\"op\":\"write\",\"type\":\"apple_exercise_time\",\"value\":30,\"unit\":\"min\",\"start\":\"2026-10-14T07:00:00Z\",\"end\":\"2026-10-14T07:00:00Z\"}],\"interim\":true}",
+      "signature": "t=1791961923,v1=e47358086791d1cfd12d63011a78e992a0ff090378309c304d7898beab9445c6",
+      "signature_valid": true,
+      "expect": {
+        "verdict": "commands",
+        "count": 2,
+        "interim": true
+      }
+    },
+    {
+      "name": "results_interim_after_signed_http_interim",
+      "kind": "results_request",
+      "destination": {
+        "id": "wh_hmf4Hk2wv-D-TUbXkl-UCA",
+        "name": "Vector every-kind",
+        "url": "http://receiver.local/hook/every-kind",
+        "format": "native",
+        "auth": {
+          "kind": "bearer"
+        },
+        "signing": true,
+        "types": null,
+        "enabled": true,
+        "created_at": "2026-10-14T07:00:00Z",
+        "send_deletions": true,
+        "accept_writes": true,
+        "write_types": null
+      },
+      "secrets": {
+        "token": "vec_token_N_2Y13AA1iajwMKegGliR7uA-JPcykkrnx_oquTiDU0",
+        "hmac": "whsec_mgHtkTuuLB_wsJa221vi031K8GmN9QbtPNq_RV8uD8c"
+      },
+      "user_agent": "Syncky/1.0",
+      "delivery": "01a13941-9a70-7ee0-91c5-e3ae2be0fb4e",
+      "timestamp": "1791961963",
+      "headers": {
+        "Content-Type": "application/json",
+        "User-Agent": "Syncky/1.0",
+        "X-Syncky-Kind": "results",
+        "X-Syncky-Delivery": "01a13941-9a70-7ee0-91c5-e3ae2be0fb4e",
+        "X-Syncky-Destination": "wh_hmf4Hk2wv-D-TUbXkl-UCA",
+        "X-Syncky-Timestamp": "1791961963",
+        "X-Syncky-Signature": "v1=384ba97734ebd220e0d55b2411c4f318be0cff2300c21ed781f2461c25359d1b",
+        "Authorization": "Bearer vec_token_N_2Y13AA1iajwMKegGliR7uA-JPcykkrnx_oquTiDU0"
+      },
+      "body": "{\"v\":1,\"type\":\"results\",\"results\":[{\"command_id\":\"c_1\",\"version\":1,\"status\":\"awaiting_user\"}]}"
+    },
+    {
+      "name": "results_final_after_signed_http_interim",
+      "kind": "results_request",
+      "destination": {
+        "id": "wh_hmf4Hk2wv-D-TUbXkl-UCA",
+        "name": "Vector every-kind",
+        "url": "http://receiver.local/hook/every-kind",
+        "format": "native",
+        "auth": {
+          "kind": "bearer"
+        },
+        "signing": true,
+        "types": null,
+        "enabled": true,
+        "created_at": "2026-10-14T07:00:00Z",
+        "send_deletions": true,
+        "accept_writes": true,
+        "write_types": null
+      },
+      "secrets": {
+        "token": "vec_token_N_2Y13AA1iajwMKegGliR7uA-JPcykkrnx_oquTiDU0",
+        "hmac": "whsec_mgHtkTuuLB_wsJa221vi031K8GmN9QbtPNq_RV8uD8c"
+      },
+      "user_agent": "Syncky/1.0",
+      "delivery": "01a13941-c180-7ee0-91c5-e3ae2be0fb4e",
+      "timestamp": "1791961973",
+      "headers": {
+        "Content-Type": "application/json",
+        "User-Agent": "Syncky/1.0",
+        "X-Syncky-Kind": "results",
+        "X-Syncky-Delivery": "01a13941-c180-7ee0-91c5-e3ae2be0fb4e",
+        "X-Syncky-Destination": "wh_hmf4Hk2wv-D-TUbXkl-UCA",
+        "X-Syncky-Timestamp": "1791961973",
+        "X-Syncky-Signature": "v1=939f8185b9ccb69fdebde94fe63b49f594cefd95b25c15e07574b7231950b036",
+        "Authorization": "Bearer vec_token_N_2Y13AA1iajwMKegGliR7uA-JPcykkrnx_oquTiDU0"
+      },
+      "body": "{\"v\":1,\"type\":\"results\",\"results\":[{\"command_id\":\"c_1\",\"version\":1,\"status\":\"applied\"},{\"command_id\":\"c_2\",\"version\":1,\"status\":\"rejected\",\"reason\":\"type_not_allowed\"}]}"
+    },
+    {
+      "name": "results_declined",
+      "kind": "results_request",
+      "destination": {
+        "id": "wh_hmf4Hk2wv-D-TUbXkl-UCA",
+        "name": "Vector every-kind",
+        "url": "http://receiver.local/hook/every-kind",
+        "format": "native",
+        "auth": {
+          "kind": "bearer"
+        },
+        "signing": true,
+        "types": null,
+        "enabled": true,
+        "created_at": "2026-10-14T07:00:00Z",
+        "send_deletions": true,
+        "accept_writes": true,
+        "write_types": null
+      },
+      "secrets": {
+        "token": "vec_token_N_2Y13AA1iajwMKegGliR7uA-JPcykkrnx_oquTiDU0",
+        "hmac": "whsec_mgHtkTuuLB_wsJa221vi031K8GmN9QbtPNq_RV8uD8c"
+      },
+      "user_agent": "Syncky/1.0",
+      "delivery": "01a13941-e890-7ee0-91c5-e3ae2be0fb4e",
+      "timestamp": "1791961983",
+      "headers": {
+        "Content-Type": "application/json",
+        "User-Agent": "Syncky/1.0",
+        "X-Syncky-Kind": "results",
+        "X-Syncky-Delivery": "01a13941-e890-7ee0-91c5-e3ae2be0fb4e",
+        "X-Syncky-Destination": "wh_hmf4Hk2wv-D-TUbXkl-UCA",
+        "X-Syncky-Timestamp": "1791961983",
+        "X-Syncky-Signature": "v1=a59067ff642d76f988490d3799c36e28e08139434e4c1ab158b5d4fc4b0d56bc",
+        "Authorization": "Bearer vec_token_N_2Y13AA1iajwMKegGliR7uA-JPcykkrnx_oquTiDU0"
+      },
+      "body": "{\"v\":1,\"type\":\"results\",\"results\":[{\"command_id\":\"c_2\",\"version\":1,\"status\":\"rejected\",\"reason\":\"type_not_allowed\",\"detail\":\"declined_by_user\"}]}"
     }
   ]
 }

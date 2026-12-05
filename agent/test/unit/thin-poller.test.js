@@ -1,4 +1,4 @@
-import { pairingId, scopedRequest, resolvedReply } from "../support/pairing-scope.js";
+import { pairingId, requestedScope, scopedRequest, resolvedReply } from "../support/pairing-scope.js";
 import { waitFor } from "../support/helpers.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -18,7 +18,7 @@ import { createOutbox } from "../../src/outbox.js";
 import { activateResponseWaits, completeResponseWaits, RESPONSE_WAIT_MS } from "../../src/response-waits.js";
 import { acquireHomeLock } from "../../src/protected-files.js";
 import { pairProof } from "../../src/pair-code.js";
-import { b64uDecode } from "../../src/encoding.js";
+import { b64uDecode, formatTimestamp } from "../../src/encoding.js";
 import { createRelaySocket } from "../../src/relay-socket.js";
 import { fakeSockets, socketClock, stepSleep } from "../support/relay-socket.js";
 import { setup, delivery, self, now, identity, keys, messageId, tablePath } from "../support/thin-transport.js";
@@ -1329,14 +1329,19 @@ test('response activation brings background cadence forward and expiry restores 
   const relay = { getMessages: async () => { calls++; return { messages: [] }; }, postMessage: async () => ({ seq: 1 }) };
   const create = () => createThinPoller({ home, transport, self, relay, intervalS: 1800, now: () => new Date(at) });
   await create().once(); const first = at;
-  await send({ type: 'diagnostics_request', innerText: JSON.stringify({ v: 1, type: 'diagnostics_request', request_ref: '1'.repeat(32), created_at: now().toISOString(), expires_at: new Date(first + 600000).toISOString() }) });
+  const expiry = first + 86400000;
+  await send({ type: 'diagnostics_request', innerText: JSON.stringify({ v: 1, type: 'diagnostics_request', request_ref: '1'.repeat(32), created_at: now().toISOString(), expires_at: new Date(expiry).toISOString() }) });
   assert.equal((await create().once({ operator: false })).reason, 'poll_floor');
   await createOutbox({ home, relay, now: () => new Date(at) }).flush();
   at = first + 299999;
   assert.deepEqual(await create().once({ operator: false }), { deferred: true, reason: 'poll_floor', next_poll_at: first + 300000 });
   at++; await create().once({ operator: false }); assert.equal(calls, 2);
-  at = first + 600000;
-  assert.deepEqual(await create().once({ operator: false }), { deferred: true, reason: 'cadence', next_poll_at: first + 2100000 });
+  at = expiry - 300000;
+  await create().once({ operator: false });
+  assert.equal(calls, 3);
+  assert.equal(readHomeState(home).transport.next_poll_at, expiry);
+  at = expiry;
+  assert.deepEqual(await create().once({ operator: false }), { deferred: true, reason: 'cadence', next_poll_at: expiry + 1500000 });
   assert.equal(Object.keys(readHomeState(home).transport.response_waits).length, 0);
 });
 
@@ -1443,6 +1448,47 @@ test('a final first-sync page keeps fast polling while a command acknowledgment 
   assert.equal(readHomeState(home).transport.next_poll_at, at + 1800000);
 });
 
+for (const kind of ['access', 'diagnostics']) test(`recent data keeps a pending ${kind} request eligible for fast polling after an interim and restart`, async t => {
+  const { home, transport } = setup(t);
+  const started = now().getTime(), polls = [], type = `${kind}_request`;
+  let at = started;
+  const clock = () => new Date(at);
+  const { request_ref, read, write } = requestedScope;
+  const expires_at = formatTimestamp(started + 86400000);
+  const interim = await delivery(transport, 2, { v: 1, type: 'request_status', request: type,
+    request_ref, expires_at, status: 'awaiting_user' });
+  const final = await delivery(transport, 3, kind === 'access' ? { ...resolvedReply(), decided_at: formatTimestamp(started + 25000) }
+    : { v: 1, type: 'diagnostics_reply', request_ref, outcome: 'declined', reason: 'user' });
+  const relay = {
+    async getMessages({ after }, { commandAck }) {
+      polls.push({ at, commandAck });
+      return after === 0 ? { messages: [interim], next_after: 2 } : { messages: [final], next_after: 3 };
+    },
+    postMessage: async () => ({ seq: 1 }),
+    ack: async () => {},
+  };
+  updateHomeState(home, s => { s.transport.last_poll_at = started - 1000; });
+  const send = createGenericSender({ home, transport, self, now: clock });
+  await send({ type: 'sync', innerText: JSON.stringify({ v: 1, type: 'sync', samples: [], deleted: [], acks: [], more: false }) });
+  await send({ type, innerText: JSON.stringify({
+    v: 1, type, request_ref, created_at: clock().toISOString(), expires_at, ...(kind === 'access' && { read, write }),
+  }) });
+  await createOutbox({ home, relay, now: clock }).flush();
+  const create = () => createThinPoller({ home, transport, self, relay, now: clock, intervalS: 1800 });
+  const first = await create().once();
+  assert.equal(first.pages, 1, first.reason);
+  assert.deepEqual(createInbox(home).read().map(row => row.type), ['request_status']);
+  const wait = () => Object.values(readHomeState(home).transport.response_waits).find(row => row.kind === kind);
+  assert.equal(wait().state, 'awaiting_user');
+  assert.equal(readHomeState(home).transport.next_poll_at, started + 25000);
+  at += 25000;
+  await create().once();
+  assert.deepEqual(polls, [{ at: started, commandAck: true }, { at, commandAck: true }]);
+  assert.equal(wait().completed_at, at);
+  assert.equal(readHomeState(home).transport.acked_seq, 3);
+  assert.equal(readHomeState(home).transport.next_poll_at, at + 1800000);
+});
+
 for (const [name, failure] of [
   ['a new command wakes the receiver from an earlier transient fetch failure', { status: 503 }],
   ['a new command wakes the receiver as soon as a 503 Retry-After expires', { status: 503, retryAfterS: 2 }],
@@ -1484,7 +1530,7 @@ for (const [name, failure] of [
   } finally { await loop.stop(); }
 });
 
-test('an already sleeping receiver notices a newly sent response wait without waiting for configured cadence', async t => {
+test('a control-only wait brings an already sleeping receiver forward to the 300-second floor', async t => {
   const { home, transport } = setup(t); let at = now().getTime(), wake, asleep;
   const waiting = new Promise(r => { asleep = r; }), polls = [];
   const relay = { getMessages: async () => { polls.push(at); return { messages: [] }; }, postMessage: async () => ({ seq: 1 }) };

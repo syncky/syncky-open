@@ -666,6 +666,24 @@ for (const result of ['archive', 'declined', 'expired']) test(`diagnostics ${res
   assert.equal(active().length, 0);
 });
 
+test('diagnostics final closes the held wait and an interim delivered afterward cannot reopen it', async t => {
+  const { home, transport } = setup(t), ref = 'd'.repeat(32);
+  const expires_at = '2026-11-06T12:00:00Z';
+  await createGenericSender({ home, transport, self, now })({ type: 'diagnostics_request', innerText: JSON.stringify({ v: 1, type: 'diagnostics_request',
+    request_ref: ref, created_at: now().toISOString(), expires_at }) });
+  await createOutbox({ home, now, relay: { postMessage: async () => ({ seq: 1 }) } }).flush();
+  const inbound = createThinInbound({ home, transport, self, now });
+  const wait = () => Object.values(readHomeState(home).transport.response_waits)[0];
+  const interim = { v: 1, type: 'request_status', request: 'diagnostics_request', request_ref: ref, status: 'awaiting_user', expires_at };
+  await inbound.receive(await delivery(transport, 1, interim));
+  assert.equal(wait().state, 'awaiting_user');
+  await inbound.receive(await delivery(transport, 2, { v: 1, type: 'diagnostics_reply', request_ref: ref, outcome: 'declined', reason: 'user' }));
+  const final = wait();
+  assert.equal(final.completed_at, now().getTime());
+  await inbound.receive(await delivery(transport, 3, interim));
+  assert.deepEqual(wait(), final);
+});
+
 test('a reply checkpointed before the outbox success bookkeeping is recovered without reopening it', async t => {
   const { home, transport } = setup(t), ref = 'd'.repeat(32);
   await createGenericSender({ home, transport, self, now })({ type: 'diagnostics_request', innerText: JSON.stringify({ v: 1, type: 'diagnostics_request', request_ref: ref,

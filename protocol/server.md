@@ -560,6 +560,7 @@ Rules for commands (schema: [`schemas/inner-commands.schema.json`](schemas/inner
 - `command_id` matches `^[A-Za-z0-9_.:-]{1,64}$`, and `version` starts at 1.
 - A quantity write has a number `value` and a `unit` from the type's unit family in [`units.json`](units.json). A category write has the value's name and no unit.
 - Only quantity and category types with `"write": true` in [`types.json`](types.json) can be written, and only within the type's bounds. The user must also allow the type in the Health permission sheet.
+- From phone 0.4.0, with **Accept writes to Health** on, the phone can hold a supported write or delete that needs the owner's permission. This includes a writable type missing from the server’s write types, the app’s write selection or iOS Health write permission. Home shows the request. Allow grants that type to the server and applies the same command once Health permits it. The hold lasts up to 24 hours. An active decline refuses a repeat immediately for the period set in Syncky.
 - The same `command_id` with a higher `version` replaces the earlier command. The same or a lower version is never applied twice; when the command already has a result, the app sends that result again.
 - `op: delete` with the `command_id`, a higher `version` and the `type` removes what that command wrote.
 - The app writes each record with the HealthKit sync identifier `syncky:wh_<id>:<command_id>`.
@@ -567,6 +568,8 @@ Rules for commands (schema: [`schemas/inner-commands.schema.json`](schemas/inner
 `apple_exercise_time` cannot be written, so the app rejects `c_2` at once and writes `c_1`.
 
 ### Results
+
+A server that understands non-final results can include optional `"interim": true` alongside `commands` in the verified reply. The opt-in is remembered for each command version delivered in that reply. Without the opt-in the phone sends final results only. The `signed_http_interim` exchange and its results vectors show the signed bytes.
 
 After it handles your commands, the app posts a results request to the same URL. It has `X-Syncky-Kind: results` and no `X-Syncky-Format`:
 
@@ -587,10 +590,11 @@ Authorization: Bearer vec_token_N_2Y13AA1iajwMKegGliR7uA-JPcykkrnx_oquTiDU0
 {"v":1,"type":"results","results":[{"command_id":"c_1","version":1,"status":"applied"},{"command_id":"c_2","version":1,"status":"rejected","reason":"type_not_allowed"}]}
 ```
 
-- `status` is `applied` or `rejected`. A rejection has a `reason`: `type_not_allowed`, `value_out_of_range`, `healthkit_denied` or `invalid`.
+- A final `status` is `applied` or `rejected`. A rejection has a `reason`: `type_not_allowed`, `value_out_of_range`, `healthkit_denied` or `invalid`. Its optional `detail` matches `^[a-z_]{1,32}$`. An active decline can give `type_not_allowed` / `declined_by_user`. A hold that expires carries `hold_expired`.
+- An opted-in version may first receive `{"command_id":"c_1","version":1,"status":"awaiting_user"}` without `reason` or `detail`. Store the interim separately from the final outcome. Ignore interims that arrive after a final result.
 - Check the auth and the signature as for any request, and answer `2xx`. A failure is retried on the backoff schedule of section 8.
 - The results of one reply can come in one request or in several. Rejections the app decides at once come right after the delivery; writes come after Health has stored them.
-- A command is done when a result for its latest version arrives. Keep sending the command until then; the app applies each version only once.
+- A command is done when its latest version receives `applied` or `rejected`. Keep that version queued until then. The app applies each version only once and a retry does not extend an existing hold.
 - Servers are not told when the user later deletes a record in Health.
 
 ### Deleting a written record

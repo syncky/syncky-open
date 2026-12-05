@@ -24,6 +24,7 @@ const HEADER_RE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,256}$/;
 const NUMBER_RE = /^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/;
 const RFC3339_RE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{3})?Z$/;
 const EMPTY_REPLY_BYTES = Buffer.byteLength('{"v":1,"type":"commands","commands":[]}');
+const INTERIM_REPLY_BYTES = Buffer.byteLength(',"interim":true');
 const FILES = { samples: "samples.jsonl", deleted: "deleted.jsonl", outbox: "outbox.jsonl", results: "results.jsonl", inbox: "inbox" };
 export function percentEncode(value) {
   const encode = (byte) => (/[A-Za-z0-9\-._~]/.test(String.fromCharCode(byte)) ? String.fromCharCode(byte) : `%${byte.toString(16).toUpperCase().padStart(2, "0")}`);
@@ -61,7 +62,9 @@ const parseJson = (text) => { try { return JSON.parse(text); } catch { return nu
 
 export function pendingCommands(dir) {
   const done = new Map();
-  for (const r of readLines(join(dir, FILES.results))) done.set(r.command_id, Math.max(done.get(r.command_id) ?? 0, r.version));
+  for (const r of readLines(join(dir, FILES.results))) {
+    if (r.status !== "awaiting_user") done.set(r.command_id, Math.max(done.get(r.command_id) ?? 0, r.version));
+  }
   const latest = new Map();
   for (const c of readLines(join(dir, FILES.outbox))) {
     latest.delete(c.command_id);
@@ -162,7 +165,7 @@ function readBody(req) {
 }
 const counted = (counts) => Object.entries(counts).map(([k, v]) => `${k}=${v}`).join(" ");
 
-export async function createServer({ dir, port = 0, bind = "127.0.0.1", auth = "bearer", user = null, header = null, token = null, hmac = null,
+export async function createServer({ dir, port = 0, bind = "127.0.0.1", auth = "bearer", user = null, header = null, token = null, hmac = null, interim = false,
   now = () => Math.floor(Date.now() / 1000), log = (line) => process.stdout.write(`${line}\n`) } = {}) {
   if (!dir) throw new Error("createServer needs a dir");
   if (!AUTH_KINDS.includes(auth)) throw new Error(`auth must be one of ${AUTH_KINDS.join(", ")}`);
@@ -215,25 +218,32 @@ export async function createServer({ dir, port = 0, bind = "127.0.0.1", auth = "
       writeFileSync(join(dir, FILES.inbox, `${name}.${EXTENSIONS[format]}`), body, { mode: 0o600 });
       entry.counts = { bytes: body.length };
     }
-    const commands = pickCommands(pendingCommands(dir));
+    const commands = pickCommands(pendingCommands(dir), MAX_REPLY_BYTES - (interim ? INTERIM_REPLY_BYTES : 0));
     entry.counts.commands = commands.length;
     if (commands.length === 0) return finish(200);
-    const reply = JSON.stringify({ v: 1, type: "commands", commands });
+    const reply = JSON.stringify({ v: 1, type: "commands", commands, ...(interim && { interim: true }) });
     const headers = { "Content-Type": "application/json" };
     if (hmac) headers["X-Syncky-Signature"] = signReply(hmac, req.headers["x-syncky-delivery"] ?? "", now(), reply);
     return finish(200, null, reply, headers);
   }
   function results(text, entry, finish) {
     const message = parseJson(text);
-    const valid = (r) => r && COMMAND_ID_RE.test(r.command_id) && Number.isInteger(r.version) && r.version >= 1 && typeof r.status === "string";
+    const valid = (r) => r && COMMAND_ID_RE.test(r.command_id) && Number.isInteger(r.version) && r.version >= 1 && typeof r.status === "string"
+      && (r.status !== "awaiting_user" || (!Object.hasOwn(r, "reason") && !Object.hasOwn(r, "detail")));
     if (message?.v !== 1 || message.type !== "results" || !Array.isArray(message.results) || !message.results.every(valid)) return finish(400, "not_results");
     const file = join(dir, FILES.results);
-    const seen = new Set(readLines(file).map((r) => `${r.command_id}|${r.version}`));
+    const seen = new Set();
+    const resultKey = (r) => `${r.command_id}|${r.version}${r.status === "awaiting_user" ? "|interim" : ""}`;
+    for (const r of readLines(file)) seen.add(resultKey(r));
     entry.counts = { results: message.results.length, new: 0 };
     for (const r of message.results) {
-      if (seen.has(`${r.command_id}|${r.version}`)) continue;
-      seen.add(`${r.command_id}|${r.version}`);
-      appendLine(file, { at: new Date(now() * 1000).toISOString(), command_id: r.command_id, version: r.version, status: r.status, ...(r.reason ? { reason: r.reason } : {}) });
+      const key = resultKey(r);
+      if (seen.has(key) || r.status === "awaiting_user" && seen.has(`${r.command_id}|${r.version}`)) continue;
+      seen.add(key);
+      const confirmationDetail = r.status === "rejected" && (r.detail === "hold_expired" ||
+        (r.reason === "type_not_allowed" && r.detail === "declined_by_user"));
+      appendLine(file, { at: new Date(now() * 1000).toISOString(), command_id: r.command_id, version: r.version, status: r.status,
+        ...(r.reason ? { reason: r.reason } : {}), ...(confirmationDetail ? { detail: r.detail } : {}) });
       entry.counts.new += 1;
     }
     return finish(200);
@@ -252,7 +262,8 @@ export async function createServer({ dir, port = 0, bind = "127.0.0.1", auth = "
 }
 const USAGE = `usage: server.mjs <command> [options]
   init                                       create the data dir and its token and hmac files (mode 600)
-  serve [--port 3000] [--bind 127.0.0.1]     accept Syncky deliveries on any path (POST), GET /health
+  serve [--port 3000] [--bind 127.0.0.1] [--interim]
+                                             accept Syncky deliveries on any path (POST), GET /health
   link [--host <name>.local] [--port 3000] [--format native|hae|csv|influx] [--name <name>] [--url-scheme <scheme>]
                                              print the setup link for the iPhone (it contains the secrets)
   write [--at <rfc3339>] [--] <type> <value> <unit>  queue a Health write for the next reply (-- before a negative value)
@@ -268,6 +279,7 @@ const usage = (message) => {
   throw new UsageError(message);
 };
 const OPTIONS = Object.fromEntries(["data", "port", "bind", "auth", "user", "header", "host", "format", "name", "at", "url-scheme"].map((k) => [k, { type: "string" }]));
+OPTIONS.interim = { type: "boolean" };
 function linkScheme(dir, values) {
   let config = {};
   try { config = JSON.parse(readFileSync(join(dir, "config.json"), "utf8")); }
@@ -310,7 +322,7 @@ async function serve(dir, values) {
   const port = portOf(values.port);
   const options = authOptions(values, dir);
   const bind = values.bind ?? "127.0.0.1";
-  const server = await createServer({ dir, port, bind, ...options });
+  const server = await createServer({ dir, port, bind, ...options, interim: values.interim });
   process.stdout.write(`listening on ${bind}:${server.port}, auth ${options.auth}, ${options.hmac ? "signed" : "unsigned"} requests\n`);
   const stop = () => server.close().then(() => process.exit(0));
   process.on("SIGTERM", stop);
@@ -379,6 +391,7 @@ async function main(argv) {
     usage(error.message.split(".")[0]);
   }
   const { values, positionals: [command, ...rest] } = parsed;
+  if (command !== "serve" && values.interim) usage("--interim is only valid for serve");
   if (command !== "link" && Object.hasOwn(values, "url-scheme")) usage("--url-scheme is only valid for link");
   const dir = resolve(values.data ?? "syncky-data");
   const want = (n) => rest.length === n || usage(`${command} takes ${n} argument${n === 1 ? "" : "s"}`);

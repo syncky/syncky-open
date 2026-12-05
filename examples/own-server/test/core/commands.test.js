@@ -74,6 +74,25 @@ it("enforces idempotent latest versions, command ownership, immutable type/targe
   assert.equal(await (await b.deliver()).text(), "");
 });
 
+it("accepts and stores an interim without opting in or letting it replace the final write result", async (t) => {
+  const b = await connected(t, { write: true });
+  const c = command(b);
+  assert.equal((await write(b, c)).state, "queued");
+  const payload = await (await b.deliver()).json();
+  assert.equal(Object.hasOwn(payload, "interim"), false);
+  const interim = { command_id: c.command_id, version: 1, status: "awaiting_user" };
+  assert.equal((await b.results([{ ...interim, reason: "healthkit_denied" }])).status, 400);
+  assert.equal((await b.results([interim])).status, 200);
+  assert.equal((await b.results([interim])).status, 200);
+  assert.equal(b.sql.all("SELECT command_id FROM interim_results WHERE command_id = ?", c.command_id).length, 1);
+  assert.equal((await write(b, c)).state, "queued");
+  assert.deepEqual(await (await b.deliver()).json(), payload);
+  assert.equal((await b.results([{ ...interim, status: "applied" }])).status, 200);
+  assert.equal((await b.results([interim])).status, 200);
+  assert.equal((await write(b, c)).result.status, "applied");
+  assert.equal(await (await b.deliver()).text(), "");
+});
+
 it("resends only on matching ordinary native uploads, signs exact reply bytes, and ignores wrong/unknown/duplicate results", async (t) => {
   const b = await connected(t, { write: true });
   const c = command(b);

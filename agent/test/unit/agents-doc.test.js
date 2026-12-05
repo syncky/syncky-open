@@ -259,9 +259,6 @@ test('shared operator and recipe guidance keeps time, access recovery and consen
     for (const pattern of [
       /`end` must not be later than now \+ 1 h.*`invalid`/,
       /all nutrients of one day in one `send` with several `commands`/,
-      /`access_request` is an optional ask-ahead, not a required step before writes/,
-      /`type_not_in_scope`, `type_not_allowed` or `healthkit_denied`/,
-      /Send an owner-approved write even when status or the last sync shows its type outside the write scope, including `\"none\"`, and do not ask the owner to change settings first\./,
       /On an `invalid` ack, check the command format first \(`--validate`\): fix timestamps, units or JSON\./,
       /Schema validation does not cover phone policy; check interval bounds and units, then report an unexplained rejection without looping\./,
       /Never ask for access on `invalid`\./,
@@ -269,6 +266,13 @@ test('shared operator and recipe guidance keeps time, access recovery and consen
       /No phone app version or access-request capability is exposed in sync or status/,
       /If no matching `access_reply` arrives after an `access_request`, have the owner open Syncky and sync; if it remains missing, check whether consent is still pending on the phone and whether the request expired, then suggest the owner check for an app update without looping\./,
     ]) assert.match(text, pattern, name);
+  }
+  for (const name of ['AGENTS.md', 'docs/REFERENCE.md', 'cookbook/README.md']) {
+    assert.match(docs[name], /To write, send the write\. Use `access_request` to ask for read types; write names in it still work\./, name);
+    assert.match(docs[name], /Send an owner-approved write even when the last sync shows its type outside the write scope, including `"none"`\./, name);
+    assert.match(docs[name], /A final rejection ends that version\./, name);
+    assert.match(docs[name], /When the phone answers `awaiting_user` in a command ack or in `request_status` for access(?: or diagnostics)?, ask the owner to open Syncky and answer the card on Home\. Do not resend\./, name);
+    assert.match(docs[name], /On `declined_recently` in an access reply, ask again only with renewed explicit approval and at or after `next_available_at`\./, name);
   }
   const workouts = docs['cookbook/workouts.md'];
   assert.match(workouts, /Workouts are read-only/);
@@ -328,11 +332,11 @@ test('cookbook links the direct-server alternative without changing the agent re
 test('pairing and polling guides distinguish outcomes, scope, owner intent and bounded waits', () => {
   for (const name of ['docs/REFERENCE.md']) {
     const text = readFileSync(resolve(root, name), 'utf8');
-    for (const pattern of [/--read/, /--write/, /request_ref/, /needs_health_settings/, /sync\.scope/, /no_reply/, /15.minute/, /300.second/, /poll_floor/, /retry_after/, /next_poll_at/, /send --type access_request/, /no quota; a type declined at pairing starts the same seven-day wait/]) assert.match(text, pattern, name);
+    for (const pattern of [/--read/, /--write/, /request_ref/, /needs_health_settings/, /sync\.scope/, /no_reply/, /15.minute/, /300.second/, /poll_floor/, /retry_after/, /next_poll_at/, /send --type access_request/, /no quota; a type declined at pairing follows the decline period set in Syncky/]) assert.match(text, pattern, name);
     assert.ok(text.includes('With no flags, the owner chooses which Health data to share after confirmation.'), name);
     assert.match(text, /From agent 0\.1\.4, with explicit owner approval for the exact types/, name);
     assert.ok(text.includes('Allow all submits your choices and continues pairing; iOS asks only about listed types it has not decided yet.'), name);
-    assert.ok(text.includes('Choices made at pairing have no quota; a type declined at pairing starts the same seven-day wait.'), name);
+    assert.ok(text.includes('Choices made at pairing have no quota; a type declined at pairing follows the decline period set in Syncky.'), name);
     assert.match(text, /renewed explicit owner intent and phone availability/, name);
     assert.match(text, /No automatic fallback is sent/, name);
     assert.doesNotMatch(text, /An old app ignores the requested scope|older-phone compatibility/, name);

@@ -1,6 +1,7 @@
 import { CONFIG_ENV, POLL_INTERVAL_MIN_S, POLL_INTERVAL_MAX_S } from './config.js';
 export const PAIRING_SIZE_HINT = 'The requested scope exceeds the 12000-byte encrypted pairing limit or the 131072-byte access reply limit. Use fewer types in this pairing, then request the rest with send --type access_request after confirmation.';
 export const ACCESS_SIZE_HINT = 'The request or largest possible reply exceeds the 131072-byte access envelope limit. Send fewer types per request. Update Syncky on the phone before sending requests above 4096 bytes.';
+export const DIAGNOSTICS_TTL_HINT = 'A diagnostics request requires a 24-hour lifetime. Set expires_at exactly 24 hours after created_at.';
 export const ACCESS_RELAY_HINT = 'This relay rejected the larger access request. Reduce the requested types so the encrypted request fits 4096 bytes, or contact Syncky support.';
 export const LARGE_ACCESS_ACCEPTED_NOTICE = 'Syncky 0.1.5 drops access requests above 4096 bytes. Update Syncky on the phone or choose Health data on the phone.';
 export const LARGE_ACCESS_EXPIRED_NOTICE = 'No access reply arrived before the request expired. Check that Syncky is updated and the phone is online. On Syncky 0.1.5, choose Health data on the phone or send a smaller request that fits 4096 bytes.';
@@ -115,11 +116,13 @@ export const agentErrorCode = code => code === "invalid_invite" ? "registration_
 
 export function errorHint(code, detail) {
   code = agentErrorCode(code);
+  if (detail === 'unsupported_on_device' && code === 'type_not_in_scope') return 'This iPhone cannot write this Health type. Do not retry.';
   if (code === 'invalid_config' && detail === 'poll_interval_s') {
     return `Report the invalid poll interval and the allowed range of ${POLL_INTERVAL_MIN_S}–${POLL_INTERVAL_MAX_S.toLocaleString('en-US')} whole seconds. Check --poll-interval, ${CONFIG_ENV.poll_interval_s} or poll_interval_s in config.json. Change the setting only when the owner asks.`;
   }
   if (detail === 'too_large' && code === 'invalid_input') return PAIRING_SIZE_HINT;
   if (detail === 'too_large' && code === 'schema_invalid') return ACCESS_SIZE_HINT;
+  if (detail === 'diagnostics_ttl' && code === 'schema_invalid') return DIAGNOSTICS_TTL_HINT;
   if (detail === 'removal_pending' && code === 'pair_pick_wrong') return `${PAIR_PICK_WRONG_HINT}. Removal is still pending. Keep the receiver running or retry \`wait\` with the same runner after the relay recovers. Once removal is confirmed, create a replacement pairing in this home if onboarding is still active.`;
   return Object.hasOwn(ERROR_GUIDANCE, code) ? ERROR_GUIDANCE[code] : ERROR_GUIDANCE.local_error;
 }

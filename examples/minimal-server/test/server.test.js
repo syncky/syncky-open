@@ -209,6 +209,16 @@ describe("write-back", () => {
     assert.deepEqual(lines(join(dir, "results.jsonl")), recorded);
   });
 
+  it("keeps an expired hold distinguishable from an immediate permission rejection", async (t) => {
+    const { dir, server } = await signedServer(t);
+    queue(dir, [water(1)]);
+    const result = { command_id: "c_1", version: 1, status: "rejected", reason: "type_not_allowed", detail: "hold_expired" };
+    const request = resultsRequest({ token: TOKEN, hmac: HMAC, t: NOW, results: [result] });
+    assert.equal((await send(server.port, request)).status, 200);
+    assert.equal((await data(server.port)).body, "");
+    assert.deepEqual(lines(join(dir, "results.jsonl")).map(JSON.parse), [{ at: new Date(NOW * 1000).toISOString(), ...result }]);
+  });
+
   it("a queued write comes back as signed commands that verify independently", async (t) => {
     const { dir, server } = await signedServer(t);
     queue(dir, [water(1)]);

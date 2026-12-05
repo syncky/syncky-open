@@ -11,6 +11,7 @@ import { RelayError } from '../../src/relay-client.js';
 import { pairingWaitHome } from '../support/relay-socket.js';
 import { RESPONSE_WAIT_MS } from '../../src/response-waits.js';
 import { acquireHomeLock } from '../../src/protected-files.js';
+import { formatTimestamp } from '../../src/encoding.js';
 
 test('pair accepts explicit read and write scopes', () => {
   assert.equal(parseArgs(['pair', '--read', 'steps,body_mass', '--write', 'body_mass']).flags.read, 'steps,body_mass');
@@ -102,26 +103,39 @@ test('receive exposes explicit record output while other commands refuse it', ()
   assert.throws(() => parseArgs(['inbox', '--emit-records']), /unknown option/);
 });
 
-function commandReceiveHome(t) {
+function commandReceiveHome(t, { enforceFloor = false } = {}) {
   const { home, transport } = setup(t);
   saveSecrets(home, { private_key: keys.agent.sk, public_key: keys.agent.pk,
     token: `sk_${identity.hub_id}_${'T'.repeat(40)}`, webhook_secret: `whsec_${'W'.repeat(43)}` });
   saveConfig(home, { relay_url: 'https://relay.example', name: 'Test', fast_path: 'off', heartbeat: 'off' });
-  let at = Date.parse('2026-11-05T12:00:00Z'), messages = [], retryAfter;
+  let at = Date.parse('2026-11-05T12:00:00Z'), messages = [], retryAfter, polledAt, lastDataSend, seq = 1;
   const queries = [];
   const run = (args, opts) => runCli(['--home', home, ...args], { now: () => new Date(at),
-    fetch: async (rawUrl, { method }) => {
+    fetch: async (rawUrl, { method, body }) => {
       const url = new URL(rawUrl);
       if (url.pathname === '/v1/acks') return Response.json({ acked: 1 });
       if (url.pathname !== '/v1/messages') return Response.json({ state: 'active' });
-      if (method === 'POST') return Response.json({ seq: 2 }, { status: 201 });
-      queries.push(url.searchParams.get('command_ack'));
+      if (method === 'POST') {
+        if (JSON.parse(body).kind === 'data') lastDataSend = at;
+        return Response.json({ seq: ++seq }, { status: 201 });
+      }
+      const commandAck = url.searchParams.get('command_ack');
+      queries.push(commandAck);
+      if (enforceFloor && polledAt !== undefined && at < polledAt + 300_000) {
+        const ackWindow = commandAck === '1' && lastDataSend !== undefined && at < lastDataSend + RESPONSE_WAIT_MS;
+        const ackDue = polledAt + 25_000;
+        if (!ackWindow || (polledAt >= lastDataSend && at < ackDue)) {
+          const due = ackWindow && ackDue < lastDataSend + RESPONSE_WAIT_MS ? ackDue : polledAt + 300_000;
+          retryAfter = { seconds: Math.ceil((due - at) / 1000), reason: 'agent_poll_floor' };
+        }
+      }
       if (retryAfter !== undefined) {
         const { seconds, reason } = retryAfter;
         retryAfter = undefined;
         return Response.json({ error: 'rate_limited', details: { retry_after_s: seconds, reason } },
           { status: 429, headers: { 'Retry-After': String(seconds) } });
       }
+      polledAt = at;
       return Response.json({ messages, next_after: messages.at(-1)?.seq ?? 0, has_more: false });
     }, ...opts,
   });
@@ -139,11 +153,40 @@ function commandReceiveHome(t) {
     assert.equal(result.code, 0);
     assert.equal(JSON.parse(result.stdout).state, 'sent');
   };
-  return { home, run, receive, send, queries, advance: ms => { at += ms; },
+  const sendInner = async inner => {
+    const result = await run(['send', '--type', inner.type, '--json', '-'], { stdin: Readable.from([JSON.stringify({ v: 1, ...inner })]) });
+    assert.equal(result.code, 0);
+    assert.equal(JSON.parse(result.stdout).state, 'sent');
+  };
+  const sendControl = (kind, ref = 'a') => sendInner({ type: `${kind}_request`, request_ref: ref.repeat(32),
+    created_at: formatTimestamp(at), expires_at: formatTimestamp(at + 86400000),
+    ...(kind === 'access' && { read: ['steps'], write: [] }) });
+  return { home, run, receive, send, sendInner, sendControl, queries, advance: ms => { at += ms; },
+    relayPolledAt: () => (polledAt = at),
     limitNextPoll: (seconds, reason) => { retryAfter = { seconds, reason }; },
     deliver: async (seq, acks) => { messages = [await delivery(transport, seq, { v: 1, type: 'sync', samples: [], acks, more: false })]; },
+    deliverInner: async (seq, inner) => { messages = [await delivery(transport, seq, inner)]; },
   };
 }
+
+test('inbox filters request_status and status shows a diagnostics request waiting on Home', async t => {
+  const phone = commandReceiveHome(t);
+  const request = { v: 1, type: 'diagnostics_request', request_ref: 'a'.repeat(32),
+    created_at: '2026-11-05T12:00:00Z', expires_at: '2026-11-06T12:00:00Z' };
+  const sent = await phone.run(['send', '--type', request.type, '--json', '-'], { stdin: Readable.from([JSON.stringify(request)]) });
+  assert.equal(sent.code, 0);
+  assert.equal(JSON.parse(sent.stdout).state, 'sent');
+  const interim = { v: 1, type: 'request_status', request: request.type, request_ref: request.request_ref,
+    status: 'awaiting_user', expires_at: request.expires_at };
+  phone.advance(1000);
+  await phone.deliverInner(3, interim);
+  await phone.receive();
+  const inbox = await phone.run(['inbox', '--type', 'request_status', '--json']);
+  assert.equal(inbox.code, 0);
+  assert.deepEqual(JSON.parse(inbox.stdout).records.map(record => record.inner), [interim]);
+  const status = await phone.run(['status', '--json']);
+  assert.equal(JSON.parse(status.stdout).transport.response_waits.find(w => w.kind === 'diagnostics').state, 'awaiting_user');
+});
 
 test('receive --once under a receiver exits home_locked with inbox guidance', async t => {
   const phone = commandReceiveHome(t);
@@ -229,9 +272,13 @@ for (const reason of ['agent_poll_floor', undefined]) test(
   async t => {
     const phone = commandReceiveHome(t);
     phone.limitNextPoll(299, reason);
-    const limited = await phone.run(['receive', '--once']);
-    assert.notEqual(limited.code, 0);
-    assert.equal(JSON.parse(limited.stderr.trim().split('\n').at(-1)).error, 'rate_limited');
+    if (reason) {
+      assert.equal((await phone.receive()).reason, 'poll_floor');
+    } else {
+      const limited = await phone.run(['receive', '--once']);
+      assert.notEqual(limited.code, 0);
+      assert.equal(JSON.parse(limited.stderr.trim().split('\n').at(-1)).error, 'rate_limited');
+    }
     phone.advance(1000);
     assert.equal((await phone.receive()).reason, 'retry_after');
     await phone.send();
@@ -249,6 +296,55 @@ for (const reason of ['agent_poll_floor', undefined]) test(
     }
   },
 );
+
+for (const kind of ['access', 'diagnostics']) test(`a control-only ${kind} wait makes no early GET against the relay floor`, async t => {
+  const phone = commandReceiveHome(t, { enforceFloor: true });
+  await phone.receive();
+  phone.advance(1000);
+  await phone.sendControl(kind);
+  assert.equal((await phone.receive()).reason, 'poll_floor');
+  assert.deepEqual(phone.queries, [null]);
+  phone.advance(299_000);
+  assert.equal((await phone.receive()).pages, 1);
+  assert.deepEqual(phone.queries, [null, null]);
+});
+
+test('a relay floor refusal exits zero and a second control send cannot poll during its Retry-After', async t => {
+  const phone = commandReceiveHome(t, { enforceFloor: true });
+  const deadline = phone.relayPolledAt() + 300_000;
+  phone.advance(1000);
+  await phone.sendControl('access');
+  const refused = await phone.receive();
+  assert.equal(refused.deferred, true);
+  assert.equal(refused.reason, 'poll_floor');
+  assert.equal(refused.next_poll_at, deadline);
+  phone.advance(1000);
+  await phone.sendControl('diagnostics', 'b');
+  const deferred = await phone.receive();
+  assert.equal(deferred.reason, 'retry_after');
+  assert.equal(deferred.next_poll_at, deadline);
+  assert.deepEqual(phone.queries, [null]);
+  phone.advance(298_000);
+  assert.equal((await phone.receive()).pages, 1);
+  assert.deepEqual(phone.queries, [null, null]);
+});
+
+test('an accepted data send enables fast access polling without a second control send restarting the cadence', async t => {
+  const phone = commandReceiveHome(t, { enforceFloor: true });
+  await phone.receive();
+  phone.advance(1000);
+  await phone.sendInner({ type: 'sync', samples: [], deleted: [], acks: [], more: false });
+  phone.advance(1000);
+  await phone.sendControl('access');
+  assert.equal((await phone.receive()).pages, 1);
+  phone.advance(1000);
+  await phone.sendControl('access', 'b');
+  assert.equal((await phone.receive()).reason, 'poll_floor');
+  assert.deepEqual(phone.queries, [null, '1']);
+  phone.advance(24_000);
+  assert.equal((await phone.receive()).pages, 1);
+  assert.deepEqual(phone.queries, [null, '1', '1']);
+});
 
 test('invalid receive intervals and relay overrides fail locally with distinct safe guidance', async t => {
   const { home } = setup(t);

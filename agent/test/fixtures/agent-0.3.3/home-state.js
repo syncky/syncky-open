@@ -1,53 +1,27 @@
-import { LocalStateError } from '../../../src/config.js';
-import { isHubId, isMemberId, isPairingId, isUuidV7 } from '../../../src/ids.js';
-import { isB64u } from '../../../src/encoding.js';
-import { isPairChoice } from '../../../src/pair-code.js';
-import { validInboxReplay } from '../../../src/inbox.js';
+import nodeFs from "node:fs";
+import { join } from "node:path";
+import { LocalStateError } from "../../../src/config.js";
+import { isHubId, isMemberId, isPairingId, isUuidV7 } from "../../../src/ids.js";
+import { isB64u } from "../../../src/encoding.js";
+import { isPairChoice } from "../../../src/pair-code.js";
+import { atomicPrivateWrite, parsePrivateJson, privateDirectory, privateStat, readPrivateFile, removePrivateFile, syncDirectory, syncPrivateFile, withHomeLock } from "../../../src/protected-files.js";
+import { rewriteInbox, iterateInbox, inboxMetadata, inboxCursor, validInboxReplay } from "../../../src/inbox.js";
 import { validPairingAccess, validV1Intent } from '../../../src/pairing-access.js';
 import { validScopeRelease } from '../../../src/scope-release.js';
-import { isRequestRef } from '../../../src/access-scope.js';
+import { validResponseCorrelation, validResponseWaits, validCommandWaitDeadlines, maintainResponseWaits } from "./response-waits.js";
 
-const RESPONSE_WAIT_MS = 900000;
-const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
-const time = v => Number.isSafeInteger(v) && v >= 0;
-const commandId = v => typeof v === 'string' && /^[A-Za-z0-9_.:-]{1,64}$/.test(v);
-const version = v => Number.isSafeInteger(v) && v > 0;
-const names = v => Array.isArray(v) && v.every((n, i) => typeof n === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(n) && (!i || v[i - 1] < n));
-const responseWaitKey = w => JSON.stringify([w.kind, w.member_id, w.public_key, w.request_ref ?? w.command_id, w.version ?? null]);
-
-function validResponseCorrelation(w) {
-  if (!object(w) || !['access', 'diagnostics', 'command'].includes(w.kind) || !isMemberId(w.member_id) || !w.member_id.startsWith('m_dev_')
-    || !isB64u(w.public_key, { length: 32 }) || !time(w.opened_at) || (w.inbox_after !== undefined && (!Number.isSafeInteger(w.inbox_after) || w.inbox_after < -1))) return false;
-  if (w.kind === 'command') return commandId(w.command_id) && version(w.version) && w.expires_at === null
-    && Object.keys(w).every(k => ['kind', 'member_id', 'public_key', 'opened_at', 'expires_at', 'inbox_after', 'command_id', 'version'].includes(k));
-  return isRequestRef(w.request_ref) && time(w.expires_at) && (w.kind !== 'access' || (names(w.read) && names(w.write)
-    && (w.large_access === undefined || w.large_access === true) && (w.pairing_id === undefined || isPairingId(w.pairing_id))
-    && (w.msg_id === undefined || isUuidV7(w.msg_id))))
-    && Object.keys(w).every(k => ['kind', 'member_id', 'public_key', 'opened_at', 'expires_at', 'inbox_after', 'request_ref',
-      ...(w.kind === 'access' ? ['read', 'write', 'large_access', 'pairing_id', 'msg_id'] : [])].includes(k));
-}
-
-
-function validResponseWaits(waits) {
-  return waits === undefined || (object(waits) && Object.entries(waits).every(([key, w]) => {
-    if (!object(w) || !time(w.expires_at) || !['queued', 'sent'].includes(w.state)
-      || (w.completed_at !== undefined && !time(w.completed_at))) return false;
-    if (w.kind === 'pairing') return key === `pairing:${w.pairing_id}` && isPairingId(w.pairing_id) && time(w.opened_at)
-      && isRequestRef(w.request_ref) && ((w.member_id === null && w.public_key === null) || (isMemberId(w.member_id) && isB64u(w.public_key, { length: 32 })))
-      && Object.keys(w).every(k => ['kind', 'pairing_id', 'request_ref', 'member_id', 'public_key', 'state', 'opened_at', 'expires_at'].includes(k));
-    const { state, completed_at, merged_into, ...correlation } = w;
-    return (merged_into === undefined || (w.kind === 'access' && isRequestRef(merged_into) && merged_into !== w.request_ref))
-      && key === responseWaitKey(w) && validResponseCorrelation({ ...correlation, expires_at: w.kind === 'command' ? null : w.expires_at });
-  }));
-}
-
-function validCommandWaitDeadlines(deadlines) {
-  return deadlines === undefined || (object(deadlines) && Object.entries(deadlines).every(([key, w]) =>
-    object(w) && w.kind === 'command' && key === responseWaitKey(w) && time(w.expires_at)
-    && w.expires_at === w.opened_at + RESPONSE_WAIT_MS && validResponseCorrelation({ ...w, expires_at: null })));
-}
-
+export const STATE_FILE = "state.json";
+export const MIGRATION_FILE = "migration.json";
+export const LEGACY_FILES = ["agent.db", "diagnostics.db", "access.db"].flatMap(n => [n, `${n}-wal`, `${n}-shm`]);
+const object = v => v !== null && typeof v === "object" && !Array.isArray(v);
 const corrupt = () => new LocalStateError("corrupt_state", "invalid thin home state");
+
+export function detectLegacyFiles(home, { fs = nodeFs } = {}) {
+  privateStat(home, { fs, directory: true });
+  return LEGACY_FILES.filter(n => {
+    try { fs.lstatSync(join(home, n)); return true; } catch (e) { if (e.code === "ENOENT") return false; throw e; }
+  });
+}
 
 export function validateHomeState(state) {
   if (!object(state) || state.version !== 1 || !object(state.identity) || !isHubId(state.identity.hub_id)
@@ -105,4 +79,153 @@ export function validateHomeState(state) {
   if (state.migration != null && (!object(state.migration) || !/^[a-f0-9]{64}$/.test(state.migration.source_hash))) throw corrupt();
   delete state.transport.first_sync;
   return state;
+}
+
+export function newHomeState(identity) {
+  return validateHomeState({ version: 1, identity: { ...identity }, members: { [identity.member_id]: { member_id: identity.member_id, public_key: identity.public_key, role: "agent", state: "self" } }, pairings: {}, transport: { cursor: 0, acked_seq: 0, pending_ack: null } });
+}
+
+export function readHomeState(home, { fs = nodeFs } = {}) {
+  const bytes = readPrivateFile(join(home, STATE_FILE), { fs, optional: true });
+  if (!bytes) throw new LocalStateError(detectLegacyFiles(home, { fs }).length ? "migration_required" : "not_initialized", "thin home state is required");
+  const state = validateHomeState(parsePrivateJson(bytes));
+  if (state.migration) {
+    const marker = readPrivateFile(join(home, MIGRATION_FILE), { fs, optional: true });
+    if (!marker) throw new LocalStateError("migration_required", "offline migration has not activated");
+    const doc = parsePrivateJson(marker);
+    if (doc.source_hash !== state.migration.source_hash || JSON.stringify(doc.identity) !== JSON.stringify(state.identity)) throw corrupt();
+  }
+  return state;
+}
+
+export function createHomeState(home, identity, { fs = nodeFs } = {}) {
+  return withHomeLock(home, () => {
+    if (readPrivateFile(join(home, STATE_FILE), { fs, optional: true })) throw new LocalStateError("already_initialized", "thin home is initialized");
+    if (detectLegacyFiles(home, { fs }).length) throw new LocalStateError("migration_required", "offline legacy export is required");
+    const state = newHomeState(identity);
+    atomicPrivateWrite(join(home, STATE_FILE), JSON.stringify(state) + "\n", { fs });
+    return state;
+  }, { fs });
+}
+
+export function updateHomeState(home, change, { fs = nodeFs } = {}) {
+  return withHomeLock(home, () => {
+    const state = readHomeState(home, { fs }), identity = JSON.stringify(state.identity);
+    const result = change(state);
+    if (result && typeof result.then === "function") throw new LocalStateError("tx_async", "home mutation must be synchronous");
+    if (JSON.stringify(state.identity) !== identity) throw new LocalStateError("key_mismatch", "thin home identity cannot change");
+    validateHomeState(state);
+    atomicPrivateWrite(join(home, STATE_FILE), JSON.stringify(state) + "\n", { fs });
+    return result;
+  }, { fs });
+}
+
+function validateCipher(entry, area) {
+  if (!object(entry) || !isUuidV7(entry.msg_id) || typeof entry.body !== "string" || entry.body.length === 0
+    || !["data", "control", "system"].includes(entry.kind)
+    || (area === "held" && (!Number.isSafeInteger(entry.seq) || entry.seq < 0))
+    || (entry.from != null && entry.from !== "relay" && !isMemberId(entry.from))
+    || (entry.to != null && (!Array.isArray(entry.to) || !entry.to.every(isMemberId)))
+    || (entry.state != null && !["pending", "sent", "failed"].includes(entry.state))
+    || (entry.attempts != null && (!Number.isSafeInteger(entry.attempts) || entry.attempts < 0))
+    || (entry.seq != null && (!Number.isSafeInteger(entry.seq) || entry.seq < 0))) throw corrupt();
+  if (entry.response_waits !== undefined && (!Array.isArray(entry.response_waits) || !entry.response_waits.every(validResponseCorrelation)
+    || entry.response_waits.some(w => !entry.to?.includes(w.member_id)))) throw corrupt();
+  if (entry.pairing_id !== undefined && (area !== 'outbox' || entry.type !== 'access_request' || !isPairingId(entry.pairing_id)
+    || entry.response_waits?.length !== 1 || entry.response_waits[0].pairing_id !== entry.pairing_id
+    || entry.response_waits[0].msg_id !== entry.msg_id)) throw corrupt();
+  return entry;
+}
+
+export function cipherEntries(home, area, { fs = nodeFs } = {}) {
+  const dir = join(home, area);
+  privateStat(home, { fs, directory: true });
+  if (!privateStat(dir, { fs, directory: true, optional: true })) return [];
+  return fs.readdirSync(dir).filter(n => !n.startsWith(".")).sort().map(n => {
+    if (!isUuidV7(n.slice(0, -5)) || !n.endsWith(".json")) throw corrupt();
+    let bytes;
+    try { bytes = readPrivateFile(join(dir, n), { fs, optional: true }); }
+    catch (error) { if (error.code === "ENOENT") return null; throw error; }
+    if (!bytes) return null;
+    const entry = validateCipher(parsePrivateJson(bytes), area);
+    if (`${entry.msg_id}.json` !== n) throw corrupt();
+    return entry;
+  }).filter(Boolean).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+}
+
+export function createCipherFiles(home, area, { fs = nodeFs } = {}) {
+  if (!["held", "outbox"].includes(area)) throw new LocalStateError("invalid_input", "unknown ciphertext area");
+  const options = { fs };
+  const filename = id => {
+    if (!isUuidV7(id)) throw new LocalStateError("invalid_input", "invalid ciphertext id");
+    return join(home, area, `${id}.json`);
+  };
+  return {
+    list: () => withHomeLock(home, () => cipherEntries(home, area, options), options),
+    put(entry, { pairingGuard } = {}) {
+      return withHomeLock(home, () => {
+        if (pairingGuard && !pairingGuard(readHomeState(home, options))) return false;
+        validateCipher(entry, area); privateDirectory(join(home, area), options);
+        const path = filename(entry.msg_id), prior = readPrivateFile(path, { fs, optional: true });
+        if (prior) {
+          const saved = validateCipher(parsePrivateJson(prior), area);
+          if (pairingGuard && saved.pairing_id === entry.pairing_id && saved.to[0] === entry.to[0]
+            && saved.response_waits[0].request_ref === entry.response_waits[0].request_ref
+            && saved.response_waits[0].public_key === entry.response_waits[0].public_key) {
+            syncPrivateFile(path, options);
+            return true;
+          }
+          if (area === "outbox" && entry.response_waits?.length) entry = { ...entry, response_waits: entry.response_waits.map((w, i) => {
+            const cursor = saved.response_waits?.[i]?.inbox_after;
+            return { ...w, ...(cursor !== undefined && { inbox_after: w.inbox_after ?? cursor }) };
+          }) };
+          if (JSON.stringify(saved) !== JSON.stringify(entry)) throw new LocalStateError("invalid_state", "ciphertext id already exists");
+          syncPrivateFile(path, options);
+          return false;
+        }
+        if (area === "outbox" && entry.state !== "sent" && entry.response_waits?.length) {
+          let cursor = inboxCursor(home, options);
+          if (cursor === -1) for (const { index } of inboxMetadata(home, options)) cursor = Math.max(cursor, index.blocks.at(-1)?.last ?? -1);
+          entry = { ...entry, response_waits: entry.response_waits.map(w => ({ ...w, inbox_after: w.inbox_after ?? cursor })) };
+        }
+        atomicPrivateWrite(path, JSON.stringify(entry) + "\n", options); return true;
+      }, options);
+    },
+    update(id, patch, { when = () => true } = {}) {
+      const allowed = ["attempts", "failures", "next_attempt_at", "retry_after_until", "state", "code", "relay_code", "relay_status", "seq", "sent_at", "lease_owner", "lease_until", ...(area === "held" ? ["legacy_state"] : [])];
+      if (!object(patch) || Object.keys(patch).some(k => !allowed.includes(k))) throw new LocalStateError("invalid_input", "sealed ciphertext is immutable");
+      if (Object.hasOwn(patch, "legacy_state") && patch.legacy_state !== "held") throw new LocalStateError("invalid_input", "invalid held transition");
+      return withHomeLock(home, () => {
+        const path = filename(id), prior = validateCipher(parsePrivateJson(readPrivateFile(path, options)), area);
+        if (!when(prior)) return null;
+        const entry = validateCipher({ ...prior, ...patch }, area);
+        atomicPrivateWrite(path, JSON.stringify(entry) + "\n", options);
+        return entry;
+      }, options);
+    },
+    remove(id) { return withHomeLock(home, () => removePrivateFile(filename(id), options), options); },
+  };
+}
+
+export function forgetThinMember(home, memberId, { yes = false, fs = nodeFs } = {}) {
+  return withHomeLock(home, () => {
+    const state = readHomeState(home, { fs }), member = state.members[memberId];
+    if (!member || member.role !== "device") throw new LocalStateError("unknown_member", "unknown phone member");
+    if (!["revoked", "rejected"].includes(member.state)) throw new LocalStateError("invalid_transition", "phone must have left the hub or been rejected; for a confirmed phone, run revoke <member_id>");
+    const held = cipherEntries(home, "held", { fs }), outbox = cipherEntries(home, "outbox", { fs });
+    const belongs = e => e.from === memberId || e.to?.includes(memberId);
+    let inbox = 0;
+    for (const { record } of iterateInbox(home, { fs })) if (record.from === memberId) inbox++;
+    const counts = { inbox, held: held.filter(belongs).length, outbox: outbox.filter(belongs).length };
+    if (!yes) return counts;
+    member.state = "revoked"; member.pair_code = null; member.pair_proof = null;
+    maintainResponseWaits(state, Date.now());
+    atomicPrivateWrite(join(home, STATE_FILE), JSON.stringify(state) + "\n", { fs });
+    rewriteInbox(home, l => l.record.from !== memberId, { fs });
+    for (const [area, entries] of [["held", held], ["outbox", outbox]]) {
+      for (const e of entries.filter(belongs)) removePrivateFile(join(home, area, `${e.msg_id}.json`), { fs });
+      if (privateStat(join(home, area), { fs, directory: true, optional: true })) syncDirectory(join(home, area), { fs });
+    }
+    return counts;
+  }, { fs });
 }

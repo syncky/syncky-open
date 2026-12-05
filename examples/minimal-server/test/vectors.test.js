@@ -172,6 +172,50 @@ describe("webhook-exchanges.json", () => {
     assert.equal(lines(join(dir, "results.jsonl")).length, 2);
   });
 
+  it("interim mode reproduces the signed reply and keeps the command open until its final result", async (t) => {
+    const c = requestCase("native_bearer_signed_every_kind");
+    const write = exchangeCase("signed_http_interim");
+    const interim = exchangeCase("results_interim_after_signed_http_interim");
+    const final = exchangeCase("results_final_after_signed_http_interim");
+    const dir = tempDir(t);
+    queue(dir, JSON.parse(write.body).commands);
+    let clock = Number(write.t);
+    const server = await createServer({ ...caseOptions(c, dir), interim: true, now: () => clock, log: () => {} });
+    t.after(() => server.close());
+    const deliver = () => send(server.port, c.requests[0]);
+    const receive = (result) => send(server.port, result);
+    const first = await deliver();
+    assert.equal(first.status, 200);
+    assert.equal(first.headers.get("content-type"), write.content_type);
+    assert.ok(first.body === write.body && first.headers.get("x-syncky-signature") === write.signature, "signed interim reply bytes differ");
+
+    clock = Number(interim.timestamp);
+    assert.equal((await receive(interim)).status, 200);
+    assert.equal((await receive(interim)).status, 200);
+    assert.ok((await deliver()).body === write.body, "an interim removed a pending command");
+    clock = Number(final.timestamp);
+    assert.equal((await receive(final)).status, 200);
+    assert.equal((await deliver()).body, "");
+    clock = Number(interim.timestamp);
+    assert.equal((await receive(interim)).status, 200);
+    const results = lines(join(dir, "results.jsonl")).map(line => JSON.parse(line));
+    assert.deepEqual(results.map(r => [r.command_id, r.version, r.status]), [
+      ["c_1", 1, "awaiting_user"], ["c_1", 1, "applied"], ["c_2", 1, "rejected"],
+    ]);
+  });
+
+  it("a declined write's final reason and detail survive in the receiver's results file", async (t) => {
+    const c = exchangeCase("results_declined");
+    const dir = tempDir(t);
+    const server = await createServer({ ...caseOptions(c, dir), now: () => Number(c.timestamp), log: () => {} });
+    t.after(() => server.close());
+    assert.equal((await send(server.port, c)).status, 200);
+    const [stored] = lines(join(dir, "results.jsonl")).map(line => JSON.parse(line));
+    assert.equal(stored.status, "rejected");
+    assert.equal(stored.reason, "type_not_allowed");
+    assert.equal(stored.detail, "declined_by_user");
+  });
+
   for (const c of EXCHANGES.filter((x) => x.kind === "test_request")) {
     it(`${c.name} is 200, stores nothing and gets no commands`, async (t) => {
       const dir = tempDir(t);

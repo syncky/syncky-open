@@ -76,6 +76,10 @@
       "kind": "control",
       "max_envelope_bytes": 4096
     },
+    "request_status": {
+      "kind": "control",
+      "max_envelope_bytes": 4096
+    },
     "resumed": {
       "kind": "control",
       "max_envelope_bytes": 4096

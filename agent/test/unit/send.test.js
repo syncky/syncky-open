@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import Ajv from "ajv/dist/2020.js";
+import { TOOLS } from "../../src/mcp.js";
 import { test } from "node:test";
 import { createGenericSender, createLocalValidator } from "../../src/send.js";
-import { createCipherFiles } from "../../src/home-state.js";
+import { createCipherFiles, updateHomeState } from "../../src/home-state.js";
+import { requestWaitExpiry, responseWaitKey } from "../../src/response-waits.js";
 import { b64uDecode } from "../../src/encoding.js";
 import { loadJson, loadSchemas, loadVectors } from "../../src/protocol-files.js";
 import { validateAccessScope, accessEnvelopeSizes } from '../../src/access-scope.js';
@@ -135,4 +138,67 @@ test('scope release validation returns safe details before queue admission even 
     await assert.rejects(send({ type: 'scope_release', innerText: JSON.stringify({ v: 1, type: 'scope_release', read: [], write: [], ...patch }) }), e => e.code === 'schema_invalid' && e.detail === detail && !e.message.includes('PRIVATE_CANARY'));
   }
   assert.equal(createCipherFiles(home, 'outbox').list().length, 0);
+});
+
+const mcpResult = new Ajv({ strict: false, validateFormats: false }).compile(TOOLS.find(tool => tool.name === 'syncky_send').outputSchema);
+const accessRequest = patch => JSON.stringify({ v: 1, type: 'access_request', request_ref: 'b'.repeat(32), created_at: now().toISOString().replace('.000Z', 'Z'),
+  expires_at: new Date(now().getTime() + 86400000).toISOString().replace('.000Z', 'Z'), read: [], write: [], ...patch });
+const grant = (home, scope, extra = {}) => updateHomeState(home, s => Object.assign(s.members[keys.dev1.member_id], { scope: { ...scope, seq: 1 } }, extra));
+
+test('a read request the synced scope already covers is answered locally and nothing is queued', async t => {
+  const { home, transport } = setup(t), send = createGenericSender({ home, transport, self, now, schemas: loadSchemas() });
+  grant(home, { read: ['body_mass', 'heart_rate'], write: 'none' });
+  const result = await send({ type: 'access_request', innerText: accessRequest({ read: ['heart_rate'] }), validate: true });
+  assert.equal(result.state, 'answered_locally'); assert.equal(result.msg_id, undefined);
+  assert.deepEqual(result.access_reply.read, [{ type: 'heart_rate', outcome: 'allowed' }]);
+  assert.equal(result.access_reply.outcome, 'resolved'); assert.equal(result.access_reply.request_ref, 'b'.repeat(32));
+  assert.doesNotThrow(() => createLocalValidator(loadSchemas())(result.access_reply));
+  assert.equal(mcpResult(result), true, JSON.stringify(mcpResult.errors));
+  assert.equal(createCipherFiles(home, 'outbox').list().length, 0);
+  const repeat = await send({ type: 'access_request', innerText: accessRequest({ request_ref: 'e'.repeat(32), read: ['heart_rate'] }), validate: true });
+  assert.equal(repeat.state, 'pending', 'a repeat within the hour must reach the phone');
+  const hourLater = createGenericSender({ home, transport, self, now: () => new Date(now().getTime() + 3600000), schemas: loadSchemas() });
+  const later = { ...JSON.parse(accessRequest({ request_ref: 'f'.repeat(32), read: ['heart_rate'] })) };
+  later.created_at = new Date(now().getTime() + 3600000).toISOString().replace('.000Z', 'Z');
+  later.expires_at = new Date(now().getTime() + 7200000).toISOString().replace('.000Z', 'Z');
+  assert.equal((await hourLater({ type: 'access_request', innerText: JSON.stringify(later), validate: true })).state, 'answered_locally');
+});
+
+test('a mixed request sends only what the scope does not cover', async t => {
+  const { home, transport } = setup(t), send = createGenericSender({ home, transport, self, now, schemas: loadSchemas() });
+  grant(home, { read: ['heart_rate'], write: ['body_mass'] });
+  const result = await send({ type: 'access_request', innerText: accessRequest({ read: ['heart_rate', 'steps'], write: ['body_mass'] }), validate: true });
+  assert.equal(result.state, 'pending');
+  assert.deepEqual(result.answered_locally, { read: [{ type: 'heart_rate', outcome: 'allowed' }], write: [] });
+  const [entry] = createCipherFiles(home, 'outbox').list();
+  const opened = await transport.receive({ envelope: JSON.parse(entry.body), hubId: identity.hub_id,
+    self: { memberId: keys.dev1.member_id, privateKey: b64uDecode(keys.dev1.sk) }, senderKeyOf: () => b64uDecode(keys.agent.pk) });
+  assert.deepEqual([opened.inner.read, opened.inner.write], [['steps'], ['body_mass']]);
+  assert.deepEqual(entry.response_waits[0].read, ['steps']);
+});
+
+test('requests the agent cannot judge still reach the phone: scope "all", a type being released, no scope yet', async t => {
+  const { home, transport } = setup(t), send = createGenericSender({ home, transport, self, now, schemas: loadSchemas() });
+  const queued = () => createCipherFiles(home, 'outbox').list().length;
+  const ask = async ref => (await send({ type: 'access_request', innerText: accessRequest({ request_ref: ref.repeat(32), read: ['heart_rate'] }), validate: true })).state;
+  assert.equal(await ask('1'), 'pending');
+  grant(home, { read: 'all', write: 'none' });
+  assert.equal(await ask('2'), 'pending');
+  grant(home, { read: ['heart_rate'], write: 'none' }, { scope_release: { msg_id: '01937b4a-0000-7000-8000-000000000001', read: ['heart_rate'], write: [], requested_at: now().getTime(), state: 'pending' } });
+  assert.equal(await ask('3'), 'pending');
+  assert.equal(queued(), 3);
+});
+
+test('a diagnostics request is sent while the phone holds an earlier one, because the phone applies that limit', async t => {
+  const { home, transport } = setup(t);
+  const at = now().getTime(), held = { kind: 'diagnostics', member_id: keys.dev1.member_id, public_key: keys.dev1.pk, request_ref: 'c'.repeat(32),
+    opened_at: at - 60000, state: 'awaiting_user', awaiting_user_at: at - 30000, original_expires_at: at + 3600000, phone_expires_at: at + 3600000,
+    expires_at: requestWaitExpiry(at + 3600000, at + 3600000) };
+  updateHomeState(home, s => { s.transport.response_waits = { [responseWaitKey(held)]: held }; });
+  const request = JSON.stringify({ v: 1, type: 'diagnostics_request', request_ref: 'd'.repeat(32), created_at: now().toISOString(),
+    expires_at: new Date(at + 86400000).toISOString() });
+  const receipt = await createGenericSender({ home, transport, self, now })({ type: 'diagnostics_request', innerText: request });
+  assert.equal(receipt.state, 'pending');
+  assert.equal(mcpResult(receipt), true, JSON.stringify(mcpResult.errors));
+  assert.equal(createCipherFiles(home, 'outbox').list().length, 1);
 });

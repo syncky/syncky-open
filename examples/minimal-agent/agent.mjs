@@ -347,18 +347,18 @@ export async function pair(home, state, { wait = "600" }) {
   }
 }
 export async function handleMessage(home, state, msg) {
-  const tag = `seq ${msg.seq}`;
-  const sender = Object.hasOwn(state.members, msg.from) ? state.members[msg.from] : null;
+  const tag = `seq ${msg.seq}`, sender = Object.hasOwn(state.members, msg.from) ? state.members[msg.from] : null;
   const pickCheck = msg.kind === "control" && sender?.state === "joined" && sender.pick_until !== undefined && !sender.pick;
   if (!validMarker(msg)) return console.log(`${tag}: skipped (malformed)`);
-  if (msg.kind === "control" && !pickCheck && !Object.hasOwn(msg, "access")) return console.log(`${tag}: skipped (control message)`);
+  if (msg.kind === "control" && !pickCheck && !Object.hasOwn(msg, "access") && (sender?.state !== "confirmed" || Object.hasOwn(msg, "diagnostics"))) return console.log(`${tag}: skipped (control message)`);
   let inner;
   if (msg.kind !== "system") {
     const registry = pickCheck ? { [msg.from]: sender.pk } : Object.fromEntries(Object.entries(state.members).filter(([, m]) => m.state === "confirmed").map(([id, m]) => [id, m.pk]));
     inner = await openEnvelope(msg, { hubId: state.hub_id, memberId: state.member_id, sk: state.sk, registry, kind: msg.kind }).then(JSON.parse).catch((err) => err);
-    if (inner instanceof Error) return console.log(`${tag}: skipped (${inner.code ?? "inner_invalid"})`);
-    if (Object.hasOwn(msg, "access")) return console.log(`${tag}: skipped (control message)`);
-    if (pickCheck) return checkPick(home, msg.from, sender.pk, inner, tag);
+    if (inner instanceof Error) return console.log(`${tag}: skipped (${msg.kind === "control" && !pickCheck && !Object.hasOwn(msg, "access") ? "control message" : inner.code ?? "inner_invalid"})`);
+    if (pickCheck && !Object.hasOwn(msg, "access")) return checkPick(home, msg.from, sender.pk, inner, tag);
+    if (msg.kind === "control" && inner?.v === 1 && inner.type === "request_status" && inner.status === "awaiting_user" && ["access_request", "diagnostics_request"].includes(inner.request) && /^[a-f0-9]{32}$/.test(inner.request_ref)) return console.log(`${tag}: ${inner.request} ${inner.request_ref}: awaiting_user`);
+    if (msg.kind === "control") return console.log(`${tag}: skipped (control message)`);
     if (inner?.v !== 1 || inner.type !== "sync" || inner.device !== msg.from) return console.log(`${tag}: skipped (${Number.isInteger(inner?.v) && inner.v !== 1 ? "unsupported_version" : "inner_invalid"})`);
   }
   const members = msg.kind === "system" && msg.event === "member_revoked" ? (await relayCall(state, "GET", "/v1/members"))?.members : [];

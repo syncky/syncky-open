@@ -82,6 +82,12 @@ export function createStore(sql) {
     acceptResults(destination, results, receivedAt) {
       sql.transaction(() => {
         for (const result of results) {
+          if (result.status === "awaiting_user") {
+            sql.run(`INSERT OR IGNORE INTO interim_results(destination, command_id, version, received_at)
+              SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM results WHERE destination = ? AND command_id = ? AND version = ?)`,
+            destination, result.command_id, result.version, receivedAt, destination, result.command_id, result.version);
+            continue;
+          }
           sql.run("INSERT OR IGNORE INTO results(destination, command_id, version, status, reason, received_at) VALUES (?, ?, ?, ?, ?, ?)",
             destination, result.command_id, result.version, result.status, result.reason ?? null, receivedAt);
           sql.run(`UPDATE commands SET state = (SELECT status FROM results WHERE destination = ? AND command_id = ? AND version = ?)

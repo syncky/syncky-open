@@ -83,7 +83,10 @@ const reasons = new Set(["type_not_allowed", "type_not_in_scope", "value_out_of_
 export function validateResults(m) {
   if (!object(m) || m.v !== 1 || m.type !== "results" || !Array.isArray(m.results)) throw badRequest("not_results");
   for (const r of m.results) {
-    if (!object(r) || !matches(/^[A-Za-z0-9_.:-]{1,64}$/, r.command_id) || !Number.isSafeInteger(r.version) || r.version < 1 || !["applied", "rejected"].includes(r.status) || (r.status === "rejected" ? !reasons.has(r.reason) : Object.hasOwn(r, "reason"))) throw badRequest("not_results");
+    if (!object(r) || !matches(/^[A-Za-z0-9_.:-]{1,64}$/, r.command_id) || !Number.isSafeInteger(r.version) || r.version < 1
+      || !["applied", "rejected", "awaiting_user"].includes(r.status)
+      || (r.status === "rejected" ? !reasons.has(r.reason) : Object.hasOwn(r, "reason"))
+      || (r.status === "awaiting_user" && Object.hasOwn(r, "detail"))) throw badRequest("not_results");
   }
   return m.results;
 }

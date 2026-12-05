@@ -20,6 +20,41 @@
         }
       }
     },
+    "server_commands": {
+      "description": "A verified own-server reply may opt its command versions into interim results",
+      "type": "object",
+      "$ref": "#/$defs/commands",
+      "properties": {
+        "interim": { "type": "boolean" }
+      }
+    },
+    "server_results": {
+      "type": "object",
+      "required": ["v", "type", "results"],
+      "additionalProperties": false,
+      "properties": {
+        "v": { "type": "integer", "const": 1 },
+        "type": { "type": "string", "const": "results" },
+        "results": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/server_result" }
+        }
+      }
+    },
+    "server_result": {
+      "type": "object",
+      "required": ["command_id", "version", "status"],
+      "properties": {
+        "command_id": { "$ref": "#/$defs/command_id" },
+        "version": { "$ref": "#/$defs/version" },
+        "status": { "type": "string", "enum": ["applied", "rejected", "awaiting_user"] },
+        "reason": { "type": "string", "enum": ["type_not_allowed", "type_not_in_scope", "value_out_of_range", "healthkit_denied", "invalid"] },
+        "detail": { "type": "string", "pattern": "^[a-z_]{1,32}$" }
+      },
+      "if": { "type": "object", "properties": { "status": { "type": "string", "const": "rejected" } } },
+      "then": { "type": "object", "properties": { "reason": { "type": "string" } }, "required": ["reason"] },
+      "else": { "type": "object", "properties": { "reason": false, "detail": false } }
+    },
     "command_write": {
       "description": "a quantity write carries a number value and a unit; a category write carries a string value and no unit",
       "type": "object",

@@ -122,7 +122,7 @@ async function rotate(store, origin, erase) {
   store.sql.transaction(() => {
     if (JSON.stringify(store.setting("upload_options")) !== JSON.stringify(options)) fail(409, "settings_changed");
     if (erase) {
-      for (const table of ["samples", "summaries", "results", "commands", "upload_targets", "auth_codes", "consumed_codes", "oauth_tokens", "consent_requests", "grants"]) store.sql.run(`DELETE FROM ${table}`);
+      for (const table of ["samples", "summaries", "results", "interim_results", "commands", "upload_targets", "auth_codes", "consumed_codes", "oauth_tokens", "consent_requests", "grants"]) store.sql.run(`DELETE FROM ${table}`);
       store.setSetting("writes_enabled", false);
     }
     store.setSetting("upload_credentials", prepared.credentials);

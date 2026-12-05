@@ -63,6 +63,10 @@ const statements = [
     status TEXT NOT NULL CHECK (status IN ('applied', 'rejected')), reason TEXT, received_at INTEGER NOT NULL,
     PRIMARY KEY (destination, command_id, version)
   )`,
+  `CREATE TABLE IF NOT EXISTS interim_results (
+    destination TEXT NOT NULL, command_id TEXT NOT NULL, version INTEGER NOT NULL, received_at INTEGER NOT NULL,
+    PRIMARY KEY (destination, command_id, version)
+  )`,
 ];
 
 export function applySchema(sql) {

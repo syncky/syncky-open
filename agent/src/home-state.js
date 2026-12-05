@@ -8,7 +8,7 @@ import { atomicPrivateWrite, parsePrivateJson, privateDirectory, privateStat, re
 import { rewriteInbox, iterateInbox, inboxMetadata, inboxCursor, validInboxReplay } from "./inbox.js";
 import { validPairingAccess, validV1Intent } from './pairing-access.js';
 import { validScopeRelease } from './scope-release.js';
-import { validResponseCorrelation, validResponseWaits, validCommandWaitDeadlines, maintainResponseWaits, RESPONSE_WAIT_MS } from "./response-waits.js";
+import { validResponseCorrelation, validResponseWaits, validCommandWaitDeadlines, maintainResponseWaits, RESPONSE_WAIT_MS, requestWaitExpiry } from "./response-waits.js";
 
 export const STATE_FILE = "state.json";
 export const MIGRATION_FILE = "migration.json";
@@ -68,7 +68,7 @@ export function validateHomeState(state) {
       if (!row?.requested_scope || row.requested_scope.request_ref !== w.request_ref || (row.member_id ?? null) !== w.member_id || (row.public_key ?? null) !== w.public_key) throw corrupt();
     }
   }
-  for (const key of ['poll_retry_after_until', 'ack_retry_after_until', 'poll_attempt_at']) {
+  for (const key of ['poll_retry_after_until', 'ack_retry_after_until', 'poll_attempt_at', 'last_data_send_at']) {
     const value = state.transport[key];
     if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) throw corrupt();
   }
@@ -108,15 +108,39 @@ function restoreCommandWaits(state) {
   return state;
 }
 
+function restoreRequestWaits(state) {
+  const transport = state?.transport, extensions = transport?.request_wait_extensions;
+  if (extensions === undefined) return state;
+  if (!object(extensions)) throw corrupt();
+  for (const [key, extra] of Object.entries(extensions)) {
+    const row = transport.response_waits?.[key];
+    if (!object(extra) || row?.state !== "sent" || row.completed_at !== undefined || row.merged_into
+      || !["access", "diagnostics"].includes(row.kind)
+      || !["kind", "member_id", "public_key", "request_ref"].every(field => row[field] === extra[field])) continue;
+    Object.assign(row, { state: "awaiting_user", awaiting_user_at: extra.awaiting_user_at,
+      original_expires_at: row.expires_at, phone_expires_at: extra.expires_at, expires_at: requestWaitExpiry(row.expires_at, extra.expires_at) });
+  }
+  delete transport.request_wait_extensions;
+  return state;
+}
+
 export function writeHomeState(home, state, options) {
   validateHomeState(state);
-  const transport = { ...state.transport }, extensions = {};
+  const transport = { ...state.transport }, extensions = {}, requestExtensions = {};
   for (const field of waitFields) {
     const rows = transport[field];
     if (rows === undefined) continue;
     const stored = { ...rows }, details = {};
     for (const [key, wait] of Object.entries(rows)) {
-      if (wait.kind !== "command") continue;
+      if (wait.kind !== "command") {
+        if (wait.state === "awaiting_user") {
+          const { awaiting_user_at, original_expires_at, phone_expires_at, ...legacy } = wait;
+          const { kind, member_id, public_key, request_ref } = wait;
+          stored[key] = { ...legacy, state: "sent", expires_at: original_expires_at };
+          requestExtensions[key] = { kind, member_id, public_key, request_ref, awaiting_user_at, expires_at: phone_expires_at };
+        }
+        continue;
+      }
       const { awaiting_user_at, outcome, ...legacy } = wait;
       const extra = { awaiting_user_at, outcome };
       if (field === "command_wait_deadlines") {
@@ -136,13 +160,14 @@ export function writeHomeState(home, state, options) {
     if (Object.keys(details).length) extensions[field] = details;
   }
   if (Object.keys(extensions).length) transport.command_wait_extensions = extensions;
+  if (Object.keys(requestExtensions).length) transport.request_wait_extensions = requestExtensions;
   atomicPrivateWrite(join(home, STATE_FILE), JSON.stringify({ ...state, transport }) + "\n", options);
 }
 
 export function readHomeState(home, { fs = nodeFs } = {}) {
   const bytes = readPrivateFile(join(home, STATE_FILE), { fs, optional: true });
   if (!bytes) throw new LocalStateError(detectLegacyFiles(home, { fs }).length ? "migration_required" : "not_initialized", "thin home state is required");
-  const state = validateHomeState(restoreCommandWaits(parsePrivateJson(bytes)));
+  const state = validateHomeState(restoreRequestWaits(restoreCommandWaits(parsePrivateJson(bytes))));
   if (state.migration) {
     const marker = readPrivateFile(join(home, MIGRATION_FILE), { fs, optional: true });
     if (!marker) throw new LocalStateError("migration_required", "offline migration has not activated");
@@ -184,6 +209,8 @@ function validateCipher(entry, area) {
     || (entry.seq != null && (!Number.isSafeInteger(entry.seq) || entry.seq < 0))) throw corrupt();
   if (entry.response_waits !== undefined && (!Array.isArray(entry.response_waits) || !entry.response_waits.every(validResponseCorrelation)
     || entry.response_waits.some(w => !entry.to?.includes(w.member_id)))) throw corrupt();
+  if (entry.data_sent_at !== undefined && (area !== "outbox" || entry.kind !== "data" || entry.state !== "sent"
+    || !Number.isSafeInteger(entry.data_sent_at) || entry.data_sent_at < 0)) throw corrupt();
   if (entry.pairing_id !== undefined && (area !== 'outbox' || entry.type !== 'access_request' || !isPairingId(entry.pairing_id)
     || entry.response_waits?.length !== 1 || entry.response_waits[0].pairing_id !== entry.pairing_id
     || entry.response_waits[0].msg_id !== entry.msg_id)) throw corrupt();
@@ -245,7 +272,8 @@ export function createCipherFiles(home, area, { fs = nodeFs } = {}) {
       }, options);
     },
     update(id, patch, { when = () => true } = {}) {
-      const allowed = ["attempts", "failures", "next_attempt_at", "retry_after_until", "state", "code", "relay_code", "relay_status", "seq", "sent_at", "lease_owner", "lease_until", ...(area === "held" ? ["legacy_state"] : [])];
+      const allowed = ["attempts", "failures", "next_attempt_at", "retry_after_until", "state", "code", "relay_code", "relay_status", "seq",
+        "sent_at", "lease_owner", "lease_until", ...(area === "held" ? ["legacy_state"] : ["data_sent_at"])];
       if (!object(patch) || Object.keys(patch).some(k => !allowed.includes(k))) throw new LocalStateError("invalid_input", "sealed ciphertext is immutable");
       if (Object.hasOwn(patch, "legacy_state") && patch.legacy_state !== "held") throw new LocalStateError("invalid_input", "invalid held transition");
       return withHomeLock(home, () => {

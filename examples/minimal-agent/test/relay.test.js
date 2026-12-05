@@ -707,7 +707,7 @@ describe("poll (E11, E12)", () => {
     assert.deepEqual(state.members.m_dev_2, { name: "Second phone", pk: other.pk, state: "joined" });
   });
 
-  it("acks control envelopes from a confirmed phone without opening them", async (t) => {
+  it("skips malformed and unrelated controls from a confirmed phone and still reports a waiting request", async (t) => {
     const pages = [];
     const relay = await pagedRelay(t, pages);
     const s = await seeded(t, relay.url, { commands: { c_kept: { to: "m_dev_1", version: 1, msg_id: uuidv7(), state: "sent" } } });
@@ -715,16 +715,22 @@ describe("poll (E11, E12)", () => {
     const control = { ...(await syncFrom(s.device, s.agent, 1, {})), kind: "control", ciphertext: "not-even-base64" };
     const pick = await controlFrom(s.device, s.agent, 2, { v: 1, type: "pair_pick", choice: "012" });
     const unpair = await controlFrom(s.device, s.agent, 3, { v: 1, type: "unpair", reason: "delete_relay_data" });
-    pages.push(page([control, pick, unpair]));
+    const requestRef = "a".repeat(32);
+    const waiting = await controlFrom(s.device, s.agent, 4, {
+      v: 1, type: "request_status", request: "diagnostics_request", request_ref: requestRef,
+      status: "awaiting_user", expires_at: "2026-12-05T10:00:00Z",
+    });
+    pages.push(page([control, pick, unpair, waiting]));
     const r = await run(["poll", "--once"], { home: s.home });
     assert.equal(r.status, 0, r.stderr);
-    assert.deepEqual(ackRequests(relay.requests), [3]);
+    assert.deepEqual(ackRequests(relay.requests), [4]);
     assert.match(r.stdout, /seq 1: skipped \(control message\)/);
     assert.match(r.stdout, /seq 2: skipped \(control message\)/);
     assert.match(r.stdout, /seq 3: skipped \(control message\)/);
+    assert.ok(r.stdout.includes(`seq 4: diagnostics_request ${requestRef}: awaiting_user`));
     const after = loadState(s.home);
-    assert.equal(after.last_seq, 3);
-    assert.equal(after.acked_seq, 3);
+    assert.equal(after.last_seq, 4);
+    assert.equal(after.acked_seq, 4);
     assert.deepEqual(after.members, before.members);
     assert.deepEqual(after.commands, before.commands);
     assert.equal(after.members.m_dev_1.state, "confirmed");

@@ -147,8 +147,10 @@ export function createRuntime({ home, flags = {}, env = process.env, fetch, WebS
     async send({ type, inner, innerText = JSON.stringify(inner), to, validate = false }) {
       const schemas = await localSchemas(updater);
       const receipt = await createGenericSender({ home, transport, self, now, schemas })({ type, innerText, to, validate });
+      if (receipt.msg_id === undefined) return receipt;
       await outbox.flush();
-      return (await retryHomeLock(() => outbox.receipts())).find(e => e.msg_id === receipt.msg_id) ?? receipt;
+      const sent = (await retryHomeLock(() => outbox.receipts())).find(e => e.msg_id === receipt.msg_id) ?? receipt;
+      return receipt.answered_locally ? { ...sent, answered_locally: receipt.answered_locally } : sent;
     },
   };
 }

@@ -79,6 +79,19 @@ describe("protocol files validate against protocol/schemas", () => {
     });
   }
 
+  it("accepts opted-in server interims and requires versions without rejection details on them", () => {
+    const schema = "inner-commands.schema.json";
+    const reply = { v: 1, type: "commands", commands: [] };
+    assert.equal(validator.validate(schema, "server_commands", { ...reply, interim: true }).ok, true);
+    assert.equal(validator.validate(schema, "server_commands", { ...reply, interim: "true" }).ok, false);
+    const interim = { command_id: "c1", version: 1, status: "awaiting_user" };
+    const declined = { command_id: "c2", version: 1, status: "rejected", reason: "type_not_allowed", detail: "declined_by_user" };
+    const results = (...rows) => ({ v: 1, type: "results", results: rows });
+    assert.equal(validator.validate(schema, "server_results", results(interim, declined)).ok, true);
+    assert.equal(validator.validate(schema, "server_results", results({ ...interim, version: undefined })).ok, false);
+    assert.equal(validator.validate(schema, "server_results", results({ ...interim, detail: "hold_expired" })).ok, false);
+  });
+
   it("published pairing and webhook schemas use neutral label grammar", () => {
     const pairing = loadVectors("pair-uris").cases.find(c => c.input && c.input.url_scheme === "syncky");
     const webhook = loadVectors("webhook-requests").cases[0];

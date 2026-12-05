@@ -62,6 +62,7 @@ export function queueCommand(store, grant, input, now) {
     if (payload.op === "delete" && !latest) fail(403, "command_not_owned");
     if (!latest && payload.version !== 1 || payload.op === "delete" && payload.version !== latest.version + 1) fail(409, "version_conflict");
     store.sql.run("DELETE FROM results WHERE destination = ? AND command_id = ? AND version = ?", destination, payload.command_id, payload.version);
+    store.sql.run("DELETE FROM interim_results WHERE destination = ? AND command_id = ? AND version = ?", destination, payload.command_id, payload.version);
     store.sql.run("INSERT INTO commands(destination, command_id, version, device, client_id, grant_id, type, op, payload_json, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)", destination, payload.command_id, payload.version, device, grant.client_id, grant.id, payload.type, payload.op, JSON.stringify(payload), now);
     return receipt(store, { ...payload, destination, device, state: "pending" });
   });

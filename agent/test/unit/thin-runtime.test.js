@@ -15,7 +15,7 @@ import { saveSecrets } from '../../src/secrets.js';
 import { saveConfig } from '../../src/config.js';
 import { acquireHomeLock } from '../../src/protected-files.js';
 import { AGENT_VERSION, createRuntime } from '../../src/runtime.js';
-import { activateResponseWaits, responseCorrelations } from '../../src/response-waits.js';
+import { activateResponseWaits, requestWaitExpiry, responseCorrelations, responseWaitKey } from '../../src/response-waits.js';
 import { setup, keys, identity, now, delivery, messageId } from '../support/thin-transport.js';
 import { scopedRequest, pairingId, requestedScope, resolvedReply } from '../support/pairing-scope.js';
 import { PAIRING_ACCESS_NOTICE } from '../../src/pairing-access.js';
@@ -367,6 +367,42 @@ for (const surface of ['cli', 'mcp']) test(`${surface} checks access TTL boundar
     }
   }
 });
+for (const surface of ['cli', 'mcp']) test(`${surface} refuses diagnostics lifetimes the phone would drop before sending`, async t => {
+  const { home } = homeFixture(t), created_at = '2026-11-05T12:00:00.123456789Z';
+  const base = { v: 1, type: 'diagnostics_request', request_ref: 'b'.repeat(32), created_at };
+  const sends = [];
+  const fetch = async (url, { method }) => {
+    sends.push([method, new URL(url).pathname]);
+    return Response.json({ seq: sends.length }, { status: 201 });
+  };
+  const send = (expires_at, validate = false) => {
+    const inner = { ...base, expires_at };
+    if (surface === 'cli') return cli(home, ['send', '--type', base.type, '--json', '-', ...(validate ? ['--validate'] : [])], JSON.stringify(inner), fetch);
+    return cli(home, ['mcp'], JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: {
+      name: 'syncky_send', arguments: { type: base.type, inner, validate },
+    } }) + '\n', fetch);
+  };
+  for (const [expires, validate] of [
+    ['2026-11-05T13:00:00.123456789Z', false],
+    ['2026-11-06T12:00:00.123456790Z', false],
+    ['2026-11-07T12:00:00.123456789Z', true],
+  ]) {
+    const result = await send(expires, validate);
+    if (surface === 'mcp') assert.equal(result.json.result.isError, true);
+    else assert.equal(result.code, 4);
+    const error = surface === 'cli' ? JSON.parse(result.stderr) : result.json.result.structuredContent;
+    assert.equal(error.code ?? error.error, 'schema_invalid');
+    assert.equal(error.detail, 'diagnostics_ttl');
+    assert.match(result.stdout + result.stderr, /24-hour lifetime/);
+    assert.deepEqual(sends, []);
+    assert.deepEqual(createCipherFiles(home, 'outbox').list(), []);
+  }
+  const valid = await send('2026-11-06T13:00:00.123456789+01:00');
+  const receipt = surface === 'cli' ? valid.json : valid.json.result.structuredContent;
+  assert.equal(receipt.state, 'sent');
+  assert.deepEqual(sends, [['POST', '/v1/messages']]);
+});
+
 test('plain CLI access requests reject schema violations before queuing and send valid requests', async t => {
   const { home } = homeFixture(t);
   const inner = { v: 1, type: 'access_request', request_ref: 'b'.repeat(32), created_at: formatTimestamp(now()),
@@ -654,6 +690,24 @@ test('send waits for a receiver transaction while reading its receipt without re
     assert.equal(entries[0].attempts, 1);
     assert.throws(() => acquireHomeLock(home, 'receiver'), { code: 'home_locked' });
   } finally { clearTimeout(timer); transaction?.release(); receiver.release(); }
+});
+
+test('a diagnostics request behind an earlier held one is sent without receiving first', async t => {
+  const { home } = homeFixture(t), at = now().getTime(), calls = [];
+  const held = { kind: 'diagnostics', member_id: keys.dev1.member_id, public_key: keys.dev1.pk, request_ref: 'c'.repeat(32),
+    opened_at: at - 600000, state: 'awaiting_user', awaiting_user_at: at - 500000, original_expires_at: at + 3600000, phone_expires_at: at + 3600000,
+    expires_at: requestWaitExpiry(at + 3600000, at + 3600000) };
+  updateHomeState(home, s => { s.transport.response_waits = { [responseWaitKey(held)]: held }; });
+  const runtime = createRuntime({ home, env: {}, now, fetch: async (url, options = {}) => {
+    calls.push(`${options.method ?? 'GET'} ${new URL(url).pathname}`);
+    return Response.json({ seq: 2 }, { status: 201 });
+  } });
+  const stamp = ms => new Date(ms).toISOString().replace('.000Z', 'Z');
+  const receipt = await runtime.send({ type: 'diagnostics_request',
+    inner: { v: 1, type: 'diagnostics_request', request_ref: 'd'.repeat(32), created_at: stamp(at), expires_at: stamp(at + 86400000) } });
+  assertSendReceipt(receipt);
+  assert.equal(receipt.state, 'sent');
+  assert.deepEqual(calls, ['POST /v1/messages']);
 });
 
 test('MCP send returns a conforming queued receipt when flush prunes its completed entry', async t => {

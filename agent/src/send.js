@@ -8,8 +8,9 @@ import { MAX_CONTROL_ENVELOPE_BYTES, parseRawInner } from "./thin-transport.js";
 import { retryHomeLock } from "./thin-lock.js";
 import { accessRequestFits, normalizeAccessRequest, nonWritableAccessTypes, scopeReleaseProblem, validateAccessScope } from './access-scope.js';
 import { recordScopeRelease } from './scope-release.js';
+import { allowedItems, coveredReads, localAccessReply, recordLocalAnswers } from './local-answers.js';
 import { v1AccessMember, V1_ACCESS_TTL_MS } from './pairing-access.js';
-import { ACCESS_SIZE_HINT } from './error-guidance.js';
+import { ACCESS_SIZE_HINT, DIAGNOSTICS_TTL_HINT } from './error-guidance.js';
 
 import { responseCorrelations } from "./response-waits.js";
 
@@ -28,6 +29,16 @@ function validateAccessRequest(inner) {
   const detail = !Number.isFinite(ttl) || ttl <= 0 || ttl > 86400000 ? 'ttl' : !scope.ok ? scope.detail
     : accessRequestFits(scope.value, inner) ? null : 'too_large';
   if (detail) throw invalidAccessRequest(detail, scope.types);
+}
+
+function validateDiagnosticsRequest(inner) {
+  if (inner.type !== "diagnostics_request") return;
+  const created = parseTimestamp(inner.created_at), expires = parseTimestamp(inner.expires_at);
+  const fraction = timestamp => (timestamp.match(/\.(\d+)/)?.[1] ?? "").padEnd(9, "0");
+  if (created === null || expires === null || expires - created !== 86400000
+    || fraction(inner.created_at) !== fraction(inner.expires_at)) {
+    throw new LocalStateError("schema_invalid", DIAGNOSTICS_TTL_HINT, { detail: "diagnostics_ttl" });
+  }
 }
 
 function validateScopeRelease(inner) {
@@ -52,6 +63,7 @@ export function createLocalValidator(schemas = []) {
   return inner => {
     normalizeAccessRequest(inner);
     validateAccessRequest(inner);
+    validateDiagnosticsRequest(inner);
     validateScopeRelease(inner);
     const matches = definitions.get(inner.type);
     if (!matches) return;
@@ -83,6 +95,7 @@ export function createGenericSender({ home, transport, self, now = () => new Dat
     normalizeAccessRequest(inner);
     // The phone never answers a release, so a malformed one would vanish without a trace.
     if (validate || inner.type === "scope_release") validateLocal(inner);
+    else validateDiagnosticsRequest(inner);
     if (!validate && inner.type === 'access_request') {
       const names = value => Array.isArray(value) ? value.filter(name => typeof name === 'string') : [];
       const scope = { request_ref: inner.request_ref, read: names(inner.read), write: names(inner.write) };
@@ -101,7 +114,19 @@ export function createGenericSender({ home, transport, self, now = () => new Dat
     const targets = to === undefined ? Object.values(state.members).filter(m => m.role === "device" && m.state === "confirmed" && m.unpair_reason == null) : [state.members[to]];
     if (to === undefined && targets.length !== 1) throw new LocalStateError("ambiguous_target", "select one confirmed phone");
     if (!targets[0] || targets[0].state !== "confirmed" || targets[0].unpair_reason != null || [true, "1"].includes(state.transport.hub_revoked) || [true, "1"].includes(state.transport.hub_deleted)) throw new LocalStateError("target_not_confirmed", "target is not confirmed");
-    const target = targets[0], envelope = await retryHomeLock(() => transport.sealMessage({ hubId: state.identity.hub_id, from: self.memberId, senderPrivateKey: self.privateKey,
+    const target = targets[0], at = now().getTime();
+    const covered = !intent && inner.type === 'access_request' ? coveredReads(inner, target, at) : [];
+    if (covered.length) {
+      await retryHomeLock(() => updateHomeState(home, s => {
+        if (s.members[target.member_id]) recordLocalAnswers(s.members[target.member_id], covered, at);
+      }, { fs }));
+      inner.read = inner.read.filter(name => !covered.includes(name));
+      if (!inner.read.length && !inner.write.length) {
+        return { type, to: [target.member_id], state: 'answered_locally', access_reply: localAccessReply({ ...inner }, covered, at) };
+      }
+      innerText = JSON.stringify(inner);
+    }
+    const envelope = await retryHomeLock(() => transport.sealMessage({ hubId: state.identity.hub_id, from: self.memberId, senderPrivateKey: self.privateKey,
       recipients: [{ memberId: target.member_id, publicKey: b64uDecode(target.public_key) }], innerText,
       createdAt: intent?.created_at ?? now().toISOString(), ...(intent && { msgId: intent.msg_id }) }));
     const entry = await retryHomeLock(() => ({ msg_id: envelope.msg_id, kind: envelope.kind, type, to: [target.member_id], lane: transport.lane(envelope), body: transport.serialize(envelope), state: "pending", attempts: 0, next_attempt_at: 0 }));
@@ -116,7 +141,8 @@ export function createGenericSender({ home, transport, self, now = () => new Dat
     if (inner.type === "scope_release") await retryHomeLock(() => updateHomeState(home, s => {
       if (s.members[target.member_id]) recordScopeRelease(s.members[target.member_id], inner, entry.msg_id, now().getTime(), cipherEntries(home, "outbox", { fs }));
     }, { fs }));
-    return { msg_id: entry.msg_id, kind: entry.kind, type, to: entry.to, state: entry.state };
+    return { msg_id: entry.msg_id, kind: entry.kind, type, to: entry.to, state: entry.state,
+      ...(covered.length && { answered_locally: { read: allowedItems(covered), write: [] } }) };
   };
 }
 

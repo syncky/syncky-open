@@ -19,6 +19,7 @@
         { "$ref": "#/$defs/access_request" },
         { "$ref": "#/$defs/access_reply" },
         { "$ref": "#/$defs/scope_release" },
+        { "$ref": "#/$defs/request_status" },
         { "$ref": "#/$defs/unknown" }
       ]
     },
@@ -661,6 +662,20 @@
         }
       ]
     },
+    "request_status": {
+      "description": "Phone to agent in an unmarked control envelope. Receivers ignore status values they do not recognize.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "type", "request_ref", "request", "status", "expires_at"],
+      "properties": {
+        "v": { "type": "integer", "const": 1 },
+        "type": { "type": "string", "const": "request_status" },
+        "request_ref": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+        "request": { "type": "string", "enum": ["access_request", "diagnostics_request"] },
+        "status": { "type": "string" },
+        "expires_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
     "unknown": {
       "description": "the normalized form of a type this version does not know",
       "type": "object",
@@ -671,7 +686,7 @@
         "type": {
           "type": "string",
           "pattern": "^[a-z_]{1,32}$",
-          "not": { "type": "string", "enum": ["unpair", "paused", "resumed", "confirmed", "unpaired", "resync_request", "agent_info", "pair_proof", "pair_pick", "sync", "commands", "diagnostics", "diagnostics_request", "diagnostics_reply", "access_request", "access_reply", "scope_release"] }
+          "not": { "type": "string", "enum": ["unpair", "paused", "resumed", "confirmed", "unpaired", "resync_request", "agent_info", "pair_proof", "pair_pick", "sync", "commands", "diagnostics", "diagnostics_request", "diagnostics_reply", "access_request", "access_reply", "scope_release", "request_status"] }
         }
       }
     },

@@ -3,10 +3,12 @@ import { isB64u, isTimestamp } from './encoding.js';
 import { isMemberId, isPairingId, isUuidV7 } from './ids.js';
 import { isRequestRef } from './access-scope.js';
 import { loadJson } from './protocol-files.js';
-import { LARGE_ACCESS_EXPIRED_NOTICE, V1_ACCESS_EXPIRED_NOTICE } from './error-guidance.js';
+import { errorHint, LARGE_ACCESS_EXPIRED_NOTICE, V1_ACCESS_EXPIRED_NOTICE } from './error-guidance.js';
 
 export const RESPONSE_WAIT_MS = 900000;
 const AWAITING_USER_MS = 86400000 + 600000;
+export const requestWaitExpiry = (original, phone) => Math.min(original, phone) + 600000;
+const requestKind = { access_request: 'access', diagnostics_request: 'diagnostics' };
 const ACCESS_OUTCOME_RETENTION_MS = 7 * 86400000;
 const keepsAccessOutcome = w => w.kind === 'access' && (w.large_access || w.pairing_id);
 const retainsExpiredWait = (w, at) => keepsAccessOutcome(w) && w.expires_at + ACCESS_OUTCOME_RETENTION_MS > at;
@@ -32,11 +34,16 @@ export function validResponseCorrelation(w) {
 export function validResponseWaits(waits) {
   return waits === undefined || (object(waits) && Object.entries(waits).every(([key, w]) => {
     if (!object(w) || !time(w.expires_at) || (w.completed_at !== undefined && !time(w.completed_at))) return false;
-    if (!['queued', 'sent'].includes(w.state) && !(w.kind === 'command' && w.state === 'awaiting_user' && w.completed_at === undefined)) return false;
+    if (!['queued', 'sent', 'awaiting_user'].includes(w.state) || (w.state === 'awaiting_user' && w.completed_at !== undefined)) return false;
     if (w.kind === 'pairing') return key === `pairing:${w.pairing_id}` && isPairingId(w.pairing_id) && time(w.opened_at)
       && isRequestRef(w.request_ref) && ((w.member_id === null && w.public_key === null) || (isMemberId(w.member_id) && isB64u(w.public_key, { length: 32 })))
+      && w.state !== 'awaiting_user'
       && Object.keys(w).every(k => ['kind', 'pairing_id', 'request_ref', 'member_id', 'public_key', 'state', 'opened_at', 'expires_at'].includes(k));
-    const { state, completed_at, merged_into, outcome, ...correlation } = w;
+    const { awaiting_user_at, original_expires_at, phone_expires_at, state, completed_at, merged_into, outcome, ...correlation } = w;
+    const requestHeld = w.kind !== 'command' && state === 'awaiting_user';
+    if (requestHeld
+      ? !time(awaiting_user_at) || !time(original_expires_at) || !time(phone_expires_at) || w.expires_at !== requestWaitExpiry(original_expires_at, phone_expires_at)
+      : awaiting_user_at !== undefined || original_expires_at !== undefined || phone_expires_at !== undefined) return false;
     return (merged_into === undefined || (w.kind === 'access' && isRequestRef(merged_into) && merged_into !== w.request_ref))
       && key === responseWaitKey(w) && validResponseCorrelation({ ...correlation, expires_at: w.kind === 'command' ? null : w.expires_at })
       && validCommandOutcome(w);
@@ -144,11 +151,15 @@ let validators;
 function valid(type, inner) {
   if (!validators) {
     const ajv = new Ajv({ strict: false, validateFormats: false });
-    for (const name of ['inner-system', 'inner-sync', 'inner-diagnostics']) ajv.addSchema(loadJson(`schemas/${name}.schema.json`));
+    const system = loadJson('schemas/inner-system.schema.json');
+    ajv.addSchema(system);
+    for (const name of ['inner-sync', 'inner-diagnostics']) ajv.addSchema(loadJson(`schemas/${name}.schema.json`));
     const ref = (file, def) => ajv.compile({ $ref: `https://syncky.app/protocol/schemas/${file}.schema.json#/$defs/${def}` });
-    validators = { access_reply: ref('inner-system', 'access_reply'), diagnostics_reply: ref('inner-system', 'diagnostics_reply'), diagnostics: ref('inner-diagnostics', 'diagnostics'), ack: ref('inner-sync', 'ack') };
+    validators = { access_reply: ref('inner-system', 'access_reply'), diagnostics_reply: ref('inner-system', 'diagnostics_reply'),
+      request_status: system.$defs?.request_status ? ref('inner-system', 'request_status') : undefined,
+      diagnostics: ref('inner-diagnostics', 'diagnostics'), ack: ref('inner-sync', 'ack') };
   }
-  return validators[type](inner);
+  return validators[type]?.(inner) ?? false;
 }
 
 function validCommandOutcome({ kind, command_id, version, completed_at, outcome }) {
@@ -207,14 +218,40 @@ function completeCommandWaits(state, memberId, publicKey, acks, at, record) {
   }
 }
 
+function markRequestAwaiting(state, memberId, publicKey, inner, at, record) {
+  if (record?.kind !== undefined && record.kind !== 'control') return;
+  if (inner.status !== 'awaiting_user' || !isTimestamp(inner.expires_at) || !valid('request_status', inner)) return;
+  const key = responseWaitKey({ kind: requestKind[inner.request], member_id: memberId, public_key: publicKey, request_ref: inner.request_ref });
+  const wait = state.transport.response_waits?.[key];
+  if (wait?.state !== 'sent' || wait.completed_at !== undefined || wait.merged_into || beforeSend(wait, record)) return;
+  const phoneExpiry = Date.parse(inner.expires_at);
+  const expiresAt = requestWaitExpiry(wait.expires_at, phoneExpiry);
+  const receivedAt = record?.accepted_at ?? at;
+  if (expiresAt <= receivedAt) return;
+  Object.assign(wait, { state: 'awaiting_user', awaiting_user_at: receivedAt,
+    original_expires_at: wait.expires_at, phone_expires_at: phoneExpiry, expires_at: expiresAt });
+}
+
+function finishRequestWait(wait) {
+  if (wait.state !== 'awaiting_user') return;
+  wait.state = 'sent';
+  delete wait.awaiting_user_at;
+  delete wait.original_expires_at;
+  delete wait.phone_expires_at;
+}
+
 export function completeResponseWaits(state, memberId, publicKey, inner, at, record) {
   if (state.members[memberId]?.state !== 'confirmed' || state.members[memberId].public_key !== publicKey || inner.v !== 1) return;
+  if (inner.type === 'request_status') {
+    markRequestAwaiting(state, memberId, publicKey, inner, at, record);
+    return;
+  }
   if (inner.type === 'sync' && Array.isArray(inner.acks)) completeCommandWaits(state, memberId, publicKey, inner.acks, at, record);
   const waits = Object.values(state.transport.response_waits ?? {});
   const accessReply = inner.type === 'access_reply' && valid(inner.type, inner);
   for (const w of waits) {
-    if (w.kind === 'pairing' || w.kind === 'command' || w.member_id !== memberId || w.public_key !== publicKey || w.state !== 'sent' || w.completed_at !== undefined
-      || (keepsAccessOutcome(w) && (record?.accepted_at ?? at) >= w.expires_at)) continue;
+    if (w.kind === 'pairing' || w.kind === 'command' || w.member_id !== memberId || w.public_key !== publicKey || !unanswered(w)
+      || ((w.state === 'awaiting_user' || keepsAccessOutcome(w)) && (record?.accepted_at ?? at) >= w.expires_at)) continue;
     if (beforeSend(w, record)) continue;
     let matched = false;
     if (w.kind === 'access' && accessReply) {
@@ -225,7 +262,9 @@ export function completeResponseWaits(state, memberId, publicKey, inner, at, rec
           || Object.values(state.pairings).some(p => p.requested_scope?.request_ref === inner.merged_into)
           || !['read', 'write'].every(side => inner[side].every(item => w[side].includes(item.type)))) continue;
         w.merged_into = inner.merged_into;
-        w.expires_at = Math.min(w.expires_at, root?.expires_at ?? w.expires_at);
+        const originalExpiry = w.original_expires_at ?? w.expires_at;
+        w.expires_at = Math.min(originalExpiry, root?.expires_at ?? originalExpiry);
+        finishRequestWait(w);
         if (root?.completed_at !== undefined) w.completed_at = root.completed_at;
         continue;
       }
@@ -239,19 +278,24 @@ export function completeResponseWaits(state, memberId, publicKey, inner, at, rec
     }
     if (w.kind === 'diagnostics' && ['diagnostics', 'diagnostics_reply'].includes(inner.type) && inner.request_ref === w.request_ref) matched = valid(inner.type, inner);
     // Recovery must not reopen a completed correlation before its original expiry.
-    if (matched) w.completed_at = at;
+    if (matched) {
+      finishRequestWait(w);
+      w.completed_at = at;
+    }
   }
   maintainResponseWaits(state, at);
 }
 
 const unanswered = w => w.completed_at === undefined && (w.state === 'sent' || w.state === 'awaiting_user' || w.kind === 'pairing');
-const connectionExpiry = w => w.kind === 'command' ? Math.min(w.expires_at, w.opened_at + RESPONSE_WAIT_MS) : w.expires_at;
 export const hasResponseWait = (state, at = 0) => Object.values(state.transport.response_waits ?? {}).some(w => w.expires_at > at && unanswered(w));
 
-export function latestCommandWaitStart(state, at) {
+export function latestFastPollWaitStart(state, at) {
+  const dataSent = state.transport.last_data_send_at;
   let latest = -1;
   for (const wait of Object.values(state.transport.response_waits ?? {})) {
-    if (wait.kind === 'command' && wait.opened_at <= at && connectionExpiry(wait) > at && unanswered(wait)) latest = Math.max(latest, wait.opened_at);
+    if (wait.kind === 'pairing' || wait.opened_at > at || wait.expires_at <= at || !unanswered(wait)) continue;
+    const sent = wait.kind === 'command' ? wait.opened_at : dataSent;
+    if (sent <= at && at < sent + RESPONSE_WAIT_MS) latest = Math.max(latest, sent);
   }
   return latest;
 }
@@ -259,7 +303,10 @@ export function latestCommandWaitStart(state, at) {
 export function responseWaitUntil(state) {
   let until = 0;
   for (const wait of Object.values(state.transport.response_waits ?? {})) {
-    if (unanswered(wait)) until = Math.max(until, connectionExpiry(wait));
+    if (!unanswered(wait)) continue;
+    const sent = wait.kind === 'command' ? wait.opened_at : state.transport.last_data_send_at ?? -Infinity;
+    const expires = wait.kind === 'pairing' ? wait.expires_at : Math.min(wait.expires_at, sent + RESPONSE_WAIT_MS);
+    until = Math.max(until, expires);
   }
   return until;
 }
@@ -267,7 +314,8 @@ export function responseWaitUntil(state) {
 export function responseWaitView(w, at) {
   const view = Object.fromEntries(['kind', 'member_id', 'msg_id', 'state', 'opened_at', 'expires_at', 'completed_at', 'command_id', 'version', 'outcome']
     .filter(k => w[k] !== undefined).map(k => [k, w[k]]));
-  if (keepsAccessOutcome(w) && w.completed_at === undefined && w.expires_at <= at) {
+  if (w.outcome?.detail === 'unsupported_on_device') view.notice = errorHint(w.outcome.reason, w.outcome.detail);
+  if (keepsAccessOutcome(w) && unanswered(w) && w.expires_at <= at) {
     view.state = 'no_reply';
     view.notice = w.large_access ? LARGE_ACCESS_EXPIRED_NOTICE : V1_ACCESS_EXPIRED_NOTICE;
     if (w.large_access && w.pairing_id) view.follow_up = 'This access request was sent after fingerprint confirmation. Ask for explicit owner approval before sending another request.';

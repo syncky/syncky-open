@@ -7,11 +7,12 @@ import { retryHomeLock, retryReceiverLock } from "./thin-lock.js";
 import { startThinFastPoll } from "./thin-pairing.js";
 import { abortableSleep } from "./transport-time.js";
 import { maintainPairingAccess, PAIRING_REPLY_MS } from './pairing-access.js';
-import { hasResponseWait, latestCommandWaitStart, maintainResponseWaits, responseWaitUntil } from "./response-waits.js";
+import { hasResponseWait, latestFastPollWaitStart, maintainResponseWaits, responseWaitUntil } from "./response-waits.js";
 
 const MAX_TIMER_MS = 2 ** 31 - 1;
 const FAST_POLL_S = 25;
 const invalid = () => new LocalStateError("invalid_response", "invalid receive checkpoint");
+const isPollFloor = err => err.status === 429 && err.details?.reason === "agent_poll_floor";
 const retryAt = (err, at, floor = 1000) => at + (err.status === 429 && Number.isFinite(err.retryAfterS) && err.retryAfterS >= 0 ? Math.max(1000, err.retryAfterS * 1000) : floor);
 function inheritedRetry(transport) {
   // Older homes did not distinguish rate limits from transient retries.
@@ -78,8 +79,8 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
     return heartbeat({ signal });
   }
   function fastPollInterval(current, at, last = at) {
-    const commandStarted = latestCommandWaitStart(current, at);
-    if (commandStarted >= 0) return last < commandStarted ? 0 : FAST_POLL_S;
+    const waitStarted = latestFastPollWaitStart(current, at);
+    if (waitStarted >= 0) return last < waitStarted ? 0 : FAST_POLL_S;
     const fast = current.transport.fast_poll;
     return fast?.devices?.length && fast.until > at ? FAST_POLL_S : undefined;
   }
@@ -99,7 +100,7 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
   }
   function pollBackoffAt(current, at) {
     const t = current.transport, checkpoint = t.poll_retry_checkpoint;
-    if (checkpoint && latestCommandWaitStart(current, at) > checkpoint.attempted_at) return 0;
+    if (checkpoint && latestFastPollWaitStart(current, at) > checkpoint.attempted_at) return 0;
     if (checkpoint?.reason === "poll_floor" && joinedSince(current, checkpoint.attempted_at, at)) return 0;
     return t.poll_retry_at ?? 0;
   }
@@ -171,7 +172,7 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
     const t = s.transport;
     const hasRetryAfter = Number.isFinite(err.retryAfterS) && err.retryAfterS >= 0;
     const refusedBypass = bypassed && err.status === 429 && !hasRetryAfter;
-    const pollFloor = attemptedAt !== undefined && err.status === 429 && err.details?.reason === "agent_poll_floor";
+    const pollFloor = attemptedAt !== undefined && isPollFloor(err);
     const transientFetch = attemptedAt !== undefined && (err.status === 0 || err.status >= 500);
     t.poll_retry_at = retryAt(err, at, refusedBypass ? 1000 : cadence(s) * 1000);
     t.poll_retry_after_until ??= 0;
@@ -197,6 +198,7 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
       else if (priorAttempt === undefined) delete s.transport.poll_attempt_at;
       else s.transport.poll_attempt_at = priorAttempt;
       if (err.code === "invalid_token") s.transport.hub_revoked = true;
+      return s.transport.poll_retry_at;
     });
   }
   async function removeFailedPicks(context, priorAttempt) {
@@ -288,12 +290,15 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
       let page;
       try {
         page = await relay.getMessages({ after: cursor, limit: 100 }, {
-          ...context, independent: true, pollIntervalS: intervalS, commandAck: latestCommandWaitStart(current, at) >= 0,
+          ...context, independent: true, pollIntervalS: intervalS, commandAck: latestFastPollWaitStart(current, at) >= 0,
         });
       }
       catch (err) {
-        await recordRelayPollError(err, at, poll_attempt_at, bypassed && pages === 0, { after: pagination_after,
+        const nextPoll = await recordRelayPollError(err, at, poll_attempt_at, bypassed && pages === 0, { after: pagination_after,
           retryDue: signal?.aborted ? undefined : retriesEarly(err) && (pages > 0 || canResumePage(current.transport) || hinted || retrying) });
+        if (operator && isPollFloor(err)) {
+          return { deferred: true, reason: "poll_floor", next_poll_at: nextPoll };
+        }
         throw err;
       }
       if (current.transport.poll_retry_due) await mutate(s => { delete s.transport.poll_retry_due; });

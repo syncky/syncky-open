@@ -5923,6 +5923,155 @@
       "dropped": [
         "/commands/0"
       ]
+    },
+    {
+      "name": "request_status_access",
+      "json": "{\"v\":1,\"type\":\"request_status\",\"request_ref\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"request\":\"access_request\",\"status\":\"awaiting_user\",\"expires_at\":\"2026-10-12T08:00:00Z\"}",
+      "kind": "control",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "request_status",
+        "request_ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "request": "access_request",
+        "status": "awaiting_user",
+        "expires_at": "2026-10-12T08:00:00Z"
+      },
+      "dropped": []
+    },
+    {
+      "name": "request_status_diagnostics",
+      "json": "{\"v\":1,\"type\":\"request_status\",\"request_ref\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"request\":\"diagnostics_request\",\"status\":\"awaiting_user\",\"expires_at\":\"2026-10-12T08:00:00Z\"}",
+      "kind": "control",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "request_status",
+        "request_ref": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "request": "diagnostics_request",
+        "status": "awaiting_user",
+        "expires_at": "2026-10-12T08:00:00Z"
+      },
+      "dropped": []
+    },
+    {
+      "name": "request_status_unknown_status",
+      "json": "{\"v\":1,\"type\":\"request_status\",\"request_ref\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"request\":\"access_request\",\"status\":\"future_status\",\"expires_at\":\"2026-10-12T08:00:00Z\"}",
+      "kind": "control",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "request_status",
+        "request_ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "request": "access_request",
+        "status": "future_status",
+        "expires_at": "2026-10-12T08:00:00Z"
+      },
+      "dropped": []
+    },
+    {
+      "name": "request_status_bad_ref",
+      "json": "{\"v\":1,\"type\":\"request_status\",\"request_ref\":\"invalid\",\"request\":\"access_request\",\"status\":\"awaiting_user\",\"expires_at\":\"2026-10-12T08:00:00Z\"}",
+      "kind": "control",
+      "expect": "invalid"
+    },
+    {
+      "name": "system_access_reply_partly_covered",
+      "json": "{\"v\":1,\"type\":\"access_reply\",\"request_ref\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"decided_at\":\"2026-10-11T08:00:00Z\",\"outcome\":\"resolved\",\"read\":[],\"write\":[{\"type\":\"body_mass\",\"outcome\":\"declined\"},{\"type\":\"dietary_water\",\"outcome\":\"allowed\"}]}",
+      "kind": "control",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "access_reply",
+        "request_ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "decided_at": "2026-10-11T08:00:00Z",
+        "outcome": "resolved",
+        "read": [],
+        "write": [
+          {
+            "type": "body_mass",
+            "outcome": "declined"
+          },
+          {
+            "type": "dietary_water",
+            "outcome": "allowed"
+          }
+        ]
+      },
+      "dropped": []
+    },
+    {
+      "name": "system_access_reply_covered_plus_refused",
+      "json": "{\"v\":1,\"type\":\"access_reply\",\"request_ref\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"decided_at\":\"2026-10-11T08:00:00Z\",\"outcome\":\"resolved\",\"read\":[],\"write\":[{\"type\":\"body_mass\",\"outcome\":\"refused\",\"reason\":\"declined_recently\",\"next_available_at\":\"2026-10-12T08:00:00Z\"},{\"type\":\"dietary_water\",\"outcome\":\"allowed\"}]}",
+      "kind": "control",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "access_reply",
+        "request_ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "decided_at": "2026-10-11T08:00:00Z",
+        "outcome": "resolved",
+        "read": [],
+        "write": [
+          {
+            "type": "body_mass",
+            "outcome": "refused",
+            "reason": "declined_recently",
+            "next_available_at": "2026-10-12T08:00:00Z"
+          },
+          {
+            "type": "dietary_water",
+            "outcome": "allowed"
+          }
+        ]
+      },
+      "dropped": []
+    },
+    {
+      "name": "system_access_reply_declined_24h",
+      "json": "{\"v\":1,\"type\":\"access_reply\",\"request_ref\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"decided_at\":\"2026-10-11T08:00:00Z\",\"outcome\":\"filtered\",\"read\":[],\"write\":[{\"type\":\"body_mass\",\"outcome\":\"refused\",\"reason\":\"declined_recently\",\"next_available_at\":\"2026-10-12T08:00:00Z\"}]}",
+      "kind": "control",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "access_reply",
+        "request_ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "decided_at": "2026-10-11T08:00:00Z",
+        "outcome": "filtered",
+        "read": [],
+        "write": [
+          {
+            "type": "body_mass",
+            "outcome": "refused",
+            "reason": "declined_recently",
+            "next_available_at": "2026-10-12T08:00:00Z"
+          }
+        ]
+      },
+      "dropped": []
+    },
+    {
+      "name": "system_access_reply_declined_never",
+      "json": "{\"v\":1,\"type\":\"access_reply\",\"request_ref\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"decided_at\":\"2026-10-11T08:00:00Z\",\"outcome\":\"filtered\",\"read\":[],\"write\":[{\"type\":\"body_mass\",\"outcome\":\"refused\",\"reason\":\"declined_recently\",\"next_available_at\":\"9999-12-31T23:59:59Z\"}]}",
+      "kind": "control",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "access_reply",
+        "request_ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "decided_at": "2026-10-11T08:00:00Z",
+        "outcome": "filtered",
+        "read": [],
+        "write": [
+          {
+            "type": "body_mass",
+            "outcome": "refused",
+            "reason": "declined_recently",
+            "next_available_at": "9999-12-31T23:59:59Z"
+          }
+        ]
+      },
+      "dropped": []
     }
   ]
 }

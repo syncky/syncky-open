@@ -11,6 +11,13 @@ import { uuidv7 } from "../../src/ids.js";
 import { maintainResponseWaits } from "../../src/response-waits.js";
 import { setup, self, now, messageId } from "../support/thin-transport.js";
 
+function sendDiagnosticsRequest(send) {
+  const type = "diagnostics_request";
+  return send({ type, innerText: JSON.stringify({ v: 1, type, request_ref: "1".repeat(32),
+    created_at: now().toISOString(), expires_at: new Date(now().getTime() + 86400000).toISOString(),
+  }) });
+}
+
 test("flush retains only the newest 100 completed receipts across restart and never prunes pending sends", async t => {
   const { home } = setup(t), queue = createCipherFiles(home, "outbox");
   for (let n = 1; n <= 105; n++) queue.put({ msg_id: messageId(n), body: '{"kind":"control"}', kind: "control",
@@ -83,7 +90,8 @@ test("429 and ambiguous timeout retries retain exact envelope and restart deadli
 });
 test("a stalled data lane does not block independent control and marker lanes", async t => {
   const { home, transport } = setup(t), send = createGenericSender({ home, transport, self, now });
-  for (const type of ["commands", "future", "access_request", "diagnostics_request"]) await send({ type, innerText: JSON.stringify({ type }) });
+  for (const type of ["commands", "future", "access_request"]) await send({ type, innerText: JSON.stringify({ type }) });
+  await sendDiagnosticsRequest(send);
   let release; const stalled = new Promise(r => { release = r; }), sent = [];
   const outbox = createOutbox({ home, now, relay: { postMessage: async body => { const e = JSON.parse(body); if (e.kind === "data") await stalled; sent.push(e.kind === "data" ? "data" : e.access ?? e.diagnostics ?? "control"); return { seq: 1 }; } } });
   const pending = outbox.flush();
@@ -162,7 +170,8 @@ test("migrated commands Retry-After gates new data across restart while control 
     s.transport.commands_retry_at = String(due);
     s.transport.send_lanes = { data: due + 1000 };
   });
-  for (const type of ["commands", "future", "access_request", "diagnostics_request"]) await send({ type, innerText: JSON.stringify({ type }) });
+  for (const type of ["commands", "future", "access_request"]) await send({ type, innerText: JSON.stringify({ type }) });
+  await sendDiagnosticsRequest(send);
   const create = () => createOutbox({ home, now: () => new Date(at), relay: { postMessage: async body => {
     const e = JSON.parse(body); calls.push(e.kind === "data" ? "data" : e.access ?? e.diagnostics ?? "control"); return { seq: 1 };
   } } });
