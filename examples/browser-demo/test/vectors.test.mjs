@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { b64u, buildPairUri, envelopeAad, generateKeys, openEnvelope, pairCode, pairProof, proofMatches, sealEnvelope, unb64u, uuidTime, uuidv7 } from "../src/protocol.mjs";
+import { b64u, buildPairUri, envelopeAad, generateKeys, openEnvelope, publicPairCode, sealEnvelope, shortPairLink, unb64u, uuidTime, uuidv7 } from "../src/protocol.mjs";
 
 const vectors = (name) => JSON.parse(readFileSync(new URL(`../../../protocol/test-vectors/${name}.json`, import.meta.url), "utf8"));
 const keys = vectors("keys");
@@ -97,62 +97,53 @@ describe("seal and open", () => {
   });
 });
 
-const legacyPairingCases = (name) => vectors(name).cases.filter((c) => c.version !== 3 && c.expect?.pairing_id === undefined && c.input?.pairing_id === undefined);
-
 describe("pair-codes.json", () => {
-  const cases = legacyPairingCases("pair-codes");
+  const cases = vectors("pair-codes").cases.filter((c) => c.version === 3);
+  it("has v3 cases", () => assert.ok(cases.length >= 3));
   for (const c of cases) {
-    it(`${c.name}: code and proof`, async () => {
-      assert.equal(await pairCode(c.pair_secret), c.code);
-      const proof = await pairProof(c.pair_secret, c.agent_public_key, c.device_public_key);
-      assert.equal(proof, c.proof);
-      assert.ok(proofMatches(proof, c.proof));
-      assert.ok(!proofMatches(proof, await pairProof(c.pair_secret, c.agent_public_key, (await generateKeys()).pk)));
-      assert.ok(!proofMatches(proof, `${c.proof}=`));
-      assert.ok(!proofMatches(proof, 42));
+    it(`${c.name}: shown groups and the three choices`, async () => {
+      assert.deepEqual(await publicPairCode(c.hub_id, c.pairing_id, c.agent_public_key), { shown: c.shown, choices: c.choices });
     });
   }
-  it("refuses a malformed secret", async () => {
-    await rejects(pairProof("short", keys.agent.pk, keys.dev1.pk), "malformed");
-  });
+});
+
+const v3Input = vectors("pair-uris").cases.find((c) => c.name === "build_v3_https").input;
+
+describe("pair-links.json", () => {
+  for (const c of vectors("pair-links").cases) {
+    it(`${c.name}: ${c.fingerprint === undefined ? "no short link" : "short link and record"}`, async () => {
+      const agent_name = Array.isArray(c.agent_name) ? String.fromCharCode(...c.agent_name) : c.agent_name;
+      const relay_base = c.site === undefined || c.site === "syncky.app" ? "https://relay.syncky.app" : `https://relay-${c.site.replace(/\.syncky\.app$/, "")}.syncky.app`;
+      const link = await shortPairLink({ ...c, relay_base, agent_name }, c.salt);
+      if (c.fingerprint === undefined) return assert.equal(link, null);
+      assert.deepEqual(link, { uri: c.uri, record: { pairing_id: c.pairing_id, agent_name, salt: c.salt, fingerprint: c.fingerprint } });
+    });
+  }
+  for (const relay_base of ["http://relay.syncky.app", "https://relay.syncky.app:9443", "https://relay.example.test", "http://127.0.0.1:8790"]) {
+    it(`${relay_base} gets no short link`, async () => assert.equal(await shortPairLink({ ...v3Input, relay_base }), null));
+  }
 });
 
 describe("pair-uris.json", () => {
-  const buildCases = legacyPairingCases("pair-uris").filter((c) => c.input);
-  it("has v1 and v2 build cases", () => {
-    assert.ok(buildCases.some((c) => c.input.pair_secret) && buildCases.some((c) => !c.input.pair_secret));
+  const cases = vectors("pair-uris").cases.filter((c) => c.input && c.name.startsWith("build_v3"));
+  it("has v3 build cases", () => assert.ok(cases.length >= 1));
+  for (const c of cases.filter((c) => c.input.url_scheme == null)) it(`build ${c.name}`, () => assert.equal(buildPairUri(c.input), c.uri));
+  it("refuses to build a link without a v3 pairing id", () => {
+    assert.throws(() => buildPairUri({ ...v3Input, pairing_id: undefined }), { code: "invalid_input" });
   });
-  for (const c of buildCases) {
-    it(`build ${c.name}, with an explicit scheme as its HTTPS site`, () => {
-      assert.equal(buildPairUri(c.input), c.uri);
-      const payload = c.uri.split("#")[1];
-      assert.equal(buildPairUri({ ...c.input, url_scheme: "syncky" }), `https://syncky.app/pair#${payload}`);
-      for (const label of ["alpha", "beta"]) {
-        for (const host of [`relay-${label}.syncky.app`, "relay.example.test", "127.0.0.1:8787"]) {
-          const relay_base = c.input.relay_base.replace(/^(https?:\/\/)[^/]+$/, `$1${host}`);
-          const own = { ...c.input, relay_base };
-          assert.equal(buildPairUri({ ...own, url_scheme: `syncky-${label}` }), buildPairUri({ ...own, url_scheme: "syncky" }).replace("https://syncky.app/", `https://${label}.syncky.app/`));
-        }
-        assert.throws(() => buildPairUri({ ...c.input, relay_base: "https://relay.syncky.app", url_scheme: `syncky-${label}` }), { code: "invalid_url_scheme" });
-      }
-    });
-  }
-  it("normalizes requested types and appends the encoded triple after existing fields", () => {
-    const input = buildCases[0].input;
-    const requested_scope = { request_ref: "0123456789abcdef0123456789abcdef", read: ["heart_rate", "body_mass", "heart_rate"], write: [] };
-    for (const pair_secret of [undefined, "AAECAwQFBgcICQoLDA0ODw"]) {
-      const base = { ...input, relay_base: "http://localhost:8790", pair_secret, url_scheme: null };
-      const uri = buildPairUri({ ...base, requested_scope });
-      assert.equal(uri, buildPairUri(base) + "&request_ref=" + requested_scope.request_ref + "&read=%5B%22body_mass%22%2C%22heart_rate%22%5D&write=%5B%5D");
-      assert.equal(new URL(uri).search, "");
-      assert.equal(buildPairUri({ ...base, requested_scope, url_scheme: "syncky" }), `https://syncky.app/pair#${new URL(uri).hash.slice(1)}`);
-      for (const label of ["alpha", "beta"]) assert.equal(buildPairUri({ ...base, requested_scope, url_scheme: `syncky-${label}` }), `https://${label}.syncky.app/pair#${new URL(uri).hash.slice(1)}`);
-      assert.throws(() => buildPairUri({ ...base, relay_base: "https://relay.syncky.app", requested_scope, url_scheme: "syncky-alpha" }), { code: "invalid_url_scheme" });
-    }
-    assert.deepEqual(requested_scope.read, ["heart_rate", "body_mass", "heart_rate"]);
-  });
-  it("refuses another scheme", () => {
-    for (const url_scheme of ["https", "", "syncky://"]) assert.throws(() => buildPairUri({ ...buildCases[0].input, url_scheme }), TypeError);
+  for (const [relay_base, site] of [
+    ["https://relay.syncky.app", "syncky.app"],
+    ["https://RELAY-ALPHA.SYNCKY.APP:443", "alpha.syncky.app"],
+    ["http://relay-beta.syncky.app:8790", "beta.syncky.app"],
+    ["https://relay-alpha.syncky.app.example", "syncky.app"],
+    ["http://127.0.0.1:8790", "syncky.app"],
+  ]) it(`${relay_base} pairs on ${site} with no credential in the link`, () => {
+    const url = new URL(buildPairUri({ ...v3Input, relay_base }));
+    assert.equal(url.origin, `https://${site}`); assert.equal(url.pathname, "/pair"); assert.equal(url.search, "");
+    const params = new URLSearchParams(url.hash.slice(1));
+    assert.deepEqual([...params.keys()], ["v", "r", "h", "p", "k", "n", ...(relay_base.startsWith("http://") ? ["s"] : [])]);
+    assert.equal(params.get("v"), "3");
+    assert.equal(params.get("r"), relay_base.replace(/^https?:\/\//, ""));
   });
 });
 
@@ -194,36 +185,5 @@ describe("access marker authentication", () => {
     await rejects(make({ diagnostics: "reply" }), "invalid_input");
     await rejects(make({ kind: "data" }), "invalid_input");
     for (const plaintext of ['{"v":1,"type":"pair_proof"}', '{"v":2,"type":"access_reply"}', 'null', 'bad']) await rejects(openEnvelope(await make({ plaintext }), me), "inner_invalid");
-  });
-});
-
-
-describe("HTTPS producer inference", () => {
-  const input = legacyPairingCases("pair-uris").find(c => c.input).input;
-  for (const [relay_base, site] of [
-    ["https://relay.syncky.app", "syncky.app"],
-    ["https://relay-alpha.syncky.app:9443", "alpha.syncky.app"],
-    [`https://RELAY-ALPHA.SYNCKY.APP:443`, "alpha.syncky.app"],
-    ["https://relay-beta.syncky.app", "beta.syncky.app"],
-    ["http://relay-beta.syncky.app:8790", "beta.syncky.app"],
-    ["https://relay-alpha.syncky.app.example", "syncky.app"],
-    ["https://relay-beta.syncky.app.", "syncky.app"],
-    ["https://dev.example", "syncky.app"],
-    ["http://localhost:8790", "syncky.app"],
-    ["http://127.0.0.1:8790", "syncky.app"],
-    ["http://[::1]:8790", "syncky.app"],
-  ]) it(relay_base, () => {
-    for (const url_scheme of [undefined, null]) for (const pair_secret of [undefined, "AAECAwQFBgcICQoLDA0ODw"]) {
-      const value = { ...input, relay_base, pair_secret, url_scheme };
-      const uri = buildPairUri(value), url = new URL(uri);
-      assert.equal(url.origin, `https://${site}`); assert.equal(url.pathname, "/pair"); assert.equal(url.search, "");
-      const params = new URLSearchParams(url.hash.slice(1));
-      assert.deepEqual([...params.keys()], ["v", "r", "h", "t", "k", "n", ...(pair_secret ? ["c"] : []), ...(relay_base.startsWith("http://") ? ["s"] : [])]);
-      assert.equal(params.get("r"), relay_base.replace(/^https?:\/\//, ""));
-      assert.equal(params.get("t"), input.pairing_token); assert.equal(params.get("c"), pair_secret ?? null);
-      assert.equal(params.get("v"), pair_secret ? "2" : "1");
-      const explicit = buildPairUri({ ...value, url_scheme: "syncky" });
-      assert.ok(explicit === `https://syncky.app/pair#${url.hash.slice(1)}`, "explicit scheme changed the payload");
-    }
   });
 });

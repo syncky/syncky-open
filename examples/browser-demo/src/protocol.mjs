@@ -57,22 +57,13 @@ export async function generateKeys() {
   return { sk: await raw(suite.kem.serializePrivateKey(privateKey)), pk: await raw(suite.kem.serializePublicKey(publicKey)) };
 }
 
-export async function pairCode(c) {
-  const d = new DataView(await crypto.subtle.digest("SHA-256", utf8(`syncky-code-v2|${c}`)));
-  return [0, 2, 4].map((i) => String(d.getUint16(i) % 1000).padStart(3, "0")).join(" ");
-}
-
-export async function pairProof(c, agentPk, devicePk) {
-  const key = await crypto.subtle.importKey("raw", unb64u(c, 16), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  return b64u(new Uint8Array(await crypto.subtle.sign("HMAC", key, utf8(`syncky-pair-v2|${agentPk}|${devicePk}`))));
-}
-
-export function proofMatches(expected, given) {
-  if (!isB64u(given, 32)) return false;
-  const [a, b] = [unb64u(expected, 32), unb64u(given, 32)];
-  let diff = 0;
-  for (let i = 0; i < 32; i++) diff |= a[i] ^ b[i];
-  return diff === 0;
+export async function publicPairCode(hubId, pairingId, agentPk) {
+  const d = new DataView(await crypto.subtle.digest("SHA-256", utf8(`syncky-code-v3|${hubId}|${pairingId}|${agentPk}`)));
+  const pad = (n) => String(n % 1000).padStart(3, "0");
+  const first = 1 + (d.getUint16(6) % 999);
+  let second = 1 + (d.getUint16(8) % 998);
+  if (second >= first) second++;
+  return { shown: `${pad(d.getUint16(0))} ${pad(d.getUint16(2))}`, choices: [0, first, second].map((offset) => pad(d.getUint16(4) + offset)).sort() };
 }
 
 const CEK_INFO = utf8("syncky-cek-v1");
@@ -98,7 +89,7 @@ export async function sealEnvelope({ hubId, from, sk, recipients, plaintext, msg
   return { v: 1, msg_id: msgId, kind, ...(access === undefined ? {} : { access }), ...(diagnostics === undefined ? {} : { diagnostics }), from, created_at: nowText(), recipients: sealed, nonce: b64u(nonce), ciphertext: b64u(ciphertext) };
 }
 
-// The sender key comes only from `registry` (the confirmed phone, or the joined key for its pair_proof), never from the envelope or the relay.
+// The sender key comes only from `registry` (the confirmed phone, or the joined key for its pair_pick), never from the envelope or the relay.
 export async function openEnvelope(e, { hubId, memberId, sk, registry, kind = "data" }) {
   if (e?.v !== 1 || !["data", "control"].includes(kind) || e.kind !== kind || typeof e.msg_id !== "string" || typeof e.from !== "string") throw fail("malformed", "not an envelope");
   if (Object.hasOwn(e, "diagnostics") && !validDiagnostics(e.kind, e.diagnostics)) throw fail("malformed", "invalid diagnostics");
@@ -137,20 +128,26 @@ export async function openEnvelope(e, { hubId, memberId, sk, registry, kind = "d
   return text;
 }
 
-const PAIR_SCHEME = /^syncky(?:-[a-z][a-z0-9]*(?:-[a-z0-9]+)*)?$/;
-const pctEncode = (v) => encodeURIComponent(v).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+export const PAIRING_ID_RE = /^p_[A-Za-z0-9_-]{22}$/;
+const pctEncode = (v) => encodeURIComponent(String(v).toWellFormed()).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+const pairingSite = (host) => (/^relay-[a-z][a-z0-9]*(?:-[a-z0-9]+)*\.syncky\.app$/.test(host) ? host.slice(6) : "syncky.app");
 
-export function buildPairUri({ relay_base, hub_id, pairing_token, agent_public_key, agent_name, pair_secret, requested_scope, scope_on_relay = false, url_scheme = null }) {
-  const unsupported = () => Object.assign(new TypeError("unsupported URL scheme"), { code: "invalid_url_scheme" });
-  if (url_scheme !== null && !(typeof url_scheme === "string" && PAIR_SCHEME.test(url_scheme))) throw unsupported();
-  const query = { r: relay_base.replace(/^https?:\/\//, ""), h: hub_id, t: pairing_token, k: agent_public_key, n: agent_name, ...(pair_secret && { c: pair_secret }), ...(pair_secret && scope_on_relay && { a: "1" }) };
-  if (relay_base.startsWith("http://")) query.s = "http";
-  if (requested_scope !== undefined) Object.assign(query, { request_ref: requested_scope.request_ref, read: JSON.stringify([...new Set(requested_scope.read)].sort()), write: JSON.stringify([...new Set(requested_scope.write)].sort()) });
-  const relayHost = query.r.split(":")[0].toLowerCase();
-  if (url_scheme !== null && url_scheme !== "syncky" && /(?:^|\.)syncky\.app\.?$/.test(relayHost) && relayHost !== `relay-${url_scheme.slice(7)}.syncky.app`) throw unsupported();
-  const site = url_scheme !== null ? (url_scheme === "syncky" ? "syncky.app" : `${url_scheme.slice(7)}.syncky.app`) : ((/^relay-([a-z][a-z0-9]*(?:-[a-z0-9]+)*)\.syncky\.app$/.exec(relayHost)?.[1]) ? relayHost.replace(/^relay-/, "") : "syncky.app");
+export function buildPairUri({ relay_base, hub_id, pairing_id, agent_public_key, agent_name }) {
+  if (!PAIRING_ID_RE.test(pairing_id)) throw fail("invalid_input", "a v3 pairing id is required");
+  const query = { r: relay_base.replace(/^https?:\/\//, ""), h: hub_id, p: pairing_id, k: agent_public_key, n: agent_name };
   const params = Object.entries(query).map(([key, value]) => `&${key}=${pctEncode(value)}`).join("");
-  return `https://${site}/pair#v=${pair_secret ? 2 : 1}${params}`;
+  return `https://${pairingSite(query.r.split(":")[0].toLowerCase())}/pair#v=3${params}${relay_base.startsWith("http://") ? "&s=http" : ""}`;
+}
+
+// The short link names a record the relay must store first; null when this relay or name cannot have one, and the caller shows the long link.
+export async function shortPairLink({ relay_base, hub_id, pairing_id, agent_public_key, agent_name }, salt = b64u(randomBytes(16))) {
+  const relay = new URL(relay_base);
+  const site = pairingSite(relay.hostname);
+  if (relay.protocol !== "https:" || relay.port || (site === "syncky.app" && relay.hostname !== "relay.syncky.app")) return null;
+  if (typeof agent_name !== "string" || agent_name.length < 1 || agent_name.length > 64 || !agent_name.isWellFormed() || /[\u0000-\u001f\u007f-\u009f]/u.test(agent_name)) return null;
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", utf8(`syncky-link-v3|${agent_public_key}|${hub_id}|${pairing_id}|${salt}|${agent_name}`)));
+  const fingerprint = b64u(digest.subarray(0, 16));
+  return { uri: `https://${site}/pair#v=3${fingerprint}`, record: { pairing_id, agent_name, salt, fingerprint } };
 }
 
 export const MEMBER_ID_RE = /^m_(agent|dev)_[1-9][0-9]{0,5}$/;

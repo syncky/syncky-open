@@ -1,11 +1,17 @@
-import { b64u, buildPairUri, clean, generateKeys, isPublicKey, MEMBER_ID_RE, nowText, openEnvelope, pairCode, pairProof, proofMatches, randomBytes, sealEnvelope, uuidv7 } from "./protocol.mjs";
+import { buildPairUri, clean, generateKeys, isPublicKey, MEMBER_ID_RE, nowText, openEnvelope, PAIRING_ID_RE, publicPairCode, randomBytes, sealEnvelope, shortPairLink, uuidv7 } from "./protocol.mjs";
 
 export const PAIR_STATUS_MS = 2_000;
-export const PROOF_WAIT_MS = 2_000;
+export const PICK_WAIT_MS = 2_000;
+export const PICK_GRACE_MS = 900_000;
+const PAIR_LINK_TIMEOUT_MS = 5_000;
+// The relay lifts the demo poll floor only this long after a phone joins.
+const JOIN_GRACE_MS = 900_000;
 export const POLL_MS = 5_000;
 export const HUB_STATE_MS = 60_000;
 export const MAX_SAMPLES = 500;
 const MAX_BACKOFF_MS = 60_000;
+const WRONG_PICK_NOTICE = "The iPhone picked the wrong code, or its pick arrived too late; the iPhone was removed. Start a new pairing to try again.";
+const NO_PICK_NOTICE = "The demo did not receive a code pick from the iPhone in time; the iPhone was removed. Start a new pairing to try again.";
 const ENDED_NOTICE = "Demo ended. The agent left the hub, so the iPhone shows it left. Nothing was kept in this tab.";
 
 export const WRITES = {
@@ -24,6 +30,14 @@ function parseRetryAfter(header, details, at) {
   }
   const seconds = details?.retry_after_s;
   return Number.isSafeInteger(seconds) && seconds >= 0 && Number.isSafeInteger(seconds * 1000) ? seconds : undefined;
+}
+
+function randomIndex(n) {
+  const limit = 256 - (256 % n);
+  for (;;) {
+    const [byte] = randomBytes(1);
+    if (byte < limit) return byte % n;
+  }
 }
 
 function sampleRow(s) {
@@ -57,13 +71,13 @@ export class DemoSession {
     this.onChange(this.state);
   }
 
-  async call(method, path, body, keepalive = false) {
+  async call(method, path, body, keepalive = false, signal) {
     const headers = { Accept: "application/json" };
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
     if (body !== undefined) headers["Content-Type"] = "application/json; charset=utf-8";
     let res;
     try {
-      res = await this.fetchFn(`${this.relay}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), keepalive, cache: "no-store", credentials: "omit" });
+      res = await this.fetchFn(`${this.relay}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), keepalive, cache: "no-store", credentials: "omit", ...(signal && { signal }) });
     } catch {
       throw relayError(0, "network_error");
     }
@@ -89,6 +103,7 @@ export class DemoSession {
         const endsAt = Date.parse(reg.demo_ends_at);
         if (!Number.isFinite(endsAt) || !Number.isFinite(reg.demo_remaining_s) || reg.demo_remaining_s < 0) throw relayError(201, "invalid_response");
         this.endsAt = this.registrationReceivedAt + reg.demo_remaining_s * 1000;
+        this.clockSkew = endsAt - this.endsAt;
         this.tick();
         if (this.state.phase !== "ended") this.countdownTimer = setInterval(() => this.tick(), 1000);
       });
@@ -110,13 +125,22 @@ export class DemoSession {
   }
 
   async newPairing() {
-    const p = await this.call("POST", "/v1/pairings", {});
+    const p = await this.call("POST", "/v1/pairings", { public: true });
     if (this.stopped) return;
-    if (!/^p_[\w-]{22}$/.test(p?.pairing_id) || !/^pt_[\w-]{43}$/.test(p.pairing_token)) throw relayError(201, "invalid_response");
-    const c = b64u(randomBytes(16));
-    const uri = buildPairUri({ relay_base: this.relay, hub_id: this.hubId, pairing_token: p.pairing_token, agent_public_key: this.keys.pk, agent_name: this.name, pair_secret: c });
-    this.pairing = { id: p.pairing_id, c };
-    this.emit({ phase: "pairing", phone: null, pairing: { uri, code: await pairCode(c), expiresAt: p.expires_at }, notice: null });
+    if (p?.public_join !== true) throw relayError(201, "pairing_public_unsupported");
+    const pickUntil = Date.parse(p.expires_at) - this.clockSkew + PICK_GRACE_MS;
+    if (!PAIRING_ID_RE.test(p.pairing_id) || p.hub_id !== this.hubId || !Number.isFinite(pickUntil)) throw relayError(201, "invalid_response");
+    const input = { relay_base: this.relay, hub_id: this.hubId, pairing_id: p.pairing_id, agent_public_key: this.keys.pk, agent_name: this.name };
+    let uri = buildPairUri(input);
+    const short = await shortPairLink(input);
+    const stored = short !== null && await this.call("POST", "/v1/pair-links", short.record, false, AbortSignal.timeout(PAIR_LINK_TIMEOUT_MS)).then((r) => typeof r?.expires_at === "string", (err) => (err.code === "invalid_token" ? Promise.reject(err) : false));
+    if (stored) uri = short.uri;
+    const { shown, choices } = await publicPairCode(this.hubId, p.pairing_id, this.keys.pk);
+    if (this.stopped) return;
+    const answer = choices[randomIndex(choices.length)];
+    this.pick = null;
+    this.pairing = { id: p.pairing_id, answer, pickUntil };
+    this.emit({ phase: "pairing", phone: null, pairing: { uri, code: `${shown} ${answer}`, expiresAt: p.expires_at }, notice: null });
   }
 
   run() {
@@ -138,12 +162,14 @@ export class DemoSession {
         if (phase === "pairing") wait = (await this.checkPairing()) ?? PAIR_STATUS_MS;
         else if (phase === "joined" || phase === "confirmed") {
           await this.poll();
-          wait = this.state.phase === "joined" ? PROOF_WAIT_MS : POLL_MS;
+          if (!this.stopped && this.state.phase === "joined" && this.now() > this.pick.until) await this.removePhone(this.state.phone, NO_PICK_NOTICE);
+          wait = this.state.phase === "joined" && this.now() + 2 * PICK_WAIT_MS < this.pick.joinedAt + JOIN_GRACE_MS ? PICK_WAIT_MS : POLL_MS;
         } else return;
         await this.checkHubState();
         backoffMs = POLL_MS;
         if (this.state.error) this.emit({ error: null });
       } catch (err) {
+        if (this.stopped) return;
         if (err.code === "invalid_token") return this.finish();
         if (err.status === 429) {
           wait = err.retryAfterS === undefined ? backoffMs : err.retryAfterS * 1000;
@@ -176,15 +202,16 @@ export class DemoSession {
   }
 
   async checkPairing() {
-    const s = await this.call("GET", `/v1/pairings/${this.pairing.id}`);
-    if (this.stopped) return;
+    const pairing = this.pairing;
+    const s = await this.call("GET", `/v1/pairings/${pairing.id}`);
+    if (this.stopped || this.pairing !== pairing) return;
     if (s?.status === "completed") {
       if (!MEMBER_ID_RE.test(s.member_id) || !isPublicKey(s.public_key)) throw relayError(200, "invalid_response");
-      const proof = await pairProof(this.pairing.c, this.keys.pk, s.public_key);
-      if (this.stopped) return;
+      const joinedAt = Date.parse(s.completed_at) - this.clockSkew;
+      this.pick = { answer: pairing.answer, until: pairing.pickUntil, joinedAt: Number.isFinite(joinedAt) ? joinedAt : this.now() - PAIR_STATUS_MS };
       this.pairing = null;
-      this.emit({ phase: "joined", pairing: { code: this.state.pairing.code }, phone: { id: s.member_id, pk: s.public_key, name: clean(s.device_name ?? "iPhone"), proof } });
-      return PROOF_WAIT_MS;
+      this.emit({ phase: "joined", pairing: { code: this.state.pairing.code }, phone: { id: s.member_id, pk: s.public_key, name: clean(s.device_name ?? "iPhone") } });
+      return PICK_WAIT_MS;
     }
     if (s?.status !== "pending") {
       this.pairing = null;
@@ -214,7 +241,7 @@ export class DemoSession {
     }
   }
 
-  // Returns false to stop before this message: data from a phone that has not proved the code is held, never acked.
+  // Returns false to stop before this message: data from a phone that has not picked the code is held, never acked.
   async handle(msg) {
     const phone = this.state.phone;
     const fromPhone = phone !== null && msg.from === phone.id;
@@ -228,7 +255,7 @@ export class DemoSession {
       .catch(() => null);
     if (this.stopped) return true;
     if (opened === null) return true;
-    if (msg.kind === "control") return Object.hasOwn(msg, "access") || confirmed ? true : this.checkProof(phone, opened);
+    if (msg.kind === "control") return Object.hasOwn(msg, "access") || confirmed ? true : this.checkPick(phone, opened);
     if (opened.v !== 1 || opened.type !== "sync" || opened.device !== msg.from) return true;
     this.applySync(opened);
     return true;
@@ -241,25 +268,37 @@ export class DemoSession {
     }
     if (msg.event === "member_revoked" && this.state.phone?.id === b.member_id) {
       const members = (await this.call("GET", "/v1/members"))?.members;
+      if (this.stopped) return true;
       if (Array.isArray(members) && !members.some((m) => m?.member_id === b.member_id)) {
-        this.emit({ phase: "phone_left", pairing: null, phone: null, notice: "The iPhone left the demo (unpaired, or a wrong code was picked)." });
+        this.pick = null;
+        this.emit({ phase: "phone_left", pairing: null, phone: null, notice: "The iPhone left the demo." });
       }
     }
     return true;
   }
 
-  async checkProof(phone, inner) {
-    if (inner?.v !== 1 || inner.type !== "pair_proof") return true;
-    if (!proofMatches(phone.proof, inner.proof)) {
-      await this.call("DELETE", `/v1/members/${phone.id}`).catch((err) => (err.code === "not_found" ? null : Promise.reject(err)));
-      this.emit({ phase: "phone_left", pairing: null, phone: null, notice: "The iPhone picked a code that does not match; it was removed. Start a new pairing to try again." });
+  async checkPick(phone, inner) {
+    if (inner?.v !== 1 || inner.type !== "pair_pick" || typeof inner.choice !== "string" || !/^[0-9]{3}$/.test(inner.choice) || Object.keys(inner).length !== 3) return true;
+    this.pick.right ??= inner.choice === this.pick.answer && this.now() <= this.pick.until;
+    if (!this.pick.right) {
+      await this.removePhone(phone, WRONG_PICK_NOTICE);
       return true;
     }
     const envelope = await sealEnvelope({ hubId: this.hubId, from: this.memberId, sk: this.keys.sk, recipients: [{ member_id: phone.id, pk: phone.pk }], plaintext: '{"v":1,"type":"confirmed"}', kind: "control" });
     if (this.stopped) return true;
-    await this.call("POST", "/v1/messages", envelope);
-    this.emit({ phase: "confirmed", pairing: null, phone: { ...phone, proof: null } });
+    const left = await this.call("POST", "/v1/messages", envelope).then(() => false, (err) => (err.code === "unknown_recipient" ? true : Promise.reject(err)));
+    if (this.stopped) return true;
+    this.pick = null;
+    if (left) this.emit({ phase: "phone_left", pairing: null, phone: null, notice: "The iPhone left before the pairing was confirmed." });
+    else this.emit({ phase: "confirmed", pairing: null });
     return true;
+  }
+
+  async removePhone(phone, notice) {
+    await this.call("DELETE", `/v1/members/${phone.id}`).catch((err) => (err.code === "not_found" ? null : Promise.reject(err)));
+    if (this.stopped) return;
+    this.pick = null;
+    this.emit({ phase: "phone_left", pairing: null, phone: null, notice });
   }
 
   applySync(inner) {
@@ -308,11 +347,14 @@ export class DemoSession {
   }
 
   async pairAgain() {
-    if (!["expired", "phone_left"].includes(this.state.phase)) return;
+    if (!["expired", "phone_left"].includes(this.state.phase) || this.repairing) return;
+    this.repairing = true;
     try {
       await this.newPairing();
     } catch (err) {
       return this.fail(err);
+    } finally {
+      this.repairing = false;
     }
     return this.run();
   }
@@ -351,6 +393,7 @@ export class DemoSession {
     this.keys = null;
     this.token = null;
     this.pairing = null;
+    this.pick = null;
     this.emit({ phase: "ended", pairing: null, phone: null, samples: [], commands: [], error: null, notice: ENDED_NOTICE });
   }
 
@@ -361,6 +404,7 @@ export class DemoSession {
     this.keys = null;
     this.token = null;
     this.pairing = null;
+    this.pick = null;
     this.emit({ phase: "error", pairing: null, phone: null, error: `The relay refused the demo (${err.code ?? "error"}).${wait}` });
   }
 }

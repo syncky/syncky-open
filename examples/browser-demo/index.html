@@ -15,7 +15,7 @@
 </header>
 <main>
   <h1>Pair Syncky with an agent in your browser</h1>
-  <p class="notice"><strong>Your browser keeps nothing: close or reload the tab and everything is gone.</strong> The keys, the pairing and the Health data it receives live only in this tab's memory while the demo runs. Relay holds the demo hub for about 1 hour from the start (see below).</p>
+  <p class="notice"><strong>Your browser keeps nothing: close or reload the tab and everything is gone.</strong> In your browser, the keys, the pairing and the Health data it receives live only in this tab's memory while the demo runs. Relay holds the demo hub for about 1 hour from the start and a short pairing link record until 15 minutes after the link expires (see below).</p>
   <p id="unsupported" class="warning" hidden>This browser cannot run the demo. Open it in Safari 17 or later, or in a current Chrome, on a computer.</p>
 
   <section id="start">
@@ -36,8 +36,9 @@
 
     <div id="pair" hidden>
       <h2 id="pair-title">Scan with the Syncky app</h2>
+      <p class="small">Requires Syncky 0.3.0 or later.</p>
       <div id="qr" class="qr"></div>
-      <p>Pick this code on the iPhone: <strong id="code" class="code"></strong></p>
+      <p>Pairing code: <strong id="code" class="code"></strong>. On the iPhone, pick its last group.</p>
       <p id="pair-link" class="small">On the iPhone itself, open this link instead: <a id="link" class="link" href="#">pairing link</a></p>
     </div>
 
@@ -45,7 +46,7 @@
 
     <div id="writes" hidden>
       <h2>Write to Apple Health</h2>
-      <p>Each button sends one encrypted write command. The iPhone applies it on its next sync and answers <em>applied</em> or <em>rejected</em>. The entries are demo values, not measurements; remove them with "Remove this agent's Health records" on the agent's screen (app 0.1.4: "Remove everything it wrote to Health").</p>
+      <p>Each button sends one encrypted write command. The iPhone applies it on its next sync and answers <em>applied</em> or <em>rejected</em>. The entries are demo values, not measurements; remove them with "Remove this agent's Health records" on the agent's screen.</p>
       <p class="buttons">
         <button id="write-water" type="button">Add 250 mL water</button>
         <button id="write-mindful" type="button">Add a 10-minute mindful session</button>
@@ -66,9 +67,9 @@
 
   <section>
     <h2>How the demo works</h2>
-    <p>This page is the whole agent. When you start it, it makes a key pair in the browser and registers a demo hub with the Syncky relay. The iPhone joins that hub with the code and proves it by picking the code you see here.</p>
+    <p>This page is the whole agent. When you start it, it makes a key pair in the browser and registers a demo hub with the Syncky relay. The iPhone joins that hub through the link in the QR code, and you confirm it by picking, on the iPhone, the last group of the pairing code you see here.</p>
     <p>The iPhone seals each Health message for this tab's key and your browser decrypts it; the relay cannot read them. The relay's own notices about the hub (who joined or left, the hub's state) are plain. The relay deletes a sealed message once this tab has fetched and acknowledged it; data from a phone that has not yet picked the code is held unread until it does.</p>
-    <p>What Relay keeps: the demo hub with its sealed messages, the names and public keys of this tab and your iPhone, and the pairing, for about 1 hour from the start (a few seconds more while the iPhone is still joined); then it deletes the hub and the iPhone shows that the agent left. End demo removes this tab's agent at once; if the iPhone is still joined, the hub itself lasts until that hour ends. Like every Relay hub it leaves request logs for up to 7 days, keyed statistics hashes for 90 days and Cloudflare's 30-day recovery copy, as the <a href="https://syncky.app/privacy">privacy policy</a> describes. A reload starts over with new keys.</p>
+    <p>What Relay keeps: the demo hub with its sealed messages, the names and public keys of this tab and your iPhone, and the pairing, for about 1 hour from the start (a few seconds more while the iPhone is still joined); then it deletes the hub and the iPhone shows that the agent left. For a short pairing link, Relay also stores a record with this tab's name and public key, the hub and pairing identifiers, a random salt, the link fingerprint and its expiry time. Anyone who has the link can fetch these pairing details until the link expires. Relay deletes the record 15 minutes after that; ending the demo or deleting its hub does not delete it sooner. End demo removes this tab's agent at once; if the iPhone is still joined, the hub itself lasts until that hour ends. Like every Relay hub it leaves request logs for up to 7 days, keyed statistics hashes for 90 days and Cloudflare's 30-day recovery copy, as the <a href="https://syncky.app/privacy">privacy policy</a> describes. A reload starts over with new keys.</p>
     <p>The page loads no analytics and makes no request except to the Syncky relay.</p>
   </section>
 </main>

@@ -36,7 +36,6 @@ describe("stores nothing and calls only the relay", () => {
     const { file } = await built(t, { relay: "https://relay.example.test" });
     const js = file("demo.js");
     assert.match(js, /"https:\/\/relay\.example\.test"/);
-    assert.match(js, /\/\^syncky\(\?:-/);
     assert.doesNotMatch(js, /__SYNCKY_/);
     const urls = new Set(js.match(/https?:\/\/[A-Za-z0-9.-]+/g));
     assert.deepEqual([...urls].sort(), ["https://relay.example.test", "http://www.w3.org"].sort());
@@ -62,7 +61,7 @@ describe("stores nothing and calls only the relay", () => {
     const html = read("index.html");
     assert.ok(html.includes("Your browser keeps nothing: close or reload the tab and everything is gone."));
     assert.ok(html.includes("What Relay keeps: the demo hub with its sealed messages"));
-    assert.ok(html.includes('remove them with "Remove this agent\'s Health records" on the agent\'s screen (app 0.1.4: "Remove everything it wrote to Health")'));
+    assert.ok(html.includes('remove them with "Remove this agent\'s Health records" on the agent\'s screen'));
     assert.match(html, /End demo/);
     assert.match(html, /about 1 hour from the start/);
     assert.match(html, /Safari 17/);

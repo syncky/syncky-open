@@ -1,9 +1,9 @@
 import { afterEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { pairCode } from "../src/protocol.mjs";
-import { DemoSession, HUB_STATE_MS, MAX_SAMPLES, POLL_MS, PROOF_WAIT_MS } from "../src/session.mjs";
+import { DemoSession, HUB_STATE_MS, MAX_SAMPLES, PICK_WAIT_MS, POLL_MS } from "../src/session.mjs";
 import { RELAY, stubRelay, until } from "./support/stub-relay.mjs";
 
+const PICK_WINDOW_MS = 600_000 + 15 * 60_000;
 const json = (status, body, headers = {}) => () => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
 
 const live = new Set();
@@ -17,14 +17,13 @@ async function started(options = {}, sessionOptions = {}) {
   const sleeps = [];
   const session = new DemoSession({
     relay: RELAY,
-    scheme: "syncky-alpha",
     fetch: relay.fetch,
     sleep: (ms) => {
       sleeps.push(ms);
       return new Promise((done) => setImmediate(done));
     },
     onChange: (s) => {
-      if (s.pairing?.uri) relay.lastUri = s.pairing.uri;
+      if (s.pairing?.uri) Object.assign(relay, { lastUri: s.pairing.uri, lastCode: s.pairing.code });
     },
     ...sessionOptions,
   });
@@ -327,77 +326,174 @@ describe("DemoSession hub state", () => {
 });
 
 describe("DemoSession pairing", () => {
-  for (const [relayUrl, site] of [
-    ["https://relay-alpha.syncky.app:9443", "alpha.syncky.app"],
-    ["https://relay-beta.syncky.app:9443", "beta.syncky.app"],
-    ["https://relay-alpha.syncky.app.example", "syncky.app"],
-    ["http://127.0.0.1:8790", "syncky.app"],
-  ]) it(`infers ${site} and completes proof pairing independently of legacy metadata`, async () => {
-    const { relay, session } = await started({}, { relay: relayUrl, scheme: "syncky" });
-    await until(() => session.state.phase === "pairing", "pairing");
-    const { uri, code } = session.state.pairing, url = new URL(uri), params = new URLSearchParams(url.hash.slice(1));
-    assert.equal(url.origin, `https://${site}`); assert.equal(url.search, "");
-    for (const key of ["t", "c"]) assert.ok(params.get(key), `pairing URI lacks ${key} credential`);
-    for (const key of ["request_ref", "read", "write"]) assert.equal(params.has(key), false, "demo unexpectedly requested scope");
-    assert.equal(code, await pairCode(params.get("c")));
-    await until(() => session.state.phase === "confirmed", "confirmation");
-    for (const credential of [uri, params.get("t"), params.get("c")]) {
-      assert.ok(!JSON.stringify(relay.calls).includes(credential), "pairing credential sent to relay");
-      assert.ok(!JSON.stringify(session.state).includes(credential), "completed pairing retained credentials");
-    }
-    assert.deepEqual(relay.phoneMessages, [{ kind: "control", inner: { v: 1, type: "confirmed" } }]);
-    await session.end();
-  });
-  it("registers a demo hub, shows an inferred HTTPS v2 link despite scheme metadata and its code, confirms the phone by its proof", async () => {
+  it("registers a demo hub, shows a v3 link without credentials and the code, and confirms the phone that picks its last group", async () => {
     const { relay, session } = await started();
     await until(() => session.state.phase === "pairing", "pairing");
     const register = relay.calls[0];
     assert.equal(register.path, "/v1/agents/register");
     assert.equal(register.body.demo, true);
     assert.equal(register.body.name, "Syncky browser demo");
+    assert.deepEqual(relay.calls.find((c) => c.path === "/v1/pairings").body, { public: true });
     const { uri, code } = session.state.pairing;
-    assert.match(uri, /^https:\/\/syncky\.app\/pair#v=2&r=relay\.example&h=hub_A{22}&t=pt_C{43}&k=[\w-]{43}&n=Syncky%20browser%20demo&c=[\w-]{22}$/);
-    assert.equal(code, await pairCode(new URLSearchParams(new URL(uri).hash.slice(1)).get("c")));
+    assert.match(uri, /^https:\/\/syncky\.app\/pair#v=3&r=relay\.example&h=hub_A{22}&p=p_B{22}&k=[\w-]{43}&n=Syncky%20browser%20demo$/);
+    assert.match(code, /^\d{3} \d{3} \d{3}$/);
     await until(() => session.state.phase === "joined", "phone joined");
     assert.deepEqual(session.state.pairing, { code });
     assert.equal(session.pairing, null);
     await until(() => session.state.phase === "confirmed", "confirmation");
     assert.equal(session.state.pairing, null);
-    assert.deepEqual(session.state.phone, { id: "m_dev_1", pk: relay.phoneKeys.pk, name: "iPhone", proof: null });
+    assert.deepEqual(session.state.phone, { id: "m_dev_1", pk: relay.phoneKeys.pk, name: "iPhone" });
     assert.deepEqual(relay.phoneMessages, [{ kind: "control", inner: { v: 1, type: "confirmed" } }]);
-    assert.ok(relay.acked >= 2, "the member_joined event and the proof are acked");
+    assert.ok(relay.acked >= 2, "the member_joined event and the pick are acked");
+    assert.equal(relay.choices.length, 3);
     await session.end();
   });
 
-  it("revokes a phone whose proof does not match and offers a new code", async () => {
-    const { relay, session } = await started({ wrongProof: true });
+  for (const [relayUrl, site] of [
+    ["https://relay-alpha.syncky.app", "alpha.syncky.app"],
+    ["https://relay.syncky.app", "syncky.app"],
+  ]) it(`shows the short ${site} link once the relay stored its record, and the phone pairs through it`, async () => {
+    const { relay, session } = await started({}, { relay: relayUrl });
+    await until(() => session.state.phase === "pairing", "pairing");
+    const { uri } = session.state.pairing;
+    assert.match(uri, new RegExp(`^https://${site.replaceAll(".", "\\.")}/pair#v=3[\\w-]{22}$`));
+    const record = relay.calls.find((c) => c.path === "/v1/pair-links").body;
+    assert.deepEqual(Object.keys(record).sort(), ["agent_name", "fingerprint", "pairing_id", "salt"]);
+    assert.equal(uri.slice(-22), record.fingerprint);
+    await until(() => session.state.phase === "confirmed", "confirmation");
+    await session.end();
+  });
+
+  for (const [label, options, relayUrl] of [
+    ["the relay does not answer the short-link request to this origin", { pairLinks: false }, "https://relay-alpha.syncky.app"],
+    ["the relay refuses the short-link record", { failOn: { "POST /v1/pair-links": [json(404, { error: "pairing_not_found" })] } }, "https://relay-alpha.syncky.app"],
+    ["the relay has a port", {}, "https://relay-alpha.syncky.app:9443"],
+    ["the relay is a local one", {}, "http://127.0.0.1:8790"],
+  ]) it(`falls back to the long v3 link and still pairs when ${label}`, async () => {
+    const { relay, session } = await started(options, { relay: relayUrl });
+    await until(() => session.state.phase === "pairing", "pairing");
+    const url = new URL(session.state.pairing.uri), params = new URLSearchParams(url.hash.slice(1));
+    assert.equal(url.origin, relayUrl.includes("syncky.app") ? "https://alpha.syncky.app" : "https://syncky.app");
+    assert.deepEqual([...params.keys()], ["v", "r", "h", "p", "k", "n", ...(relayUrl.startsWith("http://") ? ["s"] : [])]);
+    assert.equal(params.get("r"), relayUrl.replace(/^https?:\/\//, ""));
+    assert.equal(relay.calls.some((c) => c.path === "/v1/pair-links"), relayUrl === "https://relay-alpha.syncky.app");
+    await until(() => session.state.phase === "confirmed", "confirmation");
+    await session.end();
+  });
+
+  it("removes a phone that picks another code and offers a new pairing", async () => {
+    const { relay, session } = await started({ pick: "wrong" });
     await until(() => session.state.phase === "phone_left", "rejection");
     assert.equal(session.state.pairing, null);
+    assert.equal(session.state.phone, null);
     assert.ok(relay.calls.some((c) => c.method === "DELETE" && c.path === "/v1/members/m_dev_1"));
     assert.deepEqual(relay.phoneMessages, []);
-    assert.match(session.state.notice, /does not match/);
+    assert.match(session.state.notice, /wrong code/);
     await session.pairAgain();
     assert.equal(relay.calls.filter((c) => c.path === "/v1/pairings").length, 2);
     await session.end();
   });
 
-  it("holds data from a joined phone that has not proved the code, without acking it", async () => {
-    const relay = await stubRelay();
-    const session = new DemoSession({ relay: RELAY, fetch: relay.fetch, sleep: () => new Promise((done) => setImmediate(done)) });
-    session.keys = { sk: "x" };
-    session.state.phase = "joined";
-    const code = await pairCode("A".repeat(22));
-    session.state.pairing = { code };
-    session.state.phone = { id: "m_dev_1", pk: relay.phoneKeys.pk, proof: "x" };
-    assert.equal(await session.handle({ seq: 1, kind: "data", from: "m_dev_1" }), false);
-    assert.equal(await session.handle({ seq: 2, kind: "data", from: "m_dev_9" }), true);
-    assert.equal(session.state.pairing.code, code);
+  it("removes a phone whose right pick arrives after the pick window, even with a skewed browser clock", async () => {
+    let at = 86_400_000;
+    const waits = [];
+    const { relay, session } = await started({ pick: "none" }, { now: () => at, sleep: () => new Promise((resolve) => waits.push(resolve)) });
+    while (session.state.phase !== "joined") {
+      await until(() => waits.length > 0 || session.state.phase === "joined", "poll sleep");
+      waits.shift()?.();
+    }
+    await until(() => waits.length > 0, "poll sleep");
+    at += PICK_WINDOW_MS + 1;
+    await relay.phonePicks(session.state.pairing.code.slice(-3));
+    waits.shift()();
+    await until(() => session.state.phase === "phone_left", "late pick");
+    assert.ok(relay.calls.some((c) => c.method === "DELETE" && c.path === "/v1/members/m_dev_1"));
+    assert.deepEqual(relay.phoneMessages, []);
+    assert.match(session.state.notice, /too late/);
+    await session.end();
   });
 
-  it("clears the code when the joined phone leaves before sending its proof", async () => {
-    const { relay, session } = await started({ autoProof: false });
+  it("keeps waiting inside the pick window and removes a phone that never picks once it closes", async () => {
+    let at = 0;
+    const { relay, session } = await started({ pick: "none" }, { now: () => at });
     await until(() => session.state.phase === "joined", "phone joined");
-    assert.equal(session.state.pairing.code, await pairCode(new URLSearchParams(new URL(relay.lastUri).hash.slice(1)).get("c")));
+    at = PICK_WINDOW_MS;
+    const polls = () => relay.calls.filter((c) => c.path.startsWith("/v1/messages")).length;
+    const before = polls();
+    await until(() => polls() > before + 1, "polls inside the window");
+    assert.equal(session.state.phase, "joined");
+    at++;
+    await until(() => session.state.phase === "phone_left", "window closed");
+    assert.ok(relay.calls.some((c) => c.method === "DELETE" && c.path === "/v1/members/m_dev_1"));
+    assert.match(session.state.notice, /did not receive a code pick/);
+    assert.equal(session.state.pairing, null);
+    await session.end();
+  });
+
+  it("confirms a right pick made in time even when sending the confirmation only succeeds after the window closed", async () => {
+    let at = 0;
+    const { relay, session } = await started({ pick: "none" }, { now: () => at });
+    await until(() => session.state.phase === "joined", "phone joined");
+    relay.failOn["POST /v1/messages"] = [() => { at = PICK_WINDOW_MS + 1; return json(503, { error: "unavailable" })(); }];
+    await relay.phonePicks(session.state.pairing.code.slice(-3));
+    await until(() => session.state.phase === "confirmed", "confirmation after the retry");
+    assert.ok(!relay.calls.some((c) => c.method === "DELETE" && c.path === "/v1/members/m_dev_1"));
+    await session.end();
+  });
+
+  it("ignores a malformed pick and confirms on the valid one that follows", async () => {
+    const { relay, session } = await started({ pick: "none" });
+    await until(() => session.state.phase === "joined", "phone joined");
+    const answer = session.state.pairing.code.slice(-3);
+    for (const inner of [{ v: 1, type: "pair_pick", choice: Number(answer) }, { v: 1, type: "pair_pick", choice: answer, extra: true }, { v: 1, type: "pair_proof", proof: "x" }]) await relay.phoneSends(inner, "control");
+    const seq = relay.seq;
+    await until(() => relay.acked >= seq, "malformed picks acked");
+    assert.equal(session.state.phase, "joined");
+    await relay.phonePicks(answer);
+    await until(() => session.state.phase === "confirmed", "confirmation");
+    await session.end();
+  });
+
+  it("shows that the pairing link expired and pairs with a new one", async () => {
+    const { relay, session } = await started({ failOn: { [`GET /v1/pairings/p_${"B".repeat(22)}`]: [json(200, { status: "expired" })] } });
+    await until(() => session.state.phase === "expired", "expiry");
+    assert.equal(session.state.pairing, null);
+    const expired = relay.lastUri;
+    const again = session.pairAgain();
+    session.pairAgain();
+    await until(() => session.state.phase === "confirmed", "confirmation with the new link");
+    assert.notEqual(relay.lastUri, expired);
+    assert.equal(relay.calls.filter((c) => c.path === "/v1/pairings").length, 2);
+    await session.end();
+    await again;
+  });
+
+  it("stops with the relay's answer when it cannot make a public pairing", async () => {
+    const { session, running } = await started({ failOn: { "POST /v1/pairings": [json(201, { pairing_id: `p_${"B".repeat(22)}`, pairing_token: `pt_${"C".repeat(43)}`, expires_at: "2026-10-28T00:10:00Z", hub_id: "hub_AAAAAAAAAAAAAAAAAAAAAA" })] } });
+    await running;
+    assert.equal(session.state.phase, "error");
+    assert.match(session.state.error, /pairing_public_unsupported/);
+  });
+
+  it("holds data from a joined phone that has not picked the code, without acking it", async () => {
+    const { relay, session } = await started({ pick: "none" });
+    await until(() => session.state.phase === "joined", "phone joined");
+    const code = session.state.pairing.code;
+    await relay.phoneSends(sync({ samples: [{ uuid: "held", type: "step_count", value: 1, unit: "count" }] }));
+    const held = relay.seq;
+    const polls = () => relay.calls.filter((c) => c.path.startsWith("/v1/messages")).length;
+    const before = polls();
+    await until(() => polls() > before + 1, "polls while held");
+    assert.ok(relay.acked < held);
+    assert.deepEqual(session.state.samples, []);
+    assert.equal(session.state.pairing.code, code);
+    await session.end();
+  });
+
+  it("clears the code when the joined phone leaves before it picks", async () => {
+    const { relay, session } = await started({ pick: "none" });
+    await until(() => session.state.phase === "joined", "phone joined");
+    assert.match(session.state.pairing.code, /^\d{3} \d{3} \d{3}$/);
     relay.queue.push({ seq: ++relay.seq, kind: "system", event: "member_revoked", body: { member_id: "m_dev_1" } });
     relay.joined = false;
     await until(() => session.state.phase === "phone_left", "phone left");
@@ -568,9 +664,9 @@ describe("DemoSession data and writes", () => {
 });
 
 describe("DemoSession polling and ending", () => {
-  it("polls at the relay's demo floor once confirmed, faster while waiting for the proof, and honours Retry-After", async () => {
+  it("polls at the relay's demo floor once confirmed, faster while waiting for the pick, and honours Retry-After", async () => {
     const { relay, session, sleeps } = await confirmed();
-    assert.ok(sleeps.includes(PROOF_WAIT_MS));
+    assert.ok(sleeps.includes(PICK_WAIT_MS));
     sleeps.length = 0;
     await until(() => sleeps.length >= 2, "two polls");
     assert.deepEqual(sleeps.slice(0, 2), [POLL_MS, POLL_MS]);
@@ -888,7 +984,7 @@ describe("DemoSession Retry-After deadlines", () => {
     assert.equal(polls, 2);
   });
 
-  it("accepts E11 activity keys without changing proof, pagination, acknowledgement or the 5 s cadence", async () => {
+  it("accepts E11 activity keys without changing the pick, pagination, acknowledgement or the 5 s cadence", async () => {
     const relay = await stubRelay();
     const baseFetch = relay.fetch;
     relay.fetch = async (url, init) => {
@@ -902,11 +998,11 @@ describe("DemoSession Retry-After deadlines", () => {
     const waits = [];
     const session = new DemoSession({ relay: RELAY, fetch: relay.fetch,
       sleep: ms => { waits.push(ms); return new Promise(resolve => setImmediate(resolve)); },
-      onChange: state => { if (state.pairing?.uri) relay.lastUri = state.pairing.uri; },
+      onChange: state => { if (state.pairing?.uri) Object.assign(relay, { lastUri: state.pairing.uri, lastCode: state.pairing.code }); },
     });
     live.add(session);
     const running = session.start();
-    await until(() => session.state.phase === "confirmed" && relay.acked >= 2, "paged proof and acks");
+    await until(() => session.state.phase === "confirmed" && relay.acked >= 2, "paged pick and acks");
     await until(() => waits.includes(POLL_MS), "demo cadence");
     assert.equal(relay.phoneMessages[0].inner.type, "confirmed");
     assert.ok(relay.calls.filter(call => call.method === "GET" && call.path.startsWith("/v1/messages")).every(call => !call.path.includes("poll_interval_s")));

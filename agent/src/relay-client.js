@@ -302,7 +302,7 @@ export function createRelayClient({
     listMembers: ({ retry: retrying = true, signal, deadline, onRetryAfter } = {}) => bodyOf(request("GET", "/v1/members", { attempts: retrying ? retry.maxAttempts : 1, signal, deadline, onRetryAfter })),
     getHubState: ({ attempts = 1, quiet, signal, deadline } = {}) => bodyOf(request("GET", "/v1/hub/state", { attempts, quiet, signal, deadline })),
     heartbeat: async ({ version, platform }, { signal, deadline } = {}) => {
-      const { body } = await request("POST", "/v1/agents/heartbeat", { body: json({ version, platform }), attempts: 1, quiet: true, signal, deadline });
+      const { body } = await request("POST", "/v1/agents/heartbeat", { body: json({ version, platform, client: "syncky-agent" }), attempts: 1, quiet: true, signal, deadline });
       return body ?? undefined;
     },
     deleteSelf: async () => {

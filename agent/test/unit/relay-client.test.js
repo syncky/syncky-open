@@ -127,7 +127,7 @@ describe("relay client request shapes", () => {
       method: "POST",
       path: "/v1/agents/heartbeat",
       auth: true,
-      body: { version: "0.1.0", platform: "linux" },
+      body: { version: "0.1.0", platform: "linux", client: "syncky-agent" },
       response: [204],
     },
     { name: "ack", call: (c) => c.ack(42), method: "POST", path: "/v1/acks", auth: true, body: { up_to_seq: 42 }, response: [200, { acked: 1, cursor: 42 }] },

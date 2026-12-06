@@ -20,7 +20,7 @@ const PHASES = {
   idle: "Not started",
   starting: "Registering with the relay…",
   pairing: "Waiting for an iPhone to scan the code",
-  joined: "iPhone joined. Pick the code shown below on the iPhone.",
+  joined: "iPhone joined. On the iPhone, pick the last group of the code below.",
   confirmed: "Paired: data shows below as the iPhone syncs",
   expired: "The pairing code expired",
   phone_left: "The iPhone left",

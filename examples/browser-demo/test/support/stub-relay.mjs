@@ -1,4 +1,4 @@
-import { b64u, generateKeys, openEnvelope, pairProof, randomBytes, sealEnvelope } from "../../src/protocol.mjs";
+import { generateKeys, openEnvelope, publicPairCode, sealEnvelope } from "../../src/protocol.mjs";
 
 export const RELAY = "https://relay.example";
 const HUB = "hub_AAAAAAAAAAAAAAAAAAAAAA";
@@ -6,20 +6,30 @@ const TOKEN = `sk_${HUB}_${"a".repeat(43)}`;
 const PHONE_TOKEN = `sk_${HUB}_${"p".repeat(43)}`;
 const json = (status, body, headers = {}) => new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
 
-// An in-memory relay with one scripted phone that joins on the first pairing check and proves the code it reads from the link.
-export async function stubRelay({ wrongProof = false, autoProof = true, demoEndsAt = new Date(Date.now() + 3_600_000).toISOString(), demoRemainingS = 3600, hubState = { state: "active", reason: "launch", expires_at: null, deleting_at: null }, failOn = {} } = {}) {
+// An in-memory relay with one scripted phone that joins on the second pairing check through the link on screen and picks the last group of the code on screen (pick: "right"), another choice ("wrong") or nothing ("none").
+export async function stubRelay({ pick = "right", pairLinks = true, demoEndsAt = new Date(Date.now() + 3_600_000).toISOString(), demoRemainingS = 3600, hubState = { state: "active", reason: "launch", expires_at: null, deleting_at: null }, failOn = {} } = {}) {
   const phoneKeys = await generateKeys();
-  const r = { calls: [], queue: [], seq: 0, acked: 0, agentPk: null, pairing: null, joined: false, agentGone: false, phoneMessages: [], phoneKeys, failNext: [], failOn, hubState };
+  const r = { calls: [], queue: [], seq: 0, acked: 0, agentPk: null, pairing: null, pairings: 0, joined: false, links: new Map(), agentGone: false, phoneMessages: [], phoneKeys, failNext: [], failOn, hubState };
   const push = (msg) => r.queue.push({ ...msg, seq: ++r.seq });
   const phoneSeal = (plaintext, kind = "data", extra = {}) => sealEnvelope({ hubId: HUB, from: "m_dev_1", sk: phoneKeys.sk, recipients: [{ member_id: "m_agent_1", pk: r.agentPk }], plaintext, kind, ...extra });
   r.phoneSends = async (inner, kind, extra) => push(await phoneSeal(JSON.stringify(inner), kind, extra));
-  r.join = async (secret) => {
+  r.join = async () => {
+    const hash = new URL(r.lastUri).hash.slice(1);
+    const params = new URLSearchParams(hash);
+    const short = /^v=3([\w-]{22})$/.exec(hash)?.[1];
+    if (short && !r.links.has(short)) throw new Error("the short link has no record on the relay");
+    const link = short ? r.links.get(short) : { pairing_id: params.get("p"), agent_public_key: params.get("k"), hub_id: params.get("h") };
+    if (!short && (params.get("v") !== "3" || params.has("t") || params.has("c"))) throw new Error("not a v3 pairing link");
+    if (link.pairing_id !== r.pairing.id || link.agent_public_key !== r.agentPk || link.hub_id !== HUB) throw new Error("the link does not lead to this pairing");
     r.joined = true;
-    push({ v: 1, kind: "system", msg_id: "0192f000-0000-7000-8000-000000000001", from: "relay", created_at: "2026-10-28T00:00:00Z", event: "member_joined", body: { member_id: "m_dev_1", role: "device", device_name: "iPhone", public_key: phoneKeys.pk } });
-    if (!autoProof) return;
-    const proof = wrongProof ? b64u(randomBytes(32)) : await pairProof(secret, r.agentPk, phoneKeys.pk);
-    await r.phoneSends({ v: 1, type: "pair_proof", proof }, "control");
+    push({ v: 1, kind: "system", msg_id: "0192f000-0000-7000-8000-000000000001", from: "relay", created_at: "2026-10-28T00:00:00Z", event: "member_joined", body: { member_id: "m_dev_1", role: "device", device_name: "iPhone", public_key: phoneKeys.pk, pairing_id: r.pairing.id } });
+    const { shown, choices } = await publicPairCode(HUB, link.pairing_id, link.agent_public_key);
+    const answer = r.lastCode.slice(-3);
+    if (r.lastCode !== `${shown} ${answer}` || !choices.includes(answer)) throw new Error("the code on screen is not one the phone offers");
+    r.choices = choices;
+    if (pick !== "none") await r.phonePicks(pick === "wrong" ? choices.find((c) => c !== answer) : answer);
   };
+  r.phonePicks = (choice) => r.phoneSends({ v: 1, type: "pair_pick", choice }, "control");
   r.fetch = async (url, init) => {
     const { pathname, search } = new URL(url);
     const body = init.body === undefined ? undefined : JSON.parse(init.body);
@@ -34,15 +44,16 @@ export async function stubRelay({ wrongProof = false, autoProof = true, demoEnds
         r.agentPk = body.public_key;
         return json(201, { hub_id: HUB, member_id: "m_agent_1", token: TOKEN, webhook_secret: "whsec_x", demo_ends_at: demoEndsAt, demo_remaining_s: demoRemainingS });
       case "POST /v1/pairings":
-        r.pairing = { id: `p_${"B".repeat(22)}`, token: `pt_${"C".repeat(43)}`, checks: 0 };
-        return json(201, { pairing_id: r.pairing.id, pairing_token: r.pairing.token, expires_at: "2026-10-28T00:10:00Z", hub_id: HUB });
+        if (body?.public !== true) return json(400, { error: "invalid_request", message: "x" });
+        r.pairing = { id: `p_${String.fromCharCode(66 + r.pairings++).repeat(22)}`, checks: 0 };
+        return json(201, { pairing_id: r.pairing.id, expires_at: new Date(Date.parse(demoEndsAt) - demoRemainingS * 1000 + 600_000).toISOString(), hub_id: HUB, public_join: true });
+      case "POST /v1/pair-links":
+        if (!pairLinks) throw new TypeError("blocked by CORS");
+        r.links.set(body.fingerprint, { pairing_id: body.pairing_id, agent_public_key: r.agentPk, hub_id: HUB });
+        return json(201, { expires_at: "2026-10-28T00:10:00Z" });
       case `GET /v1/pairings/${r.pairing?.id}`: {
         if (++r.pairing.checks === 1) return json(200, { pairing_id: r.pairing.id, status: "pending", expires_at: "x" });
-        if (!r.joined) {
-          const uri = new URL(r.lastUri), params = new URLSearchParams(uri.hash.slice(1) || uri.search.slice(1));
-          if (!params.get("c")) throw new Error("pairing URI lacks proof credential");
-          await r.join(params.get("c"));
-        }
+        if (!r.joined) await r.join();
         return json(200, { pairing_id: r.pairing.id, status: "completed", expires_at: "x", member_id: "m_dev_1", device_name: "iPhone", public_key: phoneKeys.pk });
       }
       case "GET /v1/members":
