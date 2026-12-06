@@ -9,7 +9,7 @@ With the [Syncky Health](https://apps.apple.com/app/id6827472070) iPhone app, yo
 
 ## What it contains
 
-- One stdio MCP server, `npx -y @syncky/agent@0.4.2 mcp`, with five tools: `syncky_status`, `syncky_inbox`, `syncky_skill` (read-only), and `syncky_send`, `syncky_ack`.
+- One stdio MCP server, `npx -y @syncky/agent@0.4.3 mcp`, with five tools: `syncky_status`, `syncky_inbox`, `syncky_skill` (read-only), and `syncky_send`, `syncky_ack`.
 - One skill, `syncky`, with setup, pairing and operating rules.
 
 ## Setup in Hermes
@@ -17,7 +17,7 @@ With the [Syncky Health](https://apps.apple.com/app/id6827472070) iPhone app, yo
 1. Install the plugin from this folder (Hermes v0.23.2 or newer), then start a new chat. Hermes pins a plugin to a full 40-character commit SHA. This command looks up this Syncky release's tag:
 
    ```sh
-   git ls-remote https://github.com/syncky/syncky-open 'refs/tags/v0.4.2' 'refs/tags/v0.4.2^{}'
+   git ls-remote https://github.com/syncky/syncky-open 'refs/tags/v0.4.3' 'refs/tags/v0.4.3^{}'
    ```
 
    Use the SHA from the line whose tag ends in `^{}`. If there is no such line, use the SHA from the exact release-tag line. If neither line appears, stop: that release is not available. Put that SHA in place of `<release commit sha>` below.
@@ -27,7 +27,7 @@ With the [Syncky Health](https://apps.apple.com/app/id6827472070) iPhone app, yo
    ```
 
    Use this folder path to install the Syncky plugin.
-2. In the interactive Hermes CLI, TUI or desktop app, type `/syncky:syncky Use Syncky and start onboarding with a QR code.` If Hermes does not list that command, send the same request without it. The plugin gives no slash command on messaging surfaces such as Telegram or in one-shot `hermes chat --query` runs. For those, copy the skill into Hermes's skills folder as the [Hermes guide](https://syncky.app/guides/hermes) shows and type `/syncky Use Syncky and start onboarding with a QR code.` Save the output of `npx -y @syncky/agent@0.4.2 skill`. New connection: follow [Pairing and receiving](skills/syncky/SKILL.md#pairing-and-receiving). Existing connection: use its saved home and receiver.
+2. In the interactive Hermes CLI, TUI or desktop app, type `/syncky:syncky Use Syncky and start onboarding with a QR code.` If Hermes does not list that command, send the same request without it. The plugin gives no slash command on messaging surfaces such as Telegram or in one-shot `hermes chat --query` runs. For those, copy the skill into Hermes's skills folder as the [Hermes guide](https://syncky.app/guides/hermes) shows and type `/syncky Use Syncky and start onboarding with a QR code.` Save the output of `npx -y @syncky/agent@0.4.3 skill`. New connection: follow [Pairing and receiving](skills/syncky/SKILL.md#pairing-and-receiving). Existing connection: use its saved home and receiver.
 
 The MCP server and the skill's commands use the agent home `~/.syncky-agent` of the user that runs them. If Hermes runs its terminal and its MCP servers with different home directories, as in some container setups, use the manual MCP setup with an explicit `SYNCKY_AGENT_HOME` from the [Hermes guide](https://syncky.app/guides/hermes) instead.
 
@@ -37,7 +37,7 @@ The MCP server and the skill's commands use the agent home `~/.syncky-agent` of 
 - **Health data reaches your model.** Health data you choose appears in tool results and command output, so the model provider your Hermes session uses sees it. Use a local model or one you trust with health data.
 - **Writes to Apple Health.** `syncky_send` delivers write commands. The skill instructs Hermes to send a write only when you ask for that entry or approve a standing rule. The iPhone checks write permissions and does not prompt for each entry: it applies a write only for types you allowed for writing, at its next sync, and records the requesting agent in the entry's metadata. You can remove written entries on the iPhone.
 - **Local files.** The agent home holds the agent's keys and received records. The receiver deletes records older than 30 days when it runs. Before pairing, the skill installs the same pinned package with npm under `~/.local/share/syncky-agent`; the startup service, scheduled job or background receiver runs that copy. A new startup service also writes a private launcher and a copy of all exported `SYNCKY_*` settings under `~/.config/syncky-agent/`. Default pairing can save a private QR PNG under the agent home. Pairing maintenance removes it on completion, replacement or expiry; an idle home or a cleanup failure can retain it longer.
-- **Shell commands.** The skill runs `npx -y @syncky/agent@0.4.2` commands, including `selftest`, `skill`, `init`, `pair`, `status`, `receive`, `inbox`, `send`, `ack`, `service` and `scheduler`. To install or remove the service, the skill runs the agent's `service` and `scheduler` commands, which run shell scripts bundled in the pinned package locally. Installation registers a service with the host and can enable lingering for your user account on systemd. Outside WSL, if a startup service cannot be set up or verified, the skill can add a one-minute job to a running Hermes or OpenClaw gateway. A new job stores a private script in that gateway’s folder and a copy of all exported `SYNCKY_*` settings under `~/.config/syncky-agent/`.
+- **Shell commands.** The skill runs `npx -y @syncky/agent@0.4.3` commands, including `selftest`, `skill`, `init`, `pair`, `status`, `receive`, `inbox`, `send`, `ack`, `service` and `scheduler`. To install or remove the service, the skill runs the agent's `service` and `scheduler` commands, which run shell scripts bundled in the pinned package locally. Installation registers a service with the host and can enable lingering for your user account on systemd. Outside WSL, if a startup service cannot be set up or verified, the skill can add a one-minute job to a running Hermes or OpenClaw gateway. A new job stores a private script in that gateway’s folder and a copy of all exported `SYNCKY_*` settings under `~/.config/syncky-agent/`.
 - **Background process.** Before showing you the pairing QR, the skill normally sets up or reuses a startup service. On WSL, or if neither a startup service nor a scheduled job can be set up or verified, it tries to start or reuse a background job. You can ask your agent to turn the service off or to receive only on request. On Windows it runs inside WSL.
 - **Daily version report.** By default, the receiver reports its agent version and operating-system family to Syncky Relay once a day. You can turn this off with `SYNCKY_HEARTBEAT=off`. The report contains no health values. The relay's reply may name the latest agent version. When it names a newer version, the skill tells you once per version. How you update depends on your installation; the skill never updates the agent without your OK. Turning off the daily report also disables this notice.
 

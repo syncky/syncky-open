@@ -100,6 +100,9 @@ function queryInt(name, value) {
   return text;
 }
 
+// The privacy policy dates the client-kind report from midnight 21 December 2026 Vienna time.
+export const CLIENT_KIND_REPORTING_FROM_MS = Date.UTC(2026, 11, 20, 23, 0, 0);
+
 const warnedInsecureHosts = new Set();
 export function createRelayClient({
   baseUrl,
@@ -302,7 +305,8 @@ export function createRelayClient({
     listMembers: ({ retry: retrying = true, signal, deadline, onRetryAfter } = {}) => bodyOf(request("GET", "/v1/members", { attempts: retrying ? retry.maxAttempts : 1, signal, deadline, onRetryAfter })),
     getHubState: ({ attempts = 1, quiet, signal, deadline } = {}) => bodyOf(request("GET", "/v1/hub/state", { attempts, quiet, signal, deadline })),
     heartbeat: async ({ version, platform }, { signal, deadline } = {}) => {
-      const { body } = await request("POST", "/v1/agents/heartbeat", { body: json({ version, platform, client: "syncky-agent" }), attempts: 1, quiet: true, signal, deadline });
+      const report = now() >= CLIENT_KIND_REPORTING_FROM_MS ? { version, platform, client: "syncky-agent" } : { version, platform };
+      const { body } = await request("POST", "/v1/agents/heartbeat", { body: json(report), attempts: 1, quiet: true, signal, deadline });
       return body ?? undefined;
     },
     deleteSelf: async () => {

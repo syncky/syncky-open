@@ -6,7 +6,7 @@ import { tempHome } from "../support/helpers.js";
 import { pollClock } from "../support/poll-clock.js";
 
 import { createLogger } from "../../src/log.js";
-import { createRelayClient, JSON_CONTENT_TYPE, MAX_PAGE_RESPONSE_BYTES, MAX_RESPONSE_BYTES, RelayError, RETRY_POLICY } from "../../src/relay-client.js";
+import { CLIENT_KIND_REPORTING_FROM_MS, createRelayClient, JSON_CONTENT_TYPE, MAX_PAGE_RESPONSE_BYTES, MAX_RESPONSE_BYTES, RelayError, RETRY_POLICY } from "../../src/relay-client.js";
 
 const BASE = "https://relay.test";
 const TOKEN = `sk_hub_${"A".repeat(22)}_${"B".repeat(40)}`;
@@ -121,15 +121,6 @@ describe("relay client request shapes", () => {
       body: undefined,
       response: [200, { messages: [] }],
     },
-    {
-      name: "heartbeat",
-      call: (c) => c.heartbeat({ version: "0.1.0", platform: "linux" }),
-      method: "POST",
-      path: "/v1/agents/heartbeat",
-      auth: true,
-      body: { version: "0.1.0", platform: "linux", client: "syncky-agent" },
-      response: [204],
-    },
     { name: "ack", call: (c) => c.ack(42), method: "POST", path: "/v1/acks", auth: true, body: { up_to_seq: 42 }, response: [200, { acked: 1, cursor: 42 }] },
   ];
 
@@ -151,6 +142,33 @@ describe("relay client request shapes", () => {
       assert.equal(new Headers(req.headers).has("X-Syncky-App-Version"), false);
     });
   }
+
+  describe("heartbeat client kind", () => {
+    const sentAt = async (time) => {
+      const { client, requests } = harness([jsonResponse(204)], { now: () => time });
+      await client.heartbeat({ version: "0.1.0", platform: "linux" });
+      assert.equal(requests.length, 1);
+      assert.equal(requests[0].method, "POST");
+      assert.equal(requests[0].url, `${BASE}/v1/agents/heartbeat`);
+      assert.equal(requests[0].headers.Authorization, `Bearer ${TOKEN}`);
+      return JSON.parse(requests[0].body);
+    };
+
+    it("sends no client field before the privacy policy's effective date", async () => {
+      assert.equal(CLIENT_KIND_REPORTING_FROM_MS, Date.parse("2026-12-21T00:00:00+01:00"));
+      for (const time of [Date.parse("2026-12-06T22:00:00Z"), CLIENT_KIND_REPORTING_FROM_MS - 1]) {
+        const body = await sentAt(time);
+        assert.deepEqual(body, { version: "0.1.0", platform: "linux" });
+        assert.equal(Object.hasOwn(body, "client"), false);
+      }
+    });
+
+    it("reports the client kind from midnight 21 December 2026 Vienna time on", async () => {
+      for (const time of [CLIENT_KIND_REPORTING_FROM_MS, Date.parse("2027-03-01T12:00:00Z")]) {
+        assert.deepEqual(await sentAt(time), { version: "0.1.0", platform: "linux", client: "syncky-agent" });
+      }
+    });
+  });
 
   it("returns parsed bodies and null for 204", async () => {
     const { client } = harness([jsonResponse(200, { members: [{ member_id: "m_agent_1" }] }), jsonResponse(204)]);
