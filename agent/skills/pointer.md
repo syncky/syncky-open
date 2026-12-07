@@ -8,15 +8,15 @@ license: Apache-2.0
 
 Syncky connects your chosen Apple Health data to an agent on your computer or server with end-to-end encryption. Writes apply only for types allowed on your iPhone.
 
-Run the pinned npm agent: `npx -y @syncky/agent@0.4.3`; requires Node.js ≥22.15 and npm and may download the package. In a carried package, use the absolute adjacent launcher as `SYNCKY_RUNNER`, including spaces.
+Run the pinned npm agent: `npx -y @syncky/agent@0.5.0`; requires Node.js ≥22.15 and npm and may download the package. In a carried package, use the absolute adjacent launcher as `SYNCKY_RUNNER`, including spaces.
 
 The output of `syncky-agent skill` or `syncky_skill` is authoritative for the installed agent's formats, limits and replies. It is the document bundled in the installed package; a signed skill update replaces it only if the operator enables signed skill updates (off by default). The saved skill's Pairing and receiving recipe is the setup sequence.
 
-Save the skill (`npx -y @syncky/agent@0.4.3 skill`). New connection: follow [Pairing and receiving](https://github.com/syncky/syncky-open/blob/main/agent/skills/syncky/SKILL.md#pairing-and-receiving). Existing connection: use its saved home and receiver. For a carried package, save the output of `"$SYNCKY_RUNNER" skill` instead. Save it with the same runner/home and refresh it after a package update or, with updates on, an accepted signed skill update.
+Save the skill (`npx -y @syncky/agent@0.5.0 skill`). New connection: follow [Pairing and receiving](https://github.com/syncky/syncky-open/blob/main/agent/skills/syncky/SKILL.md#pairing-and-receiving). Existing connection: use its saved home and receiver. For a carried package, save the output of `"$SYNCKY_RUNNER" skill` instead. Save it with the same runner/home and refresh it after a package update or, with updates on, an accepted signed skill update.
 
 Read the local rules before the first send, pairing confirmation, service install or deletion, and before ACK or saving reports. If rules cannot be read, stop before these actions; inline safety still applies.
 
-Local MCP uses `npx -y @syncky/agent@0.4.3 mcp` on the same home. Read-only configurations disable `syncky_send` and `syncky_ack`.
+Local MCP uses `npx -y @syncky/agent@0.5.0 mcp` on the same home. Read-only configurations disable `syncky_send` and `syncky_ack`.
 
 ## Safety
 

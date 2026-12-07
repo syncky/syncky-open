@@ -29,6 +29,7 @@ export { commandNames } from './cli-commands.js';
 
 export const EXIT = Object.freeze({ ok: 0, usage: 1, relay: 2, invalidToken: 3, local: 4 });
 export class UsageError extends Error { constructor(message) { super(message); this.name = 'UsageError'; this.code = 'invalid_arguments'; } }
+const LEGACY_PAIRING_REMINDER = 'Legacy v1/v2 pairing formats are deprecated. For new pairings, use `pair` with Syncky 0.3.0 or newer on the iPhone and a relay that supports public pairing links.';
 const internalCommands = { 'pair-waiter': { max: 1 } };
 const PAIR_WAITER_GRACE_MS = 60000;
 const PAIR_WAITER_COLLECTION_MS = 30 * 60_000;
@@ -352,7 +353,9 @@ export async function main(argv, { env = process.env, stdout = process.stdout, s
       return 0;
     }
     if (command === 'selftest') { const result = await runSelftest({ dir: protocolDir(env) }); json(result); return result.ok ? 0 : 4; }
-    const makeRuntime = () => createRuntime({ home, flags, env, fetch, WebSocket, now, sleep, random, logger, outboxMaxAttempts: command === 'pair-waiter' ? Infinity : undefined, createPoller, timers, onRecord: command === 'receive' && flags['emit-records'] ? json : undefined });
+    const makeRuntime = () => createRuntime({ home, flags, env, fetch, WebSocket, now, sleep, random, logger, outboxMaxAttempts: command === 'pair-waiter' ? Infinity : undefined, createPoller, timers,
+      onRecord: command === 'receive' && flags['emit-records'] ? json : undefined,
+      onServiceNotice: command === 'receive' ? message => stderr.write(message + '\n') : undefined });
     if (command === 'mcp') {
       await runMcp({ input: stdin, write: print, version: AGENT_VERSION, logger, handlers: {
         syncky_status: () => { const current = makeRuntime(); return retryHomeLock(() => current.status()); },
@@ -457,6 +460,7 @@ export async function main(argv, { env = process.env, stdout = process.stdout, s
       ...(flags.read !== undefined && { read: flags.read.split(',') }), ...(flags.write !== undefined && { write: flags.write.split(',') }) }) : await retryHomeLock(() => pairing.currentPairing({ includeCompleted: true }));
     if (!started) throw new LocalStateError('pairing_expired','no pending pairing');
     if (command === 'pair') {
+      if (flags.v1 || flags.v2) stderr.write(LEGACY_PAIRING_REMINDER + '\n');
       if (flags['no-qr-png']) delete started.qr_png;
       const pngRequested = typeof flags['qr-png'] === 'string';
       const media = started.version === 3 && !flags['no-qr-png'] && !pngRequested && hostMediaDirective(env, { fs })

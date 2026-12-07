@@ -1,5 +1,5 @@
 import { maintainResponseWaits, responseWaitView } from "./response-waits.js";
-import { LocalStateError, loadConfig, skillUpdatesEnabled } from './config.js';
+import { LocalStateError, loadConfig, PRODUCTION_RELAY_URL, relayOrigin, skillUpdatesEnabled } from './config.js';
 import { loadSecrets } from './secrets.js';
 import { readHomeState, detectLegacyFiles, cipherEntries } from './home-state.js';
 import { createInbox } from './inbox.js';
@@ -13,6 +13,7 @@ import { createSkillUpdater, isNewerVersion } from './skill-update.js';
 import { createRelayClient } from './relay-client.js';
 import { createRelaySocket } from './relay-socket.js';
 import { createHubObserver } from './hub-state.js';
+import { activeServiceNotice, claimServiceNotice } from './service-notices.js';
 import { retryHomeLock, retryHomeLockSync } from './thin-lock.js';
 import metadata from '../package.json' with { type: 'json' };
 import { maintainPairingAccess, pairingAccessView } from './pairing-access.js';
@@ -22,6 +23,12 @@ import { deviceName } from './encoding.js';
 export const AGENT_VERSION = metadata.version;
 export const INBOX_MAX_BYTES = 1048576;
 export const INBOX_MAX_LIMIT = 1000;
+
+function serviceNoticeMessage(id, relayUrl) {
+  return relayUrl && relayOrigin(relayUrl) === relayOrigin(PRODUCTION_RELAY_URL)
+    ? `Syncky has published a service notice (${id}). Ask the owner to open Syncky on their iPhone to read it. This pointer contains no notice text and does not mean the owner has read or accepted the notice.`
+    : `Your relay reports a service notice (${id}) for the phone app. Ask the owner to open the app on their iPhone.`;
+}
 
 async function localSchemas(updater) {
   return Object.values((await retryHomeLock(() => updater.read())).document.schemas).map(text => JSON.parse(text));
@@ -58,7 +65,7 @@ export function readInbox(home, { member, type, after_seq = -1, since, until, li
     has_more: records.length > page.length || scanned.has_more };
 }
 
-export function localStatus(home, updater, at = Date.now(), { heartbeat = 'on' } = {}) {
+export function localStatus(home, updater, at = Date.now(), { heartbeat = 'on', relayUrl } = {}) {
   const state = readHomeState(home), entries = cipherEntries(home, 'outbox'), transport = state.transport;
   maintainPairingAccess(state, at);
   maintainResponseWaits(state, at);
@@ -72,10 +79,12 @@ export function localStatus(home, updater, at = Date.now(), { heartbeat = 'on' }
     ...(m.scope_release && { scope_release: scopeReleaseView(m, entries) }),
     ...(Object.hasOwn(state.pairings, m.pairing_id) && state.pairings[m.pairing_id]?.requested_scope && { pairing_access: pairingAccessView(state.pairings[m.pairing_id]) }) }));
   const responseWaits = transport.response_waits === undefined ? {} : { response_waits: Object.values(transport.response_waits).map(w => responseWaitView(w, at)) };
+  const notice = activeServiceNotice(home);
   return { ...state.identity, members, transport: { ...Object.fromEntries(['cursor','acked_seq','pending_ack','last_poll_at','last_ack_at','next_poll_at','poll_interval_s','poll_retry_at','ack_retry_at','heartbeat_day','hub_revoked','hub_deleted','hub_state','hub_state_error','fast_poll','poll_retry_after_until'].filter(k => transport[k] !== undefined).map(k => [k, transport[k]])), ...responseWaits, send_lanes: sendLanes },
     operator_notice: transport.hub_revoked ? 'Relay identity refused; tell the owner and retain local history.' :
       transport.hub_state?.state === 'unpaid' ? 'Choose a relay plan on the phone before sending data.' :
       transport.hub_state?.state === 'suspended' ? 'Relay data is paused; review the plan and retention deadline on the phone.' : null,
+    ...(notice && { service_notice: { ...notice, message: serviceNoticeMessage(notice.id, relayUrl) } }),
     held: cipherEntries(home, 'held').length,
     outbox: Object.fromEntries(['pending','sent','failed'].map(s => [s, entries.filter(e => e.state === s).length])),
     sends: entries.filter((e, i) => e.state === 'pending' || i >= entries.length - 100).map(sendReceipt),
@@ -89,7 +98,7 @@ function agentUpdate(updater, heartbeat) {
   return latest && isNewerVersion(latest, AGENT_VERSION) ? { update: { available: latest } } : {};
 }
 
-export function createRuntime({ home, flags = {}, env = process.env, fetch, WebSocket, sleep, random, now = () => new Date(), logger, onRecord, outboxMaxAttempts, createPoller = createThinPoller, timers = globalThis } = {}) {
+export function createRuntime({ home, flags = {}, env = process.env, fetch, WebSocket, sleep, random, now = () => new Date(), logger, onRecord, onServiceNotice, outboxMaxAttempts, createPoller = createThinPoller, timers = globalThis } = {}) {
   const state = retryHomeLockSync(() => readHomeState(home)), secrets = loadSecrets(home);
   if (state.identity.public_key !== secrets.public_key) throw new LocalStateError('key_mismatch', 'home identity and secrets disagree');
   const config = loadConfig(home, { initialized: true, env, flags: { relay_url: flags.relay, url_scheme: flags['url-scheme'], poll_interval_s: flags['poll-interval'] } });
@@ -135,13 +144,20 @@ export function createRuntime({ home, flags = {}, env = process.env, fetch, WebS
       throw err;
     } finally { checking = false; }
   }
-  const poller = createPoller({ home, transport, self, relay, now, intervalS: config.poll_interval_s, sleep, onRecord, watchPairing, pairingSocket, timers, observeHubState: createHubObserver({ home, relay, now }),
+  const observeHubState = createHubObserver({ home, relay, now });
+  const poller = createPoller({ home, transport, self, relay, now, intervalS: config.poll_interval_s, sleep, onRecord, watchPairing, pairingSocket, timers,
+    observeHubState: onServiceNotice ? async context => {
+      await observeHubState(context);
+      if (context.signal?.aborted) return;
+      const id = await retryHomeLock(() => claimServiceNotice(home));
+      if (id !== undefined) onServiceNotice(serviceNoticeMessage(id, config.relay_url));
+    } : observeHubState,
     heartbeat: config.heartbeat === 'off' ? undefined : async ({ signal }) => {
       const reply = await relay.heartbeat({ version: AGENT_VERSION, platform: ['darwin','linux','win32'].includes(process.platform) ? process.platform : 'other' }, { signal, attempts: 1 });
       await retryHomeLock(() => updater.observeHeartbeat(reply));
     }, outbox: { flush: options => Promise.all([outbox.flush(options), updater.tick(options)]) } });
-  return { home, self, relay, config, updater, transport, inbound, outbox, poller, pairingSocket,
-    status: () => localStatus(home, updater, now().getTime(), { heartbeat: config.heartbeat }),
+  const status = () => localStatus(home, updater, now().getTime(), { heartbeat: config.heartbeat, relayUrl: config.relay_url });
+  return { home, self, relay, config, updater, transport, inbound, outbox, poller, pairingSocket, status,
     inbox: args => readInbox(home, args),
     skill: args => readSkill(updater, args),
     async send({ type, inner, innerText = JSON.stringify(inner), to, validate = false }) {

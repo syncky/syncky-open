@@ -2,7 +2,7 @@
   "mcpServers": {
     "syncky": {
       "command": "npx",
-      "args": ["-y", "@syncky/agent@0.4.3", "mcp"]
+      "args": ["-y", "@syncky/agent@0.5.0", "mcp"]
     }
   }
 }

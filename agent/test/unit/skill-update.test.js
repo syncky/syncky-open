@@ -124,6 +124,20 @@ test('a home holding the installed signed 0.2.4 skill (v17) serves this package 
   assert.equal(upgraded.read().document.skill, initial.skill);
 });
 
+test('anInstalledOlderSkillIsReplacedByTheNewVersion', async t => {
+  const f = signedFixture(t), previousVersion = 22;
+  const previousBootstrap = encode({ payload: encode(f.doc(previousVersion - 1)).toString('base64'), signature: '' });
+  const olderPackage = await packageUpdater(f.home, previousBootstrap);
+  const installed = olderPackage({ ...f, fetch: async () => new Response(f.feed(previousVersion)) });
+  installed.observeHeartbeat(hint(previousVersion));
+  assert.equal((await installed.tick()).state, 'applied');
+  assert.equal(installed.read().document.skill_version, previousVersion);
+  const upgraded = createSkillUpdater({ ...f, fetch: () => assert.fail('upgrading the bundled skill required a download') });
+  const { skill_version, skill } = await readSkill(upgraded);
+  assert.ok(skill_version > previousVersion);
+  assert.match(skill, /If status or receive shows `service_notice`, tell the owner once per notice id/);
+});
+
 test('a package bootstrap v3 supersedes installed signed v2 without blocking transport', async t => {
   const f = signedFixture(t), { home, transport } = setup(t);
   f.home = home;

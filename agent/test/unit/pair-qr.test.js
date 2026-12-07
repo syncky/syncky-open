@@ -577,7 +577,7 @@ test('image cleanup errors never fail pairing and the next sweep retries', async
   const f = fixture(t), first = await f.cli(['pair', '--v2', '--qr-png', '--json']); assert.equal(first.code, 0);
   const path = JSON.parse(first.stdout).qr_png, unlink = fs.unlinkSync;
   const failure = t.mock.method(fs, 'unlinkSync', file => { if (file === path) throw Object.assign(Error('denied'), { code: 'EACCES' }); return unlink(file); });
-  const result = await f.cli(['pair', '--v2', '--json']); assert.equal(result.code, 0); assert.equal(result.stderr, ''); assert.equal(fs.existsSync(path), true);
+  const result = await f.cli(['pair', '--v2', '--json']); assert.equal(result.code, 0); assert.deepEqual(result.stderr.split('\n').filter(line => line && !line.startsWith('Legacy v1/v2 pairing formats are deprecated.')), []); assert.equal(fs.existsSync(path), true);
   failure.mock.restore();
   assert.equal((await f.cli(['pair', '--show-qr', '--json'])).code, 0); assert.equal(fs.existsSync(path), false);
   assert.doesNotThrow(() => cleanupPairingQr(f.home, null, { fs: { ...fs, readdirSync: () => { throw Error('denied'); } } }));

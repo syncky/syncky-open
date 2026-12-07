@@ -24,7 +24,7 @@ const limits = { hosted_defaults: { pairing_link_ttl_s: 600, unjoined_hub_ttl_s:
   max_pairing_scope_blob_base64url_chars: 16000, max_pairing_request_body_bytes: 16384,
   max_control_envelope_bytes: 4096, max_access_envelope_bytes: 131072 };
 function assertOwnerBlock(stdout, uri, code, expiry, noQr = false) {
-  const [instruction, separator, ...lines] = stdout.split('\n');
+  const [instruction, , separator, ...lines] = stdout.split('\n');
   for (const rule of [/single-use.*owner/i, /expir(?:e|es|y)/i,
     /\b(?:never|do not)\b[^.]*\b(?:substitute|include)\b[^.]*\bpaths\b/i]) {
     assert.ok(rule.test(instruction), 'missing relay instruction');
@@ -119,7 +119,7 @@ test('the v3 block has the four items in order and contains no t=, no c=, no pai
   const qrLines = renderTerminalQr(doc.uri).slice(0, -1).split('\n');
   const sizeLine = `The QR block is ${qrLines.length} lines of ${[...qrLines[0]].length} characters; paste it unchanged.`;
   const png = imagePath(home, doc);
-  const block = [instruction, '', sizeLine, '```text\n' + renderTerminalQr(doc.uri) + '```', '',
+  const block = [instruction, 'If the Syncky app is older than 0.3.0, update it from the App Store first.', '', sizeLine, '```text\n' + renderTerminalQr(doc.uri) + '```', '',
     'Pairing link (open on the iPhone with Syncky Health):', doc.uri,
     'Pairing code (for the owner: show it in this chat, they pick it on the iPhone): ' + code, 'Link expires: ' + ownerExpiry(doc.expires_at), '', limitsNotice + 'QR PNG: ' + png + '\n'].join('\n');
   assert.ok(result.stdout === block, 'v3 owner block changed');
@@ -185,6 +185,13 @@ test('short pairing output describes the fingerprint and what the app does with 
   const json = JSON.parse(pairOutput(started, { json: true }));
   assert.equal(json.link_form, 'short');
   assert.ok(json.uri === uri, 'JSON link differs');
+});
+
+test('pairTellsHowToUpdateAnOlderApp', () => {
+  const started = { uri: buildShortPairUri('syncky.app', 'A'.repeat(22)), link_form: 'short', version: 3, expires_at: '2026-12-01T00:00:00Z' };
+  const instruction = 'If the Syncky app is older than 0.3.0, update it from the App Store first.';
+  assert.ok(pairOutput(started, { noQr: true }).split('\n').includes(instruction));
+  assert.ok(!pairOutput(started, { json: true, noQr: true }).includes(instruction));
 });
 
 test('both v3 link forms put the phone step and receiving notice after the expiry in the reply instructions', () => {
@@ -395,7 +402,7 @@ test('a home path with whitespace prints no MEDIA or QR PNG line and keeps the t
   }
 });
 
-test('every pair presentation labels hosted defaults without inventing a new registration deadline', async t => {
+test('oldPairFlagsStillPairAndRemind', async t => {
   const tmp = tempHome(), home = tmp.home;
   fs.mkdirSync(home, { mode: 0o700 });
   createHomeState(home, identity);
@@ -417,7 +424,8 @@ test('every pair presentation labels hosted defaults without inventing a new reg
     for (const secret of [keys.agent.sk, token, webhookSecret]) {
       assert.ok(!(result.stdout + result.stderr).includes(secret), 'pair exposed a private home credential');
     }
-    if (wait) assert.equal(JSON.parse(result.stderr).error, 'timeout');
+    assert.ok(result.stderr.split('\n').includes('Legacy v1/v2 pairing formats are deprecated. For new pairings, use `pair` with Syncky 0.3.0 or newer on the iPhone and a relay that supports public pairing links.'));
+    if (wait) assert.equal(JSON.parse(result.stderr.trim().split('\n').at(-1)).error, 'timeout');
     const pairing = readPairingFile(home), parsed = parsePairUri(pairing.uri);
     assert.equal(parsed.ok, true);
     if (json) {
@@ -456,7 +464,7 @@ test('every pair presentation labels hosted defaults without inventing a new reg
   assert.equal(lines[1].status, 'completed');
   assert.equal(lines[1].member.state, 'joined');
   assert.equal(lines[1].member.fingerprint.split(' ').join('').length, 16);
-  assert.equal(completed.stderr, '');
+  assert.match(completed.stderr, /^Legacy v1\/v2 pairing formats are deprecated\./);
 });
 
 test('pair output follows flag > environment > saved config, leaving config intact and QR/print/JSON identical', async t => {

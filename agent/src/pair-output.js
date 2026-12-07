@@ -38,7 +38,8 @@ export function pairOutput(started, { json = false, noQr = false, noQrPng = fals
     + 'The QR and link are single-use and stop working at that expiry. Showing the pairing details in this chat is expected. '
     + 'Do not write them to files or commits, or substitute image or file paths. Do not ask the owner to run pair.';
   const qrText = noQr ? '' : renderTerminalQr(started.uri), size = noQr ? null : qrBlockSize(qrText);
-  return instruction + '\n\n'
+  return instruction + '\n'
+    + 'If the Syncky app is older than 0.3.0, update it from the App Store first.\n\n'
     + (showMedia ? 'The one exception to file paths: copy this MEDIA line unchanged as the first line of your reply, in plain text with no code block or backticks, so the chat shows the QR image. If your host sends images with a tool instead, send this file with it first. Do not make a QR image yourself.\nMEDIA:' + png + '\n' : '')
     + (noQr || !publicPairing ? '' : showMedia
       ? `Text QR fallback: if the image cannot be sent, the owner says it did not arrive, or they ask for the QR as text, paste it unchanged. It is ${size.lines} lines of ${size.width} characters.\n`

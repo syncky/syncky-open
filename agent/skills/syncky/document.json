@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "skill_version": 22,
+  "skill_version": 23,
   "protocol": {
     "protocol_version": 1,
     "message_table_schema": 1

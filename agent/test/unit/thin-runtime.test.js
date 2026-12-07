@@ -441,7 +441,129 @@ test('thin command surface and send input-path flag are unambiguous', () => {
   assert.equal(parseArgs(['send','--type','future','--json','-']).flags.json, '-');
 });
 
-for (const emit of [false, true]) test(`CLI receive --once ${emit ? '--emit-records emits JSONL' : 'keeps stdout quiet'} while retaining records`, async t => {
+const termsNotice = { id: 'terms-example', kind: 'terms' };
+const officialNoticeMessage = "Syncky has published a service notice (terms-example). Ask the owner to open Syncky on their iPhone to read it. This pointer contains no notice text and does not mean the owner has read or accepted the notice.";
+const customNoticeMessage = 'Your relay reports a service notice (terms-example) for the phone app. Ask the owner to open the app on their iPhone.';
+
+function noticeFixture(t, relay = 'https://relay.syncky.app') {
+  const { home } = homeFixture(t);
+  saveConfig(home, { relay_url: relay, name: 'Test', heartbeat: 'off', fast_path: 'off' });
+  let at = now().getTime(), notice = termsNotice, offline = false, checks = 0;
+  const run = (args, input = '') => runCli(['--home', home, ...args], { now: () => new Date(at), stdin: Readable.from([input]),
+    fetch: async url => {
+      const { pathname, origin } = new URL(url);
+      assert.equal(origin, relay);
+      if (pathname === '/v1/hub/state') {
+        checks++;
+        if (offline) throw Error('offline fixture');
+        return Response.json({ state: 'active', service_notice: notice });
+      }
+      assert.equal(pathname, '/v1/messages');
+      return Response.json({ messages: [] });
+    } });
+  return { home, run, nextCheck(value, disconnected = false) { at += 300000; notice = value; offline = disconnected; },
+    get checks() { return checks; }, timestamp: () => new Date(at).toISOString() };
+}
+
+test('statusShowsAnActiveServiceNotice', async t => {
+  const f = noticeFixture(t), first = f.timestamp();
+  assert.equal((await f.run(['receive', '--once'])).code, 0);
+  const checks = f.checks;
+  const status = await f.run(['status']);
+  assert.equal(status.code, 0);
+  const expected = { ...termsNotice, first_seen_at: first, last_seen_at: first, message: officialNoticeMessage };
+  assert.deepEqual(JSON.parse(status.stdout).service_notice, expected);
+  const input = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'syncky_status', arguments: {} } }) + '\n';
+  const mcp = await f.run(['mcp'], input);
+  assert.deepEqual(JSON.parse(mcp.stdout).result.structuredContent.service_notice, expected);
+  assert.equal(f.checks, checks, 'status must not call the relay');
+  f.nextCheck(termsNotice);
+  await f.run(['receive', '--once']);
+  const again = JSON.parse((await f.run(['status'])).stdout).service_notice;
+  assert.deepEqual(again, { ...expected, last_seen_at: f.timestamp() });
+  f.nextCheck(undefined, true);
+  await f.run(['receive', '--once']);
+  assert.deepEqual(JSON.parse((await f.run(['status'])).stdout).service_notice, again);
+});
+
+test('receiveSaysANoticeOnceEvenWhenAWaiterPolledFirst', async t => {
+  const f = pendingReceiver(t, { complete: true, serviceNotice: termsNotice }), steps = stepSleep(), controller = new AbortController();
+  await f.pairing.startPairing({ v2: true });
+  const waiter = runCli(['--home', f.home, 'pair-waiter', f.pending.pairing_id], { ...f.runtimeOptions, signal: controller.signal, sleep: steps.sleep });
+  try { await Promise.race([steps.next(), waiter.then(() => assert.fail('the waiter stopped before polling'))]); }
+  finally { controller.abort(); }
+  const waited = await waiter;
+  assert.equal(waited.code, 0);
+  assert.ok(!waited.stderr.includes(customNoticeMessage));
+  const status = JSON.parse((await runCli(['--home', f.home, 'status'], f.runtimeOptions)).stdout);
+  assert.equal(status.service_notice?.id, termsNotice.id);
+  for (const shouldAnnounce of [true, false]) {
+    const receive = await runCli(['--home', f.home, 'receive', '--once'], f.runtimeOptions);
+    assert.equal(receive.code, 0);
+    assert.equal(receive.stdout, '');
+    assert.equal(receive.stderr.split('\n').filter(line => line === customNoticeMessage).length, Number(shouldAnnounce));
+  }
+});
+
+test('aClearedAndRepeatedNoticeIsNotSaidAgain', async t => {
+  const f = noticeFixture(t), receive = () => f.run(['receive', '--once']);
+  const first = await receive();
+  assert.ok(first.stderr.split('\n').includes(officialNoticeMessage));
+  assert.equal(fs.statSync(join(f.home, 'service-notices.json')).mode & 0o777, 0o600);
+  f.nextCheck(undefined);
+  await receive();
+  assert.equal(JSON.parse((await f.run(['status'])).stdout).service_notice, undefined);
+  f.nextCheck(termsNotice);
+  const repeated = await receive();
+  assert.equal(repeated.code, 0);
+  assert.ok(!repeated.stderr.includes(officialNoticeMessage));
+  assert.equal(JSON.parse((await f.run(['status'])).stdout).service_notice.first_seen_at, f.timestamp());
+});
+
+test('aMalformedNoticeIsIgnored', async t => {
+  const f = noticeFixture(t);
+  for (const invalid of [{ id: 'bad\nline', kind: 'terms' }, { id: 'x'.repeat(65), kind: 'terms' }, { id: 'valid', kind: 'service' }]) {
+    f.nextCheck(invalid);
+    const receive = await f.run(['receive', '--once']);
+    assert.equal(receive.code, 0);
+    assert.doesNotMatch(receive.stderr, /service notice/);
+    assert.equal(JSON.parse((await f.run(['status'])).stdout).service_notice, undefined);
+  }
+  assert.equal(fs.existsSync(join(f.home, 'service-notices.json')), false);
+});
+
+test('aCustomRelayGetsNeutralWording', async t => {
+  const f = noticeFixture(t, 'https://relay.syncky.app.example');
+  const receive = await f.run(['receive', '--once']);
+  assert.ok(receive.stderr.split('\n').includes(customNoticeMessage));
+  assert.equal(JSON.parse((await f.run(['status'])).stdout).service_notice.message, customNoticeMessage);
+});
+
+test('anAgentPairedWithAnOldLinkKeepsWorking', async t => {
+  for (const version of [1, 2]) {
+    const { home, transport } = homeFixture(t), id = keys.dev1.member_id;
+    updateHomeState(home, state => {
+      Object.assign(state.members[id], { pairing_id: pairingId, confirmation_method: version === 1 ? 'fingerprint' : 'proof', agent_info_version: '0.4.3' });
+      state.pairings[pairingId] = { pairing_id: pairingId, version, member_id: id, public_key: keys.dev1.pk,
+        status: 'completed', expires_at: now().toISOString() };
+    });
+    const message = await delivery(transport, 1), acks = [];
+    const receive = await cli(home, ['receive', '--once'], '', async (url, options) => {
+      const path = new URL(url).pathname;
+      if (path === '/v1/hub/state') return Response.json({ state: 'active', service_notice: termsNotice });
+      if (path === '/v1/messages') return options.method === 'POST'
+        ? Response.json({ seq: 2 }) : Response.json({ messages: [message], next_after: 1 });
+      if (path === '/v1/acks') { acks.push(JSON.parse(options.body).up_to_seq); return new Response(null, { status: 204 }); }
+      assert.fail('an existing pairing required a new relay operation');
+    }, { SYNCKY_HEARTBEAT: 'off' });
+    assert.equal(receive.code, 0);
+    assert.deepEqual(acks, [1]);
+    assert.equal(createInbox(home).read()[0]?.msg_id, message.msg_id);
+    assert.equal(readHomeState(home).members[id].state, 'confirmed');
+  }
+});
+
+for (const emit of [false, true]) test(emit ? 'emitRecordsOutputIsUnchanged' : 'a service notice leaves the default receive stdout empty', async t => {
   const { home, transport } = homeFixture(t), inner = { type: 'future', extra: 'PRIVATE_RECORD_CANARY' };
   const message = await delivery(transport, 1, inner), requests = [];
   const record = { seq: 1, msg_id: message.msg_id, public_key: keys.dev1.pk, from: keys.dev1.member_id,
@@ -456,13 +578,14 @@ for (const emit of [false, true]) test(`CLI receive --once ${emit ? '--emit-reco
       return new Response(null, { status: 204 });
     }
     if (path === '/v1/heartbeat' && options.method === 'POST') return new Response(null, { status: 204 });
-    if (path === '/v1/hub/state' && options.method === 'GET') return Response.json({ state: 'active' });
+    if (path === '/v1/hub/state' && options.method === 'GET') return Response.json({ state: 'active', service_notice: termsNotice });
     assert.fail('unexpected relay request');
   });
   assert.equal(result.code, 0, result.stderr);
   assert.equal(result.stdout, emit ? JSON.stringify(stored) + '\n' : '');
   assert.doesNotMatch(result.stderr, /PRIVATE_RECORD_CANARY/);
-  const cycle = result.stderr.trim().split('\n').map(line => JSON.parse(line)).find(line => line.event === 'receive_cycle');
+  assert.ok(result.stderr.split('\n').includes(customNoticeMessage));
+  const cycle = result.stderr.trim().split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line)).find(line => line.event === 'receive_cycle');
   assert.equal(cycle.fetched, 1); assert.equal(cycle.acked_up_to, 1);
   assert.deepEqual(cycle.limits, { poll_floor_s: 300 });
   assert.equal(requests.filter(([path, method]) => path === '/v1/messages' && method === 'GET').length, 1);
@@ -846,9 +969,12 @@ function pendingReceiver(t, options = {}) {
     if (path === `/v1/pairings/${f.pending.pairing_id}`) {
       checks.push(f.clock.now());
       if (options.refused?.()) return Response.json({ error: 'rate_limited' }, { status: 429, headers: { 'Retry-After': '90' } });
-      return Response.json({ status: 'pending' });
+      return Response.json(options.complete ? { status: 'completed', member_id: keys.dev1.member_id, public_key: keys.dev1.pk, completed_at: f.now().toISOString() } : { status: 'pending' });
     }
-    if (path === '/v1/hub/state') return Response.json({ state: 'active' });
+    if (path === '/v1/members' && options.complete) {
+      return Response.json({ members: [{ member_id: keys.dev1.member_id, role: 'device', public_key: keys.dev1.pk }] });
+    }
+    if (path === '/v1/hub/state') return Response.json({ state: 'active', service_notice: options.serviceNotice });
     if (path === '/v1/messages') { polls.push(f.clock.now()); return Response.json({ messages: [] }); }
     assert.fail('unexpected relay request');
   };

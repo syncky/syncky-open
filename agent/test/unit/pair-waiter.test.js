@@ -996,7 +996,7 @@ test('real CLI leaves a detached waiter that confirms the phone and exits with a
   t.after(() => { parent.kill(); if (waiterPid) { try { process.kill(waiterPid); } catch {} } });
   const code = await new Promise((resolve, reject) => { parent.once('error', reject); parent.once('close', resolve); });
   assert.equal(code, 0);
-  assert.ok(stderr.trim().split('\n').every(s => JSON.parse(s).event === 'relay_request'));
+  assert.ok(stderr.trim().split('\n').filter(s => !s.startsWith('Legacy v1/v2 pairing formats are deprecated.')).every(s => JSON.parse(s).event === 'relay_request'));
   const started = JSON.parse(stdout), credentials = readPairingFile(f.home), logPath = join(f.home, 'pair-waiter.log');
   await waitFor(() => {
     const entry = fs.readFileSync(logPath, 'utf8').trim().split('\n').filter(Boolean).map(s => JSON.parse(s)).find(e => e.event === 'pair_waiter_started');

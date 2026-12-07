@@ -3,7 +3,7 @@
   "name": "io.github.syncky/syncky-health",
   "title": "Syncky Health",
   "description": "Syncky Health: two-way Apple Health MCP for self-hosted agents, end-to-end encrypted, no account",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "repository": {
     "url": "https://github.com/syncky/syncky-open",
     "source": "github"
@@ -14,7 +14,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@syncky/agent",
-      "version": "0.4.3",
+      "version": "0.5.0",
       "runtimeHint": "npx",
       "packageArguments": [
         {
@@ -28,7 +28,7 @@
     },
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/syncky/syncky-open/releases/download/v0.4.3/syncky-health.mcpb",
+      "identifier": "https://github.com/syncky/syncky-open/releases/download/v0.5.0/syncky-health.mcpb",
       "transport": {
         "type": "stdio"
       }
@@ -39,7 +39,7 @@
       "tools": [
         {
           "name": "syncky_status",
-          "description": "Check local agent health first before reading records, acknowledging them or sending messages; use syncky_inbox for data and syncky_skill for rules. Returns an object with identity fields (`hub_id`, `member_id`, `public_key`), `members` (confirmation and scope), `transport`, `held`, `outbox`, `sends`, `pairings`, `skill`, `operator_notice`, `legacy_files` and, only when a newer agent release exists, `update`. No network or Health values. Use status for pairing and the last relay check (transport.last_poll_at). Use the newest sync record from that phone and its received_at for last arrival. Verify background receiving through the receiver process or service when available. With MCP alone, report the last activity in plain words and say the receiver’s current state is unknown. Leave out cursor, sequence and ACK values, internal ids and commands for the owner to run."
+          "description": "Check local agent health first before reading records, acknowledging them or sending messages; use syncky_inbox for data and syncky_skill for rules. Returns an object with identity fields (`hub_id`, `member_id`, `public_key`), `members` (confirmation and scope), `transport`, `held`, `outbox`, `sends`, `pairings`, `skill`, `operator_notice`, `legacy_files`, the last observed `service_notice`, if one is cached and `update` when a newer agent release exists. No network or Health values. Use status for pairing and the last relay check (transport.last_poll_at). Use the newest sync record from that phone and its received_at for last arrival. Verify background receiving through the receiver process or service when available. With MCP alone, report the last activity in plain words and say the receiver’s current state is unknown. Leave out cursor, sequence and ACK values, internal ids and commands for the owner to run."
         },
         {
           "name": "syncky_inbox",

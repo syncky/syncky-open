@@ -71,7 +71,7 @@ for (const source of ['file', 'env']) test(`pair --wait uses the two-second cade
     sleep: async ms => { assert.ok(sleeps.length < 3); sleeps.push(ms); clock.advance(ms); },
   });
   assert.equal(result.code, 4);
-  assert.equal(JSON.parse(result.stderr).error, 'timeout');
+  assert.equal(JSON.parse(result.stderr.trim().split('\n').at(-1)).error, 'timeout');
   assert.deepEqual(sleeps, [2000, 2000, 1000]);
   assert.equal(sockets.length, 0);
   assert.equal(clock.pending.size, 0);
