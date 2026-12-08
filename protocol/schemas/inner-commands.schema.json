@@ -14,6 +14,7 @@
           "items": {
             "oneOf": [
               { "$ref": "#/$defs/command_write" },
+              { "$ref": "#/$defs/command_rate_workout" },
               { "$ref": "#/$defs/command_delete" }
             ]
           }
@@ -25,7 +26,8 @@
       "type": "object",
       "$ref": "#/$defs/commands",
       "properties": {
-        "interim": { "type": "boolean" }
+        "interim": { "type": "boolean" },
+        "commands": { "type": "array", "items": { "not": { "$ref": "#/$defs/command_rate_workout" } } }
       }
     },
     "server_results": {
@@ -71,8 +73,27 @@
       },
       "if": { "type": "object", "properties": { "value": { "type": "number" } } },
       "then": { "type": "object", "properties": { "unit": { "type": "string" } }, "required": ["unit"] },
-      "else": { "type": "object", "not": { "type": "object", "properties": { "unit": true }, "required": ["unit"] } }
+      "else": { "type": "object", "not": { "type": "object", "properties": { "unit": true }, "required": ["unit"] } },
+      "not": { "anyOf": [{ "type": "object", "properties": { "workout": true }, "required": ["workout"] }, { "type": "object", "properties": { "activity": true }, "required": ["activity"] }, { "type": "object", "properties": { "replace": true }, "required": ["replace"] }] }
     },
+    "command_rate_workout": {
+      "description": "an agent's effort rating of one workout, or of one activity in it, with no start or end; own servers cannot send it",
+      "type": "object",
+      "required": ["command_id", "version", "op", "type", "value", "workout"],
+      "properties": {
+        "command_id": { "$ref": "#/$defs/command_id" },
+        "version": { "$ref": "#/$defs/version" },
+        "op": { "type": "string", "const": "write" },
+        "type": { "type": "string", "const": "workout_effort_score" },
+        "value": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "unit": { "type": "string", "const": "appleEffortScore" },
+        "workout": { "$ref": "#/$defs/hk_uuid" },
+        "activity": { "$ref": "#/$defs/hk_uuid" },
+        "replace": { "type": "boolean", "const": true }
+      },
+      "not": { "anyOf": [{ "type": "object", "properties": { "start": true }, "required": ["start"] }, { "type": "object", "properties": { "end": true }, "required": ["end"] }] }
+    },
+    "hk_uuid": { "type": "string", "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$" },
     "command_delete": {
       "type": "object",
       "required": ["command_id", "version", "op", "type"],

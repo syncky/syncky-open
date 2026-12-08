@@ -14,6 +14,7 @@ import { pairOutput } from './pair-output.js';
 import { readHomeState } from './home-state.js';
 import { loadSecrets } from './secrets.js';
 import { runMcp } from './mcp.js';
+import { ratingProblem, sendRating } from './rate-workout.js';
 import { runSelftest } from './selftest.js';
 import { protocolDir } from './protocol-files.js';
 import { DEFAULT_TIMEOUT_MS, RelayError } from './relay-client.js';
@@ -372,6 +373,18 @@ export async function main(argv, { env = process.env, stdout = process.stdout, s
         json(await validateSend(home, args, { env }));
         stderr.write('validated only; nothing sent\n');
       } else json(await makeRuntime().send({ ...args, validate: args.type === 'access_request' }));
+      return 0;
+    }
+    if (command === 'rate-workout') {
+      const decimal = value => /^\d+$/.test(value) ? Number(value) : NaN;
+      const args = { workout_id: flags.workout, score: decimal(flags.score), activity_id: flags.activity, replace: flags.replace === true,
+        command_id: flags['command-id'], version: flags.version === undefined ? undefined : decimal(flags.version), to: flags.to };
+      const problem = ratingProblem(args);
+      if (problem || (flags.to !== undefined && !isMemberId(flags.to))) {
+        hint = `rate-workout: invalid --${problem ?? 'to'}`;
+        throw new UsageError(hint);
+      }
+      json(await sendRating(makeRuntime().send, args));
       return 0;
     }
     const runtime = makeRuntime();

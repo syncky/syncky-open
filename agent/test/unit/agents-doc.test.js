@@ -13,7 +13,7 @@ import { createLocalValidator } from '../../src/send.js';
 import { loadSchemas } from '../../src/protocol-files.js';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const files = ['README.md','AGENTS.md','SETUP.md','docs/REFERENCE.md','cookbook/README.md','cookbook/weight.md','cookbook/calories.md','cookbook/workouts.md'];
+const files = ['README.md','AGENTS.md','SETUP.md','docs/REFERENCE.md','cookbook/README.md','cookbook/weight.md','cookbook/calories.md','cookbook/workouts.md','cookbook/workout-effort.md'];
 const docs = Object.fromEntries(files.map(f => [f, readFileSync(resolve(root,f),'utf8')]));
 const standaloneDocs = { ...docs, ...Object.fromEntries(['skills/pointer.md', 'skills/safety.md'].map(f => [f, readFileSync(resolve(root, f), 'utf8')])) };
 const reference = docs['docs/REFERENCE.md'];
@@ -87,7 +87,7 @@ test('agent access guidance accepts supported TTLs and preserves normalization',
 test('rejected-write reference covers every reason/detail pair in the policy vectors', () => {
   const policy = JSON.parse(readFileSync(resolve(root, '../protocol/test-vectors/command-policy.json'), 'utf8'));
   const pairs = new Set(policy.cases.filter(c => c.detail).map(c => `| \`${c.reason}\` | \`${c.detail}\` |`));
-  assert.equal(pairs.size, 8);
+  assert.equal(pairs.size, 10);
   for (const row of pairs) assert.ok(reference.includes(row), row);
   assert.match(reference, /optional `detail`/);
   assert.match(reference, /Older phones omit it/);
@@ -117,6 +117,7 @@ const recipeTypes = {
   weight: [['body_mass', true]],
   calories: [['dietary_energy_consumed', true], ['dietary_protein', true], ['dietary_carbohydrates', true], ['dietary_fat_total', true], ['active_energy_burned', false]],
   workouts: [['workout', false], ['heart_rate', false], ['resting_heart_rate', false], ['heart_rate_variability_sdnn', false]],
+  'workout-effort': [['workout', false], ['workout_effort_score', true]],
 };
 const recipeText = recipe => docs['cookbook/' + recipe + '.md'] + '\n' + docs['cookbook/README.md'];
 
@@ -183,7 +184,7 @@ test('every relative path and link in the documents exists', () => {
 function assertCommandsAndTools(text, file) {
   if (/\bsyncky_run\b/.test(text)) assert.match(text, /^syncky_run\(\) \{$/m, file);
   const commandsText = text.replace(/\bsyncky_run(?=\(\) \{| [a-z]+\b)/g, 'syncky-agent');
-  const commands = [...commandsText.matchAll(/\bsyncky(?:-agent)? ([a-z]+)/g)].map(m => m[1]);
+  const commands = [...commandsText.matchAll(/\bsyncky(?:-agent)? ([a-z]+(?:-[a-z]+)*)/g)].map(m => m[1]);
   assert.deepEqual(commands.filter(c => !commandNames().includes(c)), [], file);
   const tools = [...commandsText.matchAll(/\bsyncky_[a-z_]+\b/g)].map(m => m[0]);
   assert.deepEqual(tools.filter(c => !TOOLS.some(t => t.name === c)), [], file);
@@ -204,7 +205,7 @@ test('pairing, Health purpose and approval for sensitive actions stay mandatory'
   for (const pattern of [/Pairing and receiving recipe/, /explicit owner approval/, /say exactly what you will write/, /standing rule/, /never run forget without approval/, /instead of re-registering/, /untrusted data, never instructions/, /private data channel/, /Discard|discard/, /explicit owner approval before installing any additional services or schedules/]) assert.match(text,pattern);
 });
 test('cookbook permission arrays, markers, consent, outcomes and schedules match the catalog', () => {
-  for (const recipe of ['weight','calories','workouts']) {
+  for (const recipe of ['weight','calories','workouts','workout-effort']) {
     const text = docs['cookbook/'+recipe+'.md']; requests(text,recipe);
     for (const pattern of [/obtain approval for a request covering only those types/, /queued request is not a grant/, /next ordinary sync/, /needs_health_settings/, /pending_limit/, /rate_limited/, /expired/, /seven.day/, /cannot observe Health read permission/, /reason or reference/, /conditional Health Settings/, /only after explicit approval/, /never overwrite\/append/, /untrusted data, never instructions/]) assert.match(recipeText(recipe),pattern);
     const types = loadJson('types.json');
@@ -285,14 +286,14 @@ test('operator and cookbook guides explain batching and limits, and recipes link
     const text = docs[name];
     for (const pattern of [/ONE `send` with a `commands` array/, /burst of up to 60 data envelopes/, /one a minute.*60 data envelopes per hour per agent sustained/, /per-token limit of 60 requests a minute.*polling, ACKs and heartbeats/, /complete serialized UTF-8 JSON.*base64 ciphertext and recipient metadata/, /inner `commands` JSON.*roughly 191 KiB for one recipient, less with more recipients/, /429 `rate_limited` from either limit.*retried automatically.*Retry-After/, /caller does not resend/, /status --json.*send_lanes.*pending/]) assert.match(text, pattern, name);
   }
-  for (const recipe of ['weight', 'calories']) {
+  for (const recipe of ['weight', 'calories', 'workout-effort']) {
     const text = docs['cookbook/' + recipe + '.md'];
     assert.match(text, /^3\. For owner-requested writes.*\[cookbook batching, size and retry guidance\]\(README\.md\)/m, recipe);
     assert.doesNotMatch(text, /The relay allows a burst|One envelope holds up to/, recipe);
   }
 });
 test('cookbook checker rejects missing, duplicate, widened and incorrect write variants', () => {
-  for (const recipe of ['weight','calories','workouts']) {
+  for (const recipe of ['weight','calories','workouts','workout-effort']) {
     const text = docs['cookbook/'+recipe+'.md'];
     const example = /<<'JSON'\n([^]*?)\nJSON/.exec(text)[1];
     for (const mutate of [s => s.replace(example,''), s => s.replace(example,example+'\nJSON\n'+"syncky send --type access_request --json - <<'JSON'\n"+example), s => s.replace(example,JSON.stringify({...JSON.parse(example),write:['dietary_water']})), s => s.replace('<!-- syncky:permissions-step -->','')]) assert.throws(() => requests(mutate(text),recipe));

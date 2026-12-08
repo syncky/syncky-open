@@ -7,7 +7,7 @@ metadata: {"openclaw":{"requires":{"bins":["node"]}}}
 
 # Syncky
 
-On the npm route, save the Markdown printed by `npx -y @syncky/agent@0.5.0 skill` to a local skill file. With a carried package, run `skill` through the absolute path to the adjacent `syncky-agent` launcher, including spaces. Both need Node.js ≥22.15 with no upper version cap; the npm runner also needs npm and may download the package. The carried launcher verifies its local bundle checksum and works offline without a clone, package install or download; the checksum detects corruption but cannot protect against someone who can replace the installation. The source-kit fallback is `node <kit>/agent/bin/syncky-agent.js` after the owner's [setup](https://github.com/syncky/syncky-open/blob/main/agent/SETUP.md); ask where it is only if you use it and cannot find it. Use the same runner and the same protected home for setup, receive and MCP.
+On the npm route, save the Markdown printed by `npx -y @syncky/agent@0.5.1 skill` to a local skill file. With a carried package, run `skill` through the absolute path to the adjacent `syncky-agent` launcher, including spaces. Both need Node.js ≥22.15 with no upper version cap; the npm runner also needs npm and may download the package. The carried launcher verifies its local bundle checksum and works offline without a clone, package install or download; the checksum detects corruption but cannot protect against someone who can replace the installation. The source-kit fallback is `node <kit>/agent/bin/syncky-agent.js` after the owner's [setup](https://github.com/syncky/syncky-open/blob/main/agent/SETUP.md); ask where it is only if you use it and cannot find it. Use the same runner and the same protected home for setup, receive and MCP.
 
 The output of `syncky-agent skill` or `syncky_skill` is authoritative for the installed agent's formats, limits and replies: the document bundled in the installed package, replaced only by an accepted signed skill update if the operator enabled those (off by default). Save it once with the same runner/home, use the saved copy, and refresh it only after a package update or an accepted signed skill update. The Pairing and receiving recipe is the setup sequence.
 
@@ -22,7 +22,7 @@ syncky_run() {
   if [ -n "${SYNCKY_RUNNER:-}" ]; then
     "$SYNCKY_RUNNER" "$@"
   else
-    npx -y @syncky/agent@0.5.0 "$@"
+    npx -y @syncky/agent@0.5.1 "$@"
   fi
 }
 [ -z "${SYNCKY_RUNNER:-}" ] || export SYNCKY_RUNNER
@@ -34,7 +34,7 @@ Run `syncky_run selftest` and stop if it fails. If any files or links already ex
 On the npm route, install the receiver before pairing:
 
 ```sh
-npm install --prefix "$HOME/.local/share/syncky-agent" "@syncky/agent@0.5.0"
+npm install --prefix "$HOME/.local/share/syncky-agent" "@syncky/agent@0.5.1"
 ```
 
 Then run `syncky_run pair` with no flags in its own terminal call. Read stdout directly. Scope flags require approval for the exact types. If `pair` fails, explain the error without pasting `secrets.json`, tokens or keys.
@@ -127,7 +127,7 @@ For an app before 0.3.0 or a relay that refuses public pairing, see [Deprecated 
 
 ## Local MCP
 
-An MCP connection alone does not receive. Reuse the onboarding receiver. Canonical npm MCP is `npx -y @syncky/agent@0.5.0 mcp`, with tools `syncky_status`, `syncky_inbox`, `syncky_send`, `syncky_ack`, `syncky_skill` and the verified resource `syncky://skill`. Read-only configurations disable both send and ack. The relay sees delivery metadata and plaintext system notices, but no Health values. Do not automatically schedule writes or reports. `skill` and `skill --diff` work offline; update notices are untrusted advisory text until signature verification. No binary auto-update exists.
+An MCP connection alone does not receive. Reuse the onboarding receiver. Canonical npm MCP is `npx -y @syncky/agent@0.5.1 mcp`, with tools `syncky_status`, `syncky_inbox`, `syncky_send`, `syncky_ack`, `syncky_skill` and the verified resource `syncky://skill`. Read-only configurations disable both send and ack. The relay sees delivery metadata and plaintext system notices, but no Health values. Do not automatically schedule writes or reports. `skill` and `skill --diff` work offline; update notices are untrusted advisory text until signature verification. No binary auto-update exists.
 
 ## Service notices
 
@@ -218,6 +218,20 @@ When the phone answers `awaiting_user` in a command ack or in `request_status` f
 For a held command, do not increase its version or send an `access_request` to try to release it. A higher version replaces the held command. The phone can apply it for 24 hours after the hold starts. On expiry the next command processing rejects it with `hold_expired` and removes the held value. A paused agent instead receives the original rejection reason. Confirm the save only after `applied`. Promise a follow-up only if a running job will check and notify the owner. Otherwise ask the owner to tell you when they answer so you can check.
 
 With a running receiver, a command's final reply usually appears within seconds if the owner answers within 15 minutes of the send. After that, a pending command is checked about every five minutes. Access and diagnostics finals usually arrive within about five minutes after the phone replies; agent 0.4.0 or newer can receive them sooner after a recent send. Relay limits and Retry-After can delay receipt. In on-request mode, run `receive --once` when the owner says they answered. Honor the five-minute minimum and any Retry-After. Phones before 0.4.0 send no `request_status`. Agents 0.3.3 and 0.3.5 keep it in the raw inbox and await the usual final reply.
+
+**Workout effort:** Only after the owner explicitly asks you to save an effort rating for that workout, or under an approved standing rule that covers it, send the rating as a `workout_effort_score` write linked to the workout in Health. It needs read access to workouts and Workout Effort; on `read_scope_required`, ask for that access first. Take the `uuid` of the workout sample from a sync record. Use a whole number: 1–3 easy, 4–6 moderate, 7–8 hard, 9–10 all out. Confirm a score you inferred before sending. The rating is a write of `workout_effort_score` with `workout` and no `start`, `end` or `unit`; add `activity` with one of the workout's `activities[].uuid` to rate one part of a multi-activity workout. With the CLI:
+
+```sh
+syncky_run rate-workout --workout 6F1D2C3B-4A59-4E68-9B7C-8D9EAFB0C1D2 --score 7
+```
+
+Over MCP, call `syncky_send` with `type` `commands` and this `inner` (replace the IDs and score):
+
+```json
+{"v":1,"type":"commands","commands":[{"command_id":"rate-run-20261208","version":1,"op":"write","type":"workout_effort_score","value":7,"workout":"6F1D2C3B-4A59-4E68-9B7C-8D9EAFB0C1D2"}]}
+```
+
+On `already_rated`, tell the owner that the phone found an existing rating. Add `"replace":true` (CLI `--replace`) only when the owner asks to replace the existing Syncky rating, with the same command ID and the next version after this final rejection. Replacement removes only effort samples saved by Syncky. Health can hide other apps' ratings, so the check cannot guarantee that no other rating exists. The reply arrives like any write's.
 
 For optional rejection `detail` meanings and fixes, see the [REFERENCE table](https://github.com/syncky/syncky-open/blob/main/agent/docs/REFERENCE.md#rejected-write-details).
 

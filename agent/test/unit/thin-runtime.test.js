@@ -437,7 +437,7 @@ async function cli(home, args, input = '', fetch = () => { throw Error('unexpect
 }
 
 test('thin command surface and send input-path flag are unambiguous', () => {
-  assert.deepEqual(commandNames().sort(), ['init','pair','wait','confirm','reject','revoke','forget','status','send','inbox','receive','ack','skill','mcp','selftest','help','service','scheduler'].sort());
+  assert.deepEqual(commandNames().sort(), ['init','pair','wait','confirm','reject','revoke','forget','status','send','inbox','receive','ack','skill','mcp','selftest','help','service','scheduler','rate-workout'].sort());
   assert.equal(parseArgs(['send','--type','future','--json','-']).flags.json, '-');
 });
 

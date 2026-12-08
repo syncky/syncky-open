@@ -215,6 +215,45 @@ test('receive --once under a receiver exits home_locked with inbox guidance', as
   } finally { receiver.release(); }
 });
 
+test('rate-workout sends a rating and surfaces an already_rated refusal for its command', async t => {
+  const phone = commandReceiveHome(t);
+  await phone.deliver(1, []);
+  await phone.receive();
+  phone.advance(1000);
+  const workout = '6F1D2C3B-4A59-4E68-9B7C-8D9EAFB0C1D2';
+  const sent = await phone.run(['rate-workout', '--workout', workout, '--score', '7', '--command-id', 'rate-1']);
+  assert.equal(sent.code, 0);
+  const receipt = JSON.parse(sent.stdout);
+  assert.equal(receipt.command_id, 'rate-1');
+  assert.equal(receipt.version, 1);
+  assert.equal(receipt.state, 'sent');
+  phone.advance(2000);
+  await phone.deliver(3, [{ command_id: 'rate-1', version: 1, status: 'rejected', reason: 'invalid', detail: 'already_rated' }]);
+  assert.equal((await phone.receive()).fetched, 1);
+  const status = JSON.parse((await phone.run(['status', '--json'])).stdout);
+  const wait = status.transport.response_waits.find(w => w.command_id === 'rate-1');
+  assert.deepEqual(wait.outcome, { status: 'rejected', reason: 'invalid', detail: 'already_rated' });
+});
+
+for (const [flag, value] of [['--score', '0x7'], ['--version', '1e3']]) {
+  test(`rate-workout identifies the invalid decimal flag ${flag}`, async t => {
+    const tmp = tempHome(); t.after(tmp.cleanup);
+    const args = ['rate-workout', '--workout', '6F1D2C3B-4A59-4E68-9B7C-8D9EAFB0C1D2'];
+    if (flag === '--version') args.push('--score', '7');
+    const result = await runCli(['--home', tmp.home, ...args, flag, value]);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, new RegExp(`invalid ${flag}`));
+  });
+}
+
+for (const args of [['--score', '7'], ['--workout', '6F1D2C3B-4A59-4E68-9B7C-8D9EAFB0C1D2', '--score', '7.5'],
+  ['--workout', 'w_1', '--score', '7'], ['--workout', '6F1D2C3B-4A59-4E68-9B7C-8D9EAFB0C1D2']]) test(`rate-workout refuses a rating the phone cannot use before sending: ${args.join(' ')}`, async t => {
+  const tmp = tempHome(); t.after(tmp.cleanup);
+  const result = await runCli(['--home', tmp.home, 'rate-workout', ...args]);
+  assert.equal(result.code, 1);
+  assert.equal(JSON.parse(result.stderr).error, 'invalid_arguments');
+});
+
 for (const status of ['applied', 'rejected']) test(`receive --once collects the ${status} write acknowledgment seconds after a post-sync send`, async t => {
   const phone = commandReceiveHome(t);
   await phone.deliver(1, []);

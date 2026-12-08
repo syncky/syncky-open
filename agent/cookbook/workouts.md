@@ -1,7 +1,7 @@
 <!-- description: A private AI-agent recipe for workouts using raw Syncky JSON and exact owner-approved permission arrays. -->
 # Workouts recipe
 
-Describe recorded workouts, workload and missing series parts without inferring illness from measurements. See [cookbook](README.md).
+Describe recorded workouts, workload and missing series parts without inferring illness from measurements. See [cookbook](README.md). To save the owner's effort rating for a workout, see [workout effort](workout-effort.md).
 
 Save the skill (`syncky skill`). New connection: follow [Pairing and receiving](../skills/syncky/SKILL.md#pairing-and-receiving). Existing connection: use its saved home and receiver. Read the [operator security rules](../SETUP.md#6-security-rules) before acting.
 

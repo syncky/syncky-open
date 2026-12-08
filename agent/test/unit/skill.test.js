@@ -128,7 +128,7 @@ describe("thin feature skill", () => {
   it("has the OpenClaw header and names only real commands", () => {
     for (const document of SKILLS) {
       checkedHeader(document, true);
-      const commands = [...document.matchAll(/syncky_run ([a-z]+)/g)].map(m => m[1]);
+      const commands = [...document.matchAll(/syncky_run ([a-z]+(?:-[a-z]+)*)/g)].map(m => m[1]);
       assert.ok(commands.length > 0); assert.deepEqual(commands.filter(c => !commandNames().includes(c)), []);
       assert.doesNotMatch(document, /syncky_(?:samples|summary|write|commands|request_access|request_diagnostics)/);
     }

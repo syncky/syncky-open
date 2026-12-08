@@ -1787,6 +1787,233 @@
       "expect": "allow",
       "value": 0.25,
       "unit": "L"
+    },
+    {
+      "name": "rating_whole_score",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "write",
+        "type": "workout_effort_score",
+        "value": 7,
+        "workout": "6F1D2C3B-4A59-4E68-9B7C-8D9EAFB0C1D2"
+      },
+      "expect": "allow"
+    },
+    {
+      "name": "rating_activity_replacing_own",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "write",
+        "type": "workout_effort_score",
+        "value": 10,
+        "unit": "appleEffortScore",
+        "workout": "6F1D2C3B-4A59-4E68-9B7C-8D9EAFB0C1D2",
+        "activity": "0A1B2C3D-4E5F-4061-8273-8495A6B7C8D9",
+        "replace": true
+      },
+      "expect": "allow"
+    },
+    {
+      "name": "rating_fractional_score",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "write",
+        "type": "workout_effort_score",
+        "value": 7.5,
+        "workout": "6F1D2C3B-4A59-4E68-9B7C-8D9EAFB0C1D2"
+      },
+      "expect": "reject",
+      "reason": "value_out_of_range"
+    },
+    {
+      "name": "rating_zero",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "write",
+        "type": "workout_effort_score",
+        "value": 0,
+        "workout": "6F1D2C3B-4A59-4E68-9B7C-8D9EAFB0C1D2"
+      },
+      "expect": "reject",
+      "reason": "value_out_of_range"
+    },
+    {
+      "name": "rating_above_ten",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "write",
+        "type": "workout_effort_score",
+        "value": 11,
+        "workout": "6F1D2C3B-4A59-4E68-9B7C-8D9EAFB0C1D2"
+      },
+      "expect": "reject",
+      "reason": "value_out_of_range"
+    },
+    {
+      "name": "rating_text_score",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "write",
+        "type": "workout_effort_score",
+        "value": "7",
+        "workout": "6F1D2C3B-4A59-4E68-9B7C-8D9EAFB0C1D2"
+      },
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_value"
+    },
+    {
+      "name": "rating_bad_workout_id",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "write",
+        "type": "workout_effort_score",
+        "value": 7,
+        "workout": "w_1"
+      },
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_workout"
+    },
+    {
+      "name": "rating_with_interval",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "write",
+        "type": "workout_effort_score",
+        "value": 7,
+        "workout": "6F1D2C3B-4A59-4E68-9B7C-8D9EAFB0C1D2",
+        "start": "2026-10-11T08:00:00Z",
+        "end": "2026-10-11T08:30:00Z"
+      },
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_workout"
+    },
+    {
+      "name": "rating_replace_false",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "write",
+        "type": "workout_effort_score",
+        "value": 7,
+        "workout": "6F1D2C3B-4A59-4E68-9B7C-8D9EAFB0C1D2",
+        "replace": false
+      },
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_workout"
+    },
+    {
+      "name": "rating_activity_without_workout",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "write",
+        "type": "workout_effort_score",
+        "value": 7,
+        "activity": "0A1B2C3D-4E5F-4061-8273-8495A6B7C8D9"
+      },
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_workout"
+    },
+    {
+      "name": "rating_other_type",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "write",
+        "type": "dietary_water",
+        "value": 0.25,
+        "workout": "6F1D2C3B-4A59-4E68-9B7C-8D9EAFB0C1D2"
+      },
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_workout"
+    },
+    {
+      "name": "rating_outside_write_scope",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "write",
+        "type": "workout_effort_score",
+        "value": 7,
+        "workout": "6F1D2C3B-4A59-4E68-9B7C-8D9EAFB0C1D2"
+      },
+      "scope": {
+        "read": "all",
+        "write": [
+          "body_mass",
+          "dietary_water"
+        ]
+      },
+      "expect": "reject",
+      "reason": "type_not_in_scope"
+    },
+    {
+      "name": "rating_without_effort_read",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "write",
+        "type": "workout_effort_score",
+        "value": 7,
+        "workout": "6F1D2C3B-4A59-4E68-9B7C-8D9EAFB0C1D2"
+      },
+      "scope": {
+        "read": [
+          "workout"
+        ],
+        "write": "all"
+      },
+      "expect": "reject",
+      "reason": "type_not_in_scope",
+      "detail": "read_scope_required"
+    },
+    {
+      "name": "rating_without_workout_read",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "write",
+        "type": "workout_effort_score",
+        "value": 7,
+        "workout": "6F1D2C3B-4A59-4E68-9B7C-8D9EAFB0C1D2"
+      },
+      "scope": {
+        "read": [
+          "workout_effort_score"
+        ],
+        "write": "all"
+      },
+      "expect": "reject",
+      "reason": "type_not_in_scope",
+      "detail": "read_scope_required"
     }
   ]
 }

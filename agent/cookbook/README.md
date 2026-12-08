@@ -1,7 +1,7 @@
 <!-- description: Private recipes for raw Health JSON, explicit permission requests and owner-approved reporting. -->
 # Syncky cookbook
 
-Private recipes: [weight](weight.md), [calories](calories.md), [workouts](workouts.md). Each uses generic send/inbox/receive and exact owner-approved permission arrays.
+Private recipes: [weight](weight.md), [calories](calories.md), [workouts](workouts.md), [workout effort](workout-effort.md). Each uses generic send/inbox/receive and exact owner-approved permission arrays.
 
 Save the skill (`syncky skill`). New connection: follow [Pairing and receiving](../skills/syncky/SKILL.md#pairing-and-receiving). Existing connection: use its saved home and receiver. Read the [operator security rules](../SETUP.md#6-security-rules) before acting.
 
