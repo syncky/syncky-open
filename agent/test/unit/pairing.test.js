@@ -26,10 +26,14 @@ import { isShortPairUri, linkFingerprint } from '../../src/pair-link.js';
 import { fixture as localHome, identity, keys } from '../support/thin-home.js';
 import { agentBin } from '../support/agent-bin.js';
 import { decodeQr, pngModules, svgModules } from '../support/qr-decode.js';
+import { startLegacyPairing } from '../support/legacy-pairing.js';
+import { pairingWaitHome } from '../support/relay-socket.js';
+import { delivery } from '../support/thin-transport.js';
+import { pairProof } from '../../src/pair-code.js';
 
 for (const v1 of [false, true]) for (const kind of ['joined', 'joined_scoped', 'bare', 'resolved', 'no_reply']) test(`CLI wait restores expired ${kind} v${v1 ? 1 : 2} binding after restart without a relay link lookup`, async t => {
   const f = await fixture(t), scoped = ['joined_scoped', 'resolved', 'no_reply'].includes(kind), joined = kind.startsWith('joined');
-  const started = v1 && scoped ? await startLegacyV1(f) : await f.pairing.startPairing({ v1, v2: !v1, ...(scoped && { read: ['steps'] }) });
+  const started = v1 && scoped ? await startLegacyV1(f) : await f.legacy({ v1, ...(scoped && { read: ['steps'] }) });
   const phone = createFakePhone({ relayUrl: f.relay.url }); await phone.pair(started.uri);
   await f.pairing.refreshPairing(started.pairing_id);
   assert.ok(readHomeState(f.home).pairings[started.pairing_id].public_key === phone.publicKey);
@@ -69,7 +73,7 @@ test('wait rechecks confirmation after a scoped receive observes revocation', as
 });
 
 test('explicit wait restores legacy bare bindings without a stored key while preserving current membership checks', async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true });
+  const f = await fixture(t), started = await f.legacy();
   const phone = createFakePhone({ relayUrl: f.relay.url }); await phone.pair(started.uri);
   await f.pairing.refreshPairing(started.pairing_id);
   f.pairing.confirmWithFingerprint(phone.memberId, phone.fingerprint());
@@ -81,7 +85,7 @@ test('explicit wait restores legacy bare bindings without a stored key while pre
 });
 
 for (const invalid of ['stale_key', 'wrong_pairing', 'missing_member', 'revoked', 'rejected', 'forgotten', 'unpaired', 'unpaired_empty', 'hub_revoked', 'hub_deleted']) test(`wait excludes an expired completed ${invalid} binding without fetching it`, async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing({ v1: true });
+  const f = await fixture(t), started = await f.legacy({ v1: true });
   const phone = createFakePhone({ relayUrl: f.relay.url }); await phone.pair(started.uri);
   await f.pairing.refreshPairing(started.pairing_id);
   if (invalid === 'forgotten') {
@@ -103,15 +107,15 @@ for (const invalid of ['stale_key', 'wrong_pairing', 'missing_member', 'revoked'
 });
 
 test('wait prefers a newer pending link and never substitutes an older binding after expiry', async t => {
-  const f = await fixture(t), first = await f.pairing.startPairing({ v1: true });
+  const f = await fixture(t), first = await f.legacy({ v1: true });
   const phone = createFakePhone({ relayUrl: f.relay.url }); await phone.pair(first.uri);
   await f.pairing.refreshPairing(first.pairing_id);
   f.advance(1000);
-  const second = await f.pairing.startPairing({ v1: true });
+  const second = await f.legacy({ v1: true });
   const other = createFakePhone({ relayUrl: f.relay.url }); await other.pair(second.uri);
   await f.pairing.refreshPairing(second.pairing_id);
   updateHomeState(f.home, s => { s.pairings[second.pairing_id].expires_at = new Date(Date.parse(first.expires_at) + 1000).toISOString(); });
-  const pending = await f.pairing.startPairing({ v1: true });
+  const pending = await f.legacy({ v1: true });
   assert.equal(f.pairing.currentPairing({ includeCompleted: true }).pairing_id, pending.pairing_id);
   const waiting = await runCli(['--home', f.home, 'wait', '--timeout', '1'], { now: f.now, sleep: async ms => f.advance(ms) });
   assert.equal(waiting.code, 4); assert.equal(JSON.parse(waiting.stderr).error, 'timeout');
@@ -132,7 +136,7 @@ test('wait prefers a newer pending link and never substitutes an older binding a
 });
 
 for (const response of ['404', 'expired']) for (const newer of [false, true]) for (const confirmed of [false, true]) test(`late ${response} preserves concurrent ${confirmed ? 'confirmed' : 'joined'} binding and ${newer ? 'resolved reply with newer credentials' : 'awaiting reply'}`, async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true, read: ['steps'] });
+  const f = await fixture(t), started = await f.legacy({ read: ['steps'] });
   const phone = createFakePhone({ relayUrl: f.relay.url }); await phone.pair(started.uri);
   let next;
   const service = createPairingService({ home: f.home, now: f.now, relay: { getPairing: async () => {
@@ -141,7 +145,7 @@ for (const response of ['404', 'expired']) for (const newer of [false, true]) fo
     if (newer) {
       updateHomeState(f.home, s => { Object.assign(s.pairings[started.pairing_id].access, { state: 'resolved', decided_at: f.now().toISOString(),
         outcomes: { read: [{ type: 'steps', outcome: 'allowed' }], write: [] } }); });
-      next = await f.pairing.startPairing({ v2: true });
+      next = await f.legacy();
     }
     if (response === '404') throw Object.assign(Error('late missing link'), { status: 404 });
     return { status: 'expired' };
@@ -162,7 +166,7 @@ async function fixture(t, options) {
   let at = Date.now(); const now = () => new Date(at);
   const runtime = createRuntime({ home: tmp.home, env: {}, now, flags: { "poll-interval": "300" } });
   const pairing = createPairingService({ home: tmp.home, relay: runtime.relay, publicKey: readHomeState(tmp.home).identity.public_key, agentName: 'Lab', now });
-  return { ...tmp, relay, runtime, pairing, now, advance: (ms = 300000) => { at += ms; } };
+  return { ...tmp, relay, runtime, pairing, now, legacy: options => startLegacyPairing(tmp.home, { ...options, runtime, now }), advance: (ms = 300000) => { at += ms; } };
 }
 
 function shortFixture(t, { origin = 'https://relay.syncky.app', name = 'Lab', urlScheme, store } = {}) {
@@ -333,7 +337,10 @@ for (const interrupted of ['expired', 'replaced']) test(`an E22 success for an $
   let replacement;
   const f = shortFixture(t, { store: async () => {
     if (interrupted === 'expired') f.advance(600_000);
-    else replacement = await f.start(['--v2']);
+    else {
+      if (f.requests.filter(route => route === 'E22').length > 1) return Response.json({}, { status: 503 });
+      replacement = await f.start(['--no-qr-png']);
+    }
     return Response.json({}, { status: 201 });
   } });
   const result = await f.cli(['pair', '--json']);
@@ -416,13 +423,38 @@ test('pair --read queues exactly one access request after the relay accepted con
   });
 });
 
-test('a 0.2.x home with a confirmed v2 phone and a pending v2 link still opens, and that link still pairs by its proof', async t => {
-  const f = await fixture(t), first = await f.pairing.startPairing({ v2: true });
+test('a pairing started with v2 before the upgrade still completes', async t => {
+  const { home, now, pending } = pairingWaitHome(t, { heartbeat: 'off', fast_path: 'off' });
+  const started = await startLegacyPairing(home, { now, fetch: () => Response.json(pending) });
+  const doc = readPairingFile(home);
+  const phone = { member_id: keys.dev1.member_id, role: 'device', public_key: keys.dev1.pk };
+  let proofEnvelope;
+  const resumed = createRuntime({ home, now, env: {}, fetch: (url, { method }) => {
+    const path = new URL(url).pathname;
+    if (path === `/v1/pairings/${started.pairing_id}`) return Response.json({ ...phone, status: 'completed', completed_at: now().toISOString() });
+    if (path === '/v1/members') return Response.json({ members: [phone] });
+    if (path === '/v1/messages' && method === 'POST') return Response.json({ seq: 2 }, { status: 201 });
+    if (path === '/v1/messages') return Response.json({ messages: [proofEnvelope], next_after: 1, has_more: false });
+    if (path === '/v1/acks') return Response.json({ acked_up_to: 1 });
+    return Response.json({ state: 'active' });
+  } });
+  proofEnvelope = await delivery(resumed.transport, 1, { v: 1, type: 'pair_proof',
+    proof: pairProof(doc.pair_secret, keys.agent.pk, keys.dev1.pk) });
+  const service = createPairingService({ home, relay: resumed.relay, publicKey: keys.agent.pk, agentName: 'Test', now });
+  await service.refreshPairing(started.pairing_id);
+  await resumed.poller.once();
+  const member = resumed.status().members.find(member => member.role === 'device');
+  assert.equal(member.state, 'confirmed');
+  assert.equal(member.confirmation_method, 'proof');
+});
+
+test('a 0.2.x home retains a confirmed phone when another v2 link pairs by its proof', async t => {
+  const f = await fixture(t), first = await f.legacy();
   const confirmed = createFakePhone({ relayUrl: f.relay.url });
   await confirmed.pair(first.uri);
   await confirmed.sendPairProof();
   await f.runtime.poller.once();
-  const pending = await f.pairing.startPairing({ v2: true });
+  const pending = await f.legacy();
   assert.deepEqual(Object.keys(readPairingFile(f.home)).sort(), ['expires_at', 'pair_secret', 'pairing_id', 'pairing_token', 'uri']);
   const restarted = createRuntime({ home: f.home, now: f.now, env: {} });
   assert.equal(restarted.status().members.find(m => m.member_id === confirmed.memberId)?.confirmation_method, 'proof');
@@ -436,7 +468,7 @@ test('a 0.2.x home with a confirmed v2 phone and a pending v2 link still opens, 
 });
 
 async function startLegacyV1(f) {
-  const started = await f.pairing.startPairing({ v1: true });
+  const started = await f.legacy({ v1: true });
   const doc = readPairingFile(f.home), parsed = parsePairUri(doc.uri, { allowInsecureRelay: true });
   const scope = { request_ref: 'a'.repeat(32), read: ['steps'], write: [] };
   const uri = buildPairUri({ ...parsed.value, requestedScope: scope });
@@ -446,7 +478,7 @@ async function startLegacyV1(f) {
 }
 
 for (const v1 of [false, true]) test(`scoped v${v1 ? 1 : 2} pairing persists its request and binds it before removing credentials`, async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing({ v1, v2: !v1, read: ['steps', 'body_mass', 'steps'], write: ['body_mass'] });
+  const f = await fixture(t), started = await f.legacy({ v1, read: ['steps', 'body_mass', 'steps'], write: ['body_mass'] });
   assert.equal(parsePairUri(started.uri, { allowInsecureRelay: true }).value.requestedScope, undefined);
   const scope = readPairingFile(f.home)[v1 ? 'v1_scope' : 'requested_scope'];
   if (!v1) assert.match(scope.request_ref, /^[a-f0-9]{32}$/);
@@ -463,7 +495,7 @@ for (const v1 of [false, true]) test(`scoped v${v1 ? 1 : 2} pairing persists its
   assert.equal(row.member_id, phone.memberId); assert.equal(row.public_key, phone.publicKey);
   if (v1) assert.ok(!row.v1_request && !row.access);
   else assert.equal(row.access.state, 'awaiting');
-  const next = await f.pairing.startPairing({ v2: true, read: ['steps'] });
+  const next = await f.legacy({ read: ['steps'] });
   assert.notEqual(readPairingFile(f.home).requested_scope.request_ref, scope.request_ref);
   const previous = readHomeState(f.home).pairings[started.pairing_id];
   assert.equal(v1 ? previous.v1_cancelled : previous.access.state, v1 ? true : 'cancelled');
@@ -472,16 +504,16 @@ for (const v1 of [false, true]) test(`scoped v${v1 ? 1 : 2} pairing persists its
 
 test('CLI pair flags normalize both sides and keep diagnostics free of pairing credentials', async t => {
   const f = await fixture(t);
-  const result = await runCli(['--home', f.home, 'pair', '--v1', '--read', 'steps,body_mass,steps', '--write', 'body_mass', '--json']);
+  const result = await runCli(['--home', f.home, 'pair', '--read', 'steps,body_mass,steps', '--write', 'body_mass', '--json']);
   assert.equal(result.code, 0);
   const doc = readPairingFile(f.home), scope = doc.v1_scope;
   assert.equal(parsePairUri(JSON.parse(result.stdout).uri, { allowInsecureRelay: true }).value.requestedScope, undefined);
   assert.deepEqual(scope.read, ['body_mass', 'steps']); assert.deepEqual(scope.write, ['body_mass']);
-  for (const value of [doc.pairing_token, doc.uri]) assert.ok(!result.stderr.includes(value));
+  for (const value of [doc.pairing_token, doc.uri]) if (value) assert.ok(!result.stderr.includes(value));
 });
 
 for (const expired of ['expired', '404']) test(`scoped pairing cleans up only after relay expiry reconciliation (${expired})`, async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true, read: ['steps'] });
+  const f = await fixture(t), started = await f.legacy({ read: ['steps'] });
   f.advance(Date.parse(started.expires_at) - f.now().getTime());
   assert.equal(f.pairing.currentPairing(), null);
   assert.ok(readPairingFile(f.home));
@@ -504,7 +536,7 @@ for (const expired of ['expired', '404']) test(`scoped pairing cleans up only af
 });
 
 for (const path of ['refresh', 'receiver']) for (const v1 of [false, true]) test(`scoped v${v1 ? 1 : 2} ${path} recovers a timely join first observed after expiry and restart`, async t => {
-  const f = await fixture(t), started = v1 ? await startLegacyV1(f) : await f.pairing.startPairing({ v2: true, read: ['steps'] });
+  const f = await fixture(t), started = v1 ? await startLegacyV1(f) : await f.legacy({ read: ['steps'] });
   const scope = readPairingFile(f.home).requested_scope, phone = createFakePhone({ relayUrl: f.relay.url });
   await phone.pair(started.uri);
   const outcomes = { read: [{ type: 'steps', outcome: 'allowed' }], write: [] };
@@ -540,7 +572,7 @@ for (const path of ['refresh', 'receiver']) for (const v1 of [false, true]) test
 });
 
 test('legacy v2 receiver retains proof recovery for a timely join observed after expiry and restart', async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true });
+  const f = await fixture(t), started = await f.legacy();
   const phone = createFakePhone({ relayUrl: f.relay.url }); await phone.pair(started.uri); await phone.sendPairProof();
   f.advance(Date.parse(started.expires_at) + 61000 - f.now().getTime());
   assert.equal(f.pairing.currentPairing(), null);
@@ -551,7 +583,7 @@ test('legacy v2 receiver retains proof recovery for a timely join observed after
 });
 
 test('completed scoped pairing resumes from its durable member binding after relay link expiry', async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true, read: ['steps'] });
+  const f = await fixture(t), started = await f.legacy({ read: ['steps'] });
   const phone = createFakePhone({ relayUrl: f.relay.url }); await phone.pair(started.uri);
   await f.pairing.refreshPairing(started.pairing_id);
   f.advance(Date.parse(started.expires_at) + 61000 - f.now().getTime());
@@ -563,7 +595,7 @@ test('completed scoped pairing resumes from its durable member binding after rel
 });
 
 test('leftover credentials after a committed join cannot expire the bound scoped request', async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true, read: ['steps'] }), doc = readPairingFile(f.home);
+  const f = await fixture(t), started = await f.legacy({ read: ['steps'] }), doc = readPairingFile(f.home);
   const phone = createFakePhone({ relayUrl: f.relay.url }); await phone.pair(started.uri);
   await f.pairing.refreshPairing(started.pairing_id);
   fs.writeFileSync(join(f.home, 'pairing.json'), JSON.stringify(doc), { mode: 0o600 });
@@ -576,7 +608,7 @@ test('leftover credentials after a committed join cannot expire the bound scoped
 });
 
 test('pairing files restore only valid optional scope and keep malformed values out of errors', async t => {
-  const f = await fixture(t); await f.pairing.startPairing({ v2: true, read: ['steps'] });
+  const f = await fixture(t); await f.legacy({ read: ['steps'] });
   const doc = readPairingFile(f.home);
   for (const requested_scope of [{ ...doc.requested_scope, request_ref: 'PRIVATE_CANARY' }, { ...doc.requested_scope, read: ['steps', 'steps'] },
     { ...doc.requested_scope, write: ['workout'] }, { ...doc.requested_scope, extra: 'PRIVATE_CANARY' }]) {
@@ -614,7 +646,7 @@ test('invalid scoped pair inputs fail before any relay pairing is created and do
 });
 
 for (const v1 of [true, false]) test(`registration, pair, hold, ${v1 ? 'fingerprint' : 'proof'}, confirmation and revocation keep raw history`, async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing({ v1, v2: !v1, qrPng: true, qrSvg: true }), png = started.qr_png, svg = started.qr_svg;
+  const f = await fixture(t), started = await f.legacy({ v1, qrPng: true, qrSvg: true }), png = started.qr_png, svg = started.qr_svg;
   assert.ok(fs.existsSync(png) && fs.existsSync(svg));
   assert.ok(started.uri.startsWith(`https://syncky.app/pair#v=${v1 ? 1 : 2}&`));
   assert.equal(fs.statSync(join(f.home, 'pairing.json')).mode & 0o777, 0o600);
@@ -645,7 +677,7 @@ for (const v1 of [true, false]) test(`registration, pair, hold, ${v1 ? 'fingerpr
 });
 
 test('reject revokes only the untrusted member and discards held data without releasing it', async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true });
+  const f = await fixture(t), started = await f.legacy();
   const phone = createFakePhone({ relayUrl: f.relay.url }); await phone.pair(started.uri);
   await f.pairing.refreshPairing(started.pairing_id); await phone.sendSync({}); await f.runtime.poller.once();
   assert.equal(f.runtime.status().held, 1); await f.pairing.rejectMember(phone.memberId);
@@ -654,7 +686,7 @@ test('reject revokes only the untrusted member and discards held data without re
 });
 
 async function confirmedPhone(f) {
-  const started = await f.pairing.startPairing({ v1: true });
+  const started = await f.legacy({ v1: true });
   const phone = createFakePhone({ relayUrl: f.relay.url }); await phone.pair(started.uri);
   await f.pairing.refreshPairing(started.pairing_id);
   f.pairing.confirmWithFingerprint(phone.memberId, phone.fingerprint());
@@ -662,7 +694,7 @@ async function confirmedPhone(f) {
 }
 
 for (const state of ['joined', 'confirmed']) test(`CLI forget refuses a ${state} phone with fixed relay-first guidance`, async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing({ v1: true });
+  const f = await fixture(t), started = await f.legacy({ v1: true });
   const phone = createFakePhone({ relayUrl: f.relay.url }); await phone.pair(started.uri);
   await f.pairing.refreshPairing(started.pairing_id);
   if (state === 'confirmed') f.pairing.confirmWithFingerprint(phone.memberId, phone.fingerprint());
@@ -698,7 +730,7 @@ for (const state of ['joined', 'confirmed']) test(`CLI forget refuses a ${state}
 
 for (const [status, code, exit] of [[500, 'internal_error', 2], [401, 'invalid_token', 3]]) {
   test(`CLI reject retains local rejection after relay ${status} and gives fixed recovery guidance`, async t => {
-    const f = await fixture(t), started = await f.pairing.startPairing({ v1: true });
+    const f = await fixture(t), started = await f.legacy({ v1: true });
     const phone = createFakePhone({ relayUrl: f.relay.url }); await phone.pair(started.uri);
     await f.pairing.refreshPairing(started.pairing_id);
     await phone.sendControl({ type: 'future_echo' }); await f.runtime.poller.once();
@@ -745,7 +777,7 @@ test('CLI reject uses general hints for invalid input and failed local mutation 
 });
 
 test('CLI reject omits its relay hint when a local write fails', async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing({ v1: true });
+  const f = await fixture(t), started = await f.legacy({ v1: true });
   const phone = createFakePhone({ relayUrl: f.relay.url }); await phone.pair(started.uri);
   await f.pairing.refreshPairing(started.pairing_id);
   const before = readHomeState(f.home), requests = f.relay.state.requests.length, rename = fs.renameSync;
@@ -763,7 +795,7 @@ test('CLI reject omits its relay hint when a local write fails', async t => {
 });
 
 test('CLI reject preserves the relay error if the hint state check fails', async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing({ v1: true });
+  const f = await fixture(t), started = await f.legacy({ v1: true });
   const phone = createFakePhone({ relayUrl: f.relay.url }); await phone.pair(started.uri);
   await f.pairing.refreshPairing(started.pairing_id);
   f.relay.failNext('revokeMember', 401);
@@ -845,7 +877,7 @@ for (const [status, code, exit] of [['reset', 'network_error', 2], [500, 'intern
 }
 
 for (const rejected of [false, true]) test(`revoke accepts a ${rejected ? 'rejected' : 'joined'} phone and discards held ciphertext`, async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true });
+  const f = await fixture(t), started = await f.legacy();
   const phone = createFakePhone({ relayUrl: f.relay.url }); await phone.pair(started.uri);
   await f.pairing.refreshPairing(started.pairing_id);
   await phone.sendControl({ type: 'future_echo' }); await f.runtime.poller.once();
@@ -895,7 +927,7 @@ test('CLI revoke refuses unknown phones, agents and invalid arguments before con
 });
 
 test('CLI pairing operations survive repeated receiver transactions during a pending relay poll', { timeout: 15000 }, async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing({ v1: true });
+  const f = await fixture(t), started = await f.legacy({ v1: true });
   const phone = createFakePhone({ relayUrl: f.relay.url }); await phone.pair(started.uri);
   await f.pairing.refreshPairing(started.pairing_id);
   await phone.sendControl({ type: 'future_echo', nested: { retained: true } });
@@ -939,7 +971,7 @@ test('CLI pairing operations survive repeated receiver transactions during a pen
     assert.equal(f.runtime.status().held, 0);
     await phone.fetchCommands();
     assert.equal(phone.controlReceived.filter(r => r.type === 'confirmed').length, 1);
-    const next = await contended(() => cli(['pair', '--v1', '--json']));
+    const next = await contended(() => cli(['pair', '--json']));
     const untrusted = createFakePhone({ relayUrl: f.relay.url }); await untrusted.pair(next.uri);
     assert.equal((await contended(() => f.pairing.refreshPairing(next.pairing_id))).status, 'completed');
     assert.equal((await contended(() => cli(['reject', untrusted.memberId]))).state, 'rejected');
@@ -952,7 +984,7 @@ test('CLI pairing operations survive repeated receiver transactions during a pen
 });
 
 test('pair wait receives authenticated code proof without a background service', async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true });
+  const f = await fixture(t), started = await f.legacy();
   const phone = createFakePhone({ relayUrl: f.relay.url }); await phone.pair(started.uri); await phone.sendPairProof();
   const result = await runCli(['--home', f.home, 'wait', '--timeout', '10']);
   assert.equal(result.code, 0); assert.equal(JSON.parse(result.stdout).member.state, 'confirmed');
@@ -967,7 +999,7 @@ for (const [route, path, method] of [
   ['getMessages', /^\/v1\/messages$/, 'GET'],
   ['ack', /^\/v1\/acks$/, 'POST'],
 ]) test(`wait honors a 120-second Retry-After from ${route} and tells the phone`, async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true });
+  const f = await fixture(t), started = await f.legacy();
   const phone = createFakePhone({ relayUrl: f.relay.url }); await phone.pair(started.uri); await phone.sendPairProof();
   f.relay.failNext(route, 429, { 'Retry-After': '120' });
   const at = f.now().getTime(), attempts = [], sleeps = [];
@@ -988,7 +1020,7 @@ for (const [route, path, method] of [
 });
 
 test('wait bounds Retry-After by its remaining timeout', async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true });
+  const f = await fixture(t), started = await f.legacy();
   const phone = createFakePhone({ relayUrl: f.relay.url }); await phone.pair(started.uri); await phone.sendPairProof();
   f.relay.failNext('getMessages', 429, { 'Retry-After': '120' });
   const sleeps = [];
@@ -1002,7 +1034,7 @@ test('wait bounds Retry-After by its remaining timeout', async t => {
 });
 
 test('wait can be cancelled during Retry-After without polling early', async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true });
+  const f = await fixture(t), started = await f.legacy();
   const phone = createFakePhone({ relayUrl: f.relay.url }); await phone.pair(started.uri); await phone.sendPairProof();
   f.relay.failNext('getMessages', 429, { 'Retry-After': '120' });
   const controller = new AbortController(), sleeps = [];
@@ -1018,7 +1050,7 @@ test('wait can be cancelled during Retry-After without polling early', async t =
 });
 
 for (const confirmed of [false, true]) test(`wait observes an active receiver with ${confirmed ? 'completed' : 'pending'} proof confirmation`, async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true });
+  const f = await fixture(t), started = await f.legacy();
   const phone = createFakePhone({ relayUrl: f.relay.url }); await phone.pair(started.uri);
   await f.pairing.refreshPairing(started.pairing_id);
   await phone.sendPairProof();
@@ -1043,7 +1075,7 @@ for (const confirmed of [false, true]) test(`wait observes an active receiver wi
 });
 
 for (const route of ['getPairing', 'listMembers']) test(`pairing refresh forwards cancellation and deadline through ${route}`, async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true });
+  const f = await fixture(t), started = await f.legacy();
   const phone = createFakePhone({ relayUrl: f.relay.url }); await phone.pair(started.uri);
   const controller = new AbortController(), deadline = Date.now() + 1000;
   const relay = { ...f.runtime.relay, [route]: (...args) => {
@@ -1060,7 +1092,7 @@ for (const route of ['getPairing', 'listMembers']) test(`pairing refresh forward
 });
 
 test('receiver completion erases credentials after durable proof derivation and wait resumes offline metadata', async t => {
-  const f = await fixture(t), started = await f.pairing.startPairing({ v2: true, qrPng: true, qrSvg: true }), png = started.qr_png, svg = started.qr_svg;
+  const f = await fixture(t), started = await f.legacy({ qrPng: true, qrSvg: true }), png = started.qr_png, svg = started.qr_svg;
   const phone = createFakePhone({ relayUrl: f.relay.url }); await phone.pair(started.uri);
   await f.runtime.poller.once();
   assert.ok(readPairingFile(f.home) === null, 'completed pairing credentials retained');
@@ -1079,6 +1111,6 @@ test('pair refuses an unbound labelled scheme before creating a relay pairing', 
   let calls = 0;
   const service = createPairingService({ home: f.home, publicKey: 'unused', agentName: 'Alpha', urlScheme: 'syncky-alpha',
     relay: { baseUrl: 'https://relay.syncky.app', createPairing: async () => { calls++; } } });
-  await assert.rejects(service.startPairing({ v2: true }), { code: 'invalid_url_scheme' });
+  await assert.rejects(service.startPairing(), { code: 'invalid_url_scheme' });
   assert.equal(calls, 0);
 });

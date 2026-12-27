@@ -17,9 +17,22 @@ async function rejects(promise, code) {
 
 describe("envelopes.json", () => {
   const { cases } = vectors("envelopes");
+  it("binds the feature when sealing a labelled data envelope", async () => {
+    const c = cases.find(({ envelope }) => envelope.feature && !envelope.wake);
+    const { from, feature, msg_id: msgId } = c.envelope;
+    const [{ member_id, key }] = c.recipients;
+    const options = { hubId: c.hub_id, from, feature, msgId, sk: keys[c.sender].sk, plaintext: c.plaintext, recipients: [{ member_id, pk: keys[key].pk }] };
+    const envelope = await sealEnvelope(options);
+    assert.equal(envelopeAad(c.hub_id, msgId, from, envelope.kind, undefined, undefined, envelope.feature), c.aad);
+    const receiver = { hubId: c.hub_id, memberId: member_id, sk: keys[key].sk, registry: registryOf(c.sender) };
+    assert.equal(await openEnvelope(envelope, receiver), c.plaintext);
+    await rejects(openEnvelope({ ...envelope, feature: "home" }, receiver), "hpke_open_failed");
+    await rejects(sealEnvelope({ ...options, kind: "control" }), "invalid_input");
+  });
+
   for (const c of cases) {
     it(`${c.name}: every recipient opens it to the exact inner bytes`, async () => {
-      assert.equal(envelopeAad(c.hub_id, c.envelope.msg_id, c.envelope.from, c.envelope.kind, c.envelope.diagnostics, c.envelope.access), c.aad);
+      assert.equal(envelopeAad(c.hub_id, c.envelope.msg_id, c.envelope.from, c.envelope.kind, c.envelope.diagnostics, c.envelope.access, c.envelope.feature, c.envelope.wake), c.aad);
       for (const r of c.recipients) {
         const text = await openEnvelope(c.envelope, { hubId: c.hub_id, memberId: r.member_id, sk: keys[r.key].sk, registry: registryOf(c.sender), kind: c.envelope.kind });
         assert.equal(text, c.plaintext);

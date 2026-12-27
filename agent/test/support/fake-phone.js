@@ -6,12 +6,15 @@ import { generateKeyPair } from "../../src/crypto.js";
 import { b64uDecode, b64uEncode, constantTimeEqual, formatTimestamp, isB64u, utf8, utf8Decode } from "../../src/encoding.js";
 import { openEnvelope, sealEnvelope, serializeEnvelope } from "./envelope.js";
 import { fingerprint as computeFingerprint } from "../../src/fingerprint.js";
+import { isUuidV7 } from "../../src/ids.js";
 import { pairProof as computePairProof } from "../../src/pair-code.js";
 import { isShortName, linkFingerprint } from "../../src/pair-link.js";
 import { buildPairUri, parsePairUri } from "../../src/pair-uri.js";
 import { createThinTransport, parseRawInner } from "../../src/thin-transport.js";
 
 export const MAX_INNER_BYTES = 180000;
+const PASS_WINDOW_FRAMES = 4;
+const PASS_WINDOW_BYTES = 1024 * 1024;
 const validator = await createValidator();
 const transport = createThinTransport({ table: loadJson("messages.json") });
 const writable = new Set(loadJson("types.json").types.filter(t => t.write).map(t => t.name));
@@ -232,6 +235,82 @@ export function createFakePhone({
     const res = await call("POST", "/v1/messages", { body, token: phone.token });
     phone.sent.push({ msg_id: res.msg_id, seq: res.seq });
     return res;
+  };
+
+  phone.openSocket = () => {
+    requirePaired();
+    const url = new URL("/v1/socket", phone.relayBase);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    return new WebSocket(url, { headers: { Authorization: `Bearer ${phone.token}` } });
+  };
+
+  phone.passSync = async (envelopes, { ackTimeoutMs = 30_000, openTimeoutMs = 5_000, onOpen, onAck } = {}) => {
+    const entries = envelopes.map(body => {
+      let id;
+      try { id = JSON.parse(body)?.msg_id; } catch {}
+      if (!isUuidV7(id)) throw new Error("invalid sealed envelope");
+      return { id, body, bytes: Buffer.byteLength(body) };
+    });
+    if (!entries.length) return { passed: 0, fellBack: 0, reason: null };
+    if (new Set(entries.map(({ id }) => id)).size !== entries.length) throw new Error("duplicate sealed envelope ID");
+
+    const socket = phone.openSocket();
+    const listeners = new AbortController();
+    const options = { signal: listeners.signal };
+    const pending = new Set(), acked = new Set();
+    let ready = false, reason = null, wake;
+    const inFlight = () => entries.reduce((sum, { id, bytes }) => sum + (pending.has(id) ? bytes : 0), 0);
+    const fail = code => { reason ??= code; wake?.(); };
+    function send(frame) {
+      try {
+        if (socket.readyState !== WebSocket.OPEN) return fail("socket_closed");
+        socket.send(frame);
+      } catch { fail("socket_closed"); }
+    }
+    async function waitUntil(check, ms, timeoutReason) {
+      const timer = setTimeout(() => fail(timeoutReason), ms);
+      try {
+        while (reason === null && !check()) await new Promise(resolve => { wake = resolve; });
+      } finally { clearTimeout(timer); wake = undefined; }
+    }
+
+    socket.addEventListener("open", () => send("first_sync"), options);
+    socket.addEventListener("close", () => fail("socket_closed"), options);
+    socket.addEventListener("error", () => fail("socket_closed"), options);
+    socket.addEventListener("message", ({ data }) => {
+      if (reason !== null || typeof data !== "string") return;
+      if (data === "pass_open") ready = true;
+      else if (data === "pass_closed") fail("pass_closed");
+      else if (data.startsWith("nack ")) fail("nack");
+      else if (data.startsWith("ack ")) {
+        const id = data.slice(4);
+        if (pending.delete(id)) acked.add(id);
+      }
+      wake?.();
+    }, options);
+
+    try {
+      await waitUntil(() => ready, openTimeoutMs, "open_timeout");
+      if (reason === null) await onOpen?.(socket);
+      let sent = 0, passed = 0;
+      while (reason === null && acked.size < entries.length) {
+        while (reason === null && sent < entries.length && pending.size < PASS_WINDOW_FRAMES
+          && (pending.size === 0 || inFlight() + entries[sent].bytes <= PASS_WINDOW_BYTES)) {
+          const entry = entries[sent++];
+          pending.add(entry.id);
+          send(entry.body);
+        }
+        const seen = acked.size;
+        await waitUntil(() => acked.size > seen, ackTimeoutMs, "ack_timeout");
+        while (passed < acked.size) { passed++; await onAck?.(passed, socket); }
+      }
+      const remaining = entries.filter(({ id }) => !acked.has(id));
+      for (const { body } of remaining) await phone.postEnvelope(body);
+      return { passed: acked.size, fellBack: remaining.length, reason: remaining.length ? reason : null };
+    } finally {
+      listeners.abort();
+      socket.close();
+    }
   };
 
   phone.sendSync = async ({ samples = [], deleted = [], acks = [], scope, chunkBytes = MAX_INNER_BYTES } = {}) => {

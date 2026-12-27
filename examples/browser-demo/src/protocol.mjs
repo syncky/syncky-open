@@ -67,15 +67,16 @@ export async function publicPairCode(hubId, pairingId, agentPk) {
 }
 
 const CEK_INFO = utf8("syncky-cek-v1");
-export const envelopeAad = (hubId, msgId, from, kind = "data", diagnostics, access) => `syncky-v1|${hubId}|${msgId}|${from}${kind === "control" ? "|control" : ""}${diagnostics === undefined ? "" : `|diagnostics=${diagnostics}`}${access === undefined ? "" : `|access=${access}`}`;
+export const envelopeAad = (hubId, msgId, from, kind = "data", diagnostics, access, feature, wake) => `syncky-v1|${hubId}|${msgId}|${from}${kind === "control" ? "|control" : ""}${diagnostics === undefined ? "" : `|diagnostics=${diagnostics}`}${access === undefined ? "" : `|access=${access}`}${feature === undefined ? "" : `|feature=${feature}`}${wake === undefined ? "" : `|wake=${wake}`}`;
 const validAccess = (kind, access) => kind === "control" && ["request", "reply"].includes(access);
 const validDiagnostics = (kind, diagnostics) => diagnostics === "archive" ? kind === "data" : ["request", "reply"].includes(diagnostics) && kind === "control";
 
-export async function sealEnvelope({ hubId, from, sk, recipients, plaintext, msgId = uuidv7(), kind = "data", diagnostics, access }) {
+export async function sealEnvelope({ hubId, from, sk, recipients, plaintext, msgId = uuidv7(), kind = "data", diagnostics, access, feature }) {
   if (!["data", "control"].includes(kind)) throw fail("invalid_input", "kind must be data or control");
   if (diagnostics !== undefined && !validDiagnostics(kind, diagnostics)) throw fail("invalid_input", "invalid diagnostics");
   if (access !== undefined && (!validAccess(kind, access) || diagnostics !== undefined)) throw fail("invalid_input", "invalid access");
-  const aad = utf8(envelopeAad(hubId, msgId, from, kind, diagnostics, access));
+  if (feature !== undefined && (kind !== "data" || diagnostics !== undefined || !["card", "home", "notification"].includes(feature))) throw fail("invalid_input", "invalid feature");
+  const aad = utf8(envelopeAad(hubId, msgId, from, kind, diagnostics, access, feature));
   const [cek, nonce] = [randomBytes(32), randomBytes(12)];
   const senderKey = await importPrivate(sk);
   const sealed = [];
@@ -86,7 +87,7 @@ export async function sealEnvelope({ hubId, from, sk, recipients, plaintext, msg
   }
   const ciphertext = new Uint8Array(await new Chacha20Poly1305().createEncryptionContext(cek).seal(nonce, utf8(plaintext), aad));
   cek.fill(0);
-  return { v: 1, msg_id: msgId, kind, ...(access === undefined ? {} : { access }), ...(diagnostics === undefined ? {} : { diagnostics }), from, created_at: nowText(), recipients: sealed, nonce: b64u(nonce), ciphertext: b64u(ciphertext) };
+  return { v: 1, msg_id: msgId, kind, ...(access === undefined ? {} : { access }), ...(diagnostics === undefined ? {} : { diagnostics }), ...(feature === undefined ? {} : { feature }), from, created_at: nowText(), recipients: sealed, nonce: b64u(nonce), ciphertext: b64u(ciphertext) };
 }
 
 // The sender key comes only from `registry` (the confirmed phone, or the joined key for its pair_pick), never from the envelope or the relay.
@@ -100,7 +101,7 @@ export async function openEnvelope(e, { hubId, memberId, sk, registry, kind = "d
   if (!Object.hasOwn(registry, e.from)) throw fail("unknown_sender", "sender is not a confirmed member");
   const [enc, wrapped, nonce, ciphertext] = [unb64u(mine.enc, 32), unb64u(mine.wrapped_key, 48), unb64u(e.nonce, 12), unb64u(e.ciphertext)];
   if (ciphertext.length < 16) throw fail("malformed", "ciphertext shorter than the tag");
-  const aad = utf8(envelopeAad(hubId, e.msg_id, e.from, kind, e.diagnostics, e.access));
+  const aad = utf8(envelopeAad(hubId, e.msg_id, e.from, kind, e.diagnostics, e.access, e.feature, e.wake));
   let cek;
   try {
     const senderPublicKey = await importPublic(registry[e.from]);

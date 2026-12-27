@@ -3,7 +3,7 @@
 
 Private recipes: [weight](weight.md), [calories](calories.md), [workouts](workouts.md), [workout effort](workout-effort.md). Each uses generic send/inbox/receive and exact owner-approved permission arrays.
 
-Save the skill (`syncky skill`). New connection: follow [Pairing and receiving](../skills/syncky/SKILL.md#pairing-and-receiving). Existing connection: use its saved home and receiver. Read the [operator security rules](../SETUP.md#6-security-rules) before acting.
+Save the skill (`syncky skill`). In the examples, replace `syncky` with your runner and keep the same home. New connection: follow [Pairing and receiving](../skills/syncky/SKILL.md#pairing-and-receiving). Existing connection: use its saved home and receiver. Read the [operator security rules](../SETUP.md#6-security-rules) before acting.
 
 No local Health ledger, summary or policy exists. Receive prints no records to stdout by default; records stay durable for inbox and MCP. `receive --emit-records` writes private JSONL to stdout. Discard receive stdout in services and log metadata only. These are examples, never standing authorization to write Health values.
 
@@ -12,6 +12,10 @@ No local Health ledger, summary or policy exists. Receive prints no records to s
 Put all nutrients of one day in one `send` with several `commands`. Send several entries in ONE `send` with a `commands` array; the transport does not combine separate calls. The 256 KiB (262144 bytes) data-envelope cap counts the complete serialized UTF-8 JSON, including base64 ciphertext and recipient metadata. The inner `commands` JSON can be up to roughly 191 KiB for one recipient, less with more recipients.
 
 The relay allows a burst of up to 60 data envelopes per agent, then about one a minute (about 60 data envelopes per hour per agent sustained), within the per-token limit of 60 requests a minute shared with polling, ACKs and heartbeats. A 429 `rate_limited` from either limit is retried automatically by the outbox after `Retry-After` when the receiver runs, so the caller does not resend. `status --json` shows `transport.send_lanes` (lane id to next allowed Unix time in milliseconds, including any legacy data-lane deadline) and pending `sends` with `code`, `next_attempt_at` and `retry_after_until`.
+
+## Phone actions
+
+[Leave on time](leave-on-time.md): a scheduled check of the owner's calendar that sends an iPhone notification when it is time to leave, optionally using the phone's location. It uses Agent Toolkit features without reading or writing Apple Health records.
 
 ## Access setup and recovery
 

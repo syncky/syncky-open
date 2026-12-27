@@ -9,3 +9,4 @@ export const { open: openEnvelope, seal: sealEnvelope, serialize: serializeEnvel
 export const envelopeAad = (hubId, msg_id, from, kind = "data", diagnostics, access) => transport.aad(hubId, {
   msg_id, from, kind, ...(diagnostics === undefined ? {} : { diagnostics }), ...(access === undefined ? {} : { access }),
 });
+export const envelopeAadOf = (hubId, envelope) => transport.aad(hubId, envelope);

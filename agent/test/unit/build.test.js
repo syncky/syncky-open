@@ -235,12 +235,16 @@ describe("release bundle", () => {
       const p = m['protocol-files.js'];
       const table = p.loadJson('messages.json');
       const transport = m['thin-transport.js'].createThinTransport({ table });
-      assert.deepEqual(transport.rule('future'), table.default);
-      assert.deepEqual(transport.rule('diagnostics_request'), table.messages.diagnostics_request);
+      assert.deepEqual(transport.rule('future'), { ...table.default, max_envelope_bytes: table.limits.extended_max_control_envelope_bytes });
+      assert.deepEqual(transport.rule('diagnostics_request'), { ...table.messages.diagnostics_request, max_envelope_bytes: table.limits.extended_max_control_envelope_bytes });
       const validate = m['send.js'].createLocalValidator(p.loadSchemas());
       validate({ type: 'resumed', v: 1 });
       validate({ type: 'future', v: 999 });
       assert.throws(() => validate({ type: 'resumed', v: 999 }), { code: 'schema_invalid' });
+      const ack = { command_id: 'alarm', version: 1, status: 'awaiting_user', held_until: '2026-11-08T12:00:00Z' };
+      const sync = { v: 1, type: 'sync', device: 'm_dev_1', samples: [], deleted: [], acks: [ack], more: false };
+      validate(sync);
+      assert.throws(() => validate({ ...sync, acks: [{ ...ack, held_until: 17 }] }), { code: 'schema_invalid' });
       const local = m['send.js'].createLocalValidator([{ $defs: { future: {
         type: 'object', required: ['type', 'value'],
         properties: { type: { const: 'future' }, value: { type: 'integer' } }
@@ -293,6 +297,43 @@ describe("release bundle", () => {
     assert.ok(!existsSync(env.SYNCKY_AGENT_HOME));
   });
 
+  it("an installed older bundle is replaced by the bundled one", async () => {
+    const run = await program(`
+      import assert from 'node:assert/strict';
+      import { generateKeyPairSync, sign } from 'node:crypto';
+      import { mkdirSync, writeFileSync } from 'node:fs';
+      import { join } from 'node:path';
+      import { pathToFileURL } from 'node:url';
+      const { modules: m } = await import(pathToFileURL(process.env.SYNCKY_TEST_BUNDLE));
+      const home = process.env.SYNCKY_AGENT_HOME + '-older';
+      mkdirSync(home, { mode: 0o700 });
+      const { createSkillUpdater } = m['skill-update.js'];
+      const { document } = createSkillUpdater({ home }).read();
+      const old = structuredClone(document);
+      const bundled = document.skill_version;
+      old.skill_version = bundled - 1;
+      const filename = 'inner-commands.schema.json';
+      const commands = JSON.parse(old.schemas[filename]);
+      commands.$defs.command_action_find_phone.properties.message = { type: 'string' };
+      old.schemas[filename] = JSON.stringify(commands);
+      const pair = generateKeyPairSync('ed25519');
+      const pin = Buffer.from(pair.publicKey.export({ format: 'jwk' }).x, 'base64url').toString('base64');
+      const payload = Buffer.from(JSON.stringify(old));
+      const active = Buffer.from(JSON.stringify({ payload: payload.toString('base64'),
+        signature: sign(null, payload, pair.privateKey).toString('base64') }));
+      const trust = m['skill-document.js'].skillTrustForTests(pin);
+      assert.equal(trust.verifyEnvelope(active).document.skill_version, bundled - 1);
+      writeFileSync(join(home, 'installed-bundle.json'), JSON.stringify({ schema: 1, high_water: bundled - 1,
+        active: active.toString('base64'), previous: '' }), { mode: 0o600 });
+      const selected = createSkillUpdater({ home, enabled: true, trust }).read().document;
+      assert.equal(selected.skill_version, bundled);
+      const rule = JSON.parse(selected.schemas[filename]).$defs.command_action_find_phone;
+      assert.equal(rule.additionalProperties, false);
+      assert.equal(Object.hasOwn(rule.properties, 'message'), false);
+    `);
+    assert.equal(run.code, 0, "could not select the bundled skill and its action schema");
+  });
+
   it("runs isolated help and every existing semantic selftest without fallback files", async () => {
     const help = await cli(["help"]);
     assert.ok(help.code === 0 && help.stdout.includes("inbox") && help.stdout.includes("selftest"), "isolated help failed");
@@ -329,10 +370,10 @@ describe("release bundle", () => {
 
   it("renders terminal pairing QR and code from the isolated CLI", async () => {
     await initialized(async ({ localEnv }) => {
-      const pair = await cli(["pair", "--v2"], localEnv);
+      const pair = await cli(["pair"], localEnv);
       assert.ok(pair.code === 0, "isolated terminal pairing failed");
       assert.ok(/[▀▄█]/.test(pair.stdout) && pair.stdout.split("\n").length > 10, "terminal QR missing");
-      assert.ok(/code: \d{3} \d{3} \d{3}/.test(pair.stdout), "pairing code missing");
+      assert.ok(/code[^\n]*: \d{3} \d{3} \d{3}/.test(pair.stdout), "pairing code missing");
     });
   });
 

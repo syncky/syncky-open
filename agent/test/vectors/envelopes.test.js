@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import { deriveKeyPair, publicKeyOf } from "../../src/crypto.js";
 import { b64uDecode, b64uEncode, utf8 } from "../../src/encoding.js";
-import { envelopeAad, openEnvelope, sealEnvelope, serializeEnvelope } from "../support/envelope.js";
+import { envelopeAadOf as transportAad, openEnvelope, sealEnvelope, serializeEnvelope } from "../support/envelope.js";
 import { loadVectors } from "../../src/protocol-files.js";
 
 const keys = loadVectors("keys");
@@ -65,7 +65,9 @@ describe("envelopes.json", () => {
           plaintext: utf8(c.plaintext),
           kind: c.envelope.kind,
           diagnostics: c.envelope.diagnostics,
-        access: c.envelope.access,
+          access: c.envelope.access,
+          feature: c.envelope.feature,
+          wake: c.envelope.wake,
           msgId: c.envelope.msg_id,
           createdAt: c.envelope.created_at,
           random: roleRandom(c),
@@ -77,7 +79,7 @@ describe("envelopes.json", () => {
 
       it("the aad string matches", () => {
         assert.equal(c.envelope.from, sender.member_id);
-        assert.equal(envelopeAad(c.hub_id, c.envelope.msg_id, c.envelope.from, c.envelope.kind, c.envelope.diagnostics, c.envelope.access), c.aad);
+        assert.equal(transportAad(c.hub_id, c.envelope), c.aad);
       });
 
       it("sk_e derives pk_e, and pk_e is the envelope enc", async () => {

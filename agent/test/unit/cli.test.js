@@ -1,21 +1,38 @@
+import { createRuntime } from '../../src/runtime.js';
+import { commandReceiveHome } from '../support/command-phone.js';
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { main, parseArgs, commandNames } from '../../src/cli.js';
 import { runCli, tempHome } from '../support/helpers.js';
-import { setup, identity, keys, delivery } from '../support/thin-transport.js';
+import { setup, identity, keys } from '../support/thin-transport.js';
 import { saveSecrets } from '../../src/secrets.js';
 import { saveConfig, LocalStateError } from '../../src/config.js';
 import { ERROR_GUIDANCE, errorHint } from '../../src/error-guidance.js';
 import { RelayError } from '../../src/relay-client.js';
+import fs from 'node:fs';
+import { startLegacyPairing } from '../support/legacy-pairing.js';
 import { pairingWaitHome } from '../support/relay-socket.js';
 import { RESPONSE_WAIT_MS } from '../../src/response-waits.js';
 import { acquireHomeLock } from '../../src/protected-files.js';
-import { formatTimestamp } from '../../src/encoding.js';
+import { b64uDecode } from '../../src/encoding.js';
+import { updateHomeState } from '../../src/home-state.js';
 
 test('pair accepts explicit read and write scopes', () => {
   assert.equal(parseArgs(['pair', '--read', 'steps,body_mass', '--write', 'body_mass']).flags.read, 'steps,body_mass');
   assert.ok(!commandNames().includes('access'));
+});
+
+test('pair --v2 is an unknown flag', async t => {
+  const { home } = setup(t), before = fs.readdirSync(home);
+  for (const flag of ['--v2', '--v1']) {
+    assert.throws(() => parseArgs(['pair', flag]), /unknown option/);
+    const result = await runCli(['--home', home, 'pair', flag], { fetch: () => assert.fail('obsolete flag reached Relay') });
+    assert.equal(result.code, 1);
+    assert.equal(JSON.parse(result.stderr).error, 'invalid_arguments');
+  }
+  assert.deepEqual(fs.readdirSync(home), before);
 });
 
 test('a bare --qr-png before pair leaves the command intact and an explicit path after pair is read', () => {
@@ -25,16 +42,16 @@ test('a bare --qr-png before pair leaves the command intact and an explicit path
   assert.equal(parseArgs(['pair', '--qr-png', '/abs/x.png']).flags['qr-png'], '/abs/x.png');
 });
 
-test('pair --wait listens before catch-up, checks at 30 seconds and wakes promptly on a hint', async t => {
+test('wait on an existing pairing listens before catch-up, checks at 30 seconds and wakes promptly on a hint', async t => {
   const { home, now, clock, pending, sockets, WebSocket } = pairingWaitHome(t);
   const checks = [], sleeps = [];
   const start = clock.now();
-  const result = await runCli(['--home', home, 'pair', '--wait', '--v1', '--json', '--no-qr', '--timeout', '120'], {
+  await startLegacyPairing(home, { v1: true, now, fetch: () => Response.json(pending) });
+  const result = await runCli(['--home', home, 'wait', '--timeout', '120'], {
     now, WebSocket, timers: clock.timers,
     fetch: async (url, options) => {
       const path = new URL(url).pathname;
-      if (path === '/v1/pairings' && options.method === 'POST') return Response.json(pending);
-      if (path === '/v1/members') return Response.json({ members: [{ member_id: keys.dev1.member_id, role: 'device', public_key: keys.dev1.pk }] });
+        if (path === '/v1/members') return Response.json({ members: [{ member_id: keys.dev1.member_id, role: 'device', public_key: keys.dev1.pk }] });
       assert.equal(path, `/v1/pairings/${pending.pairing_id}`);
       assert.equal(sockets.length, 1);
       checks.push(clock.now() - start);
@@ -62,12 +79,13 @@ test('pair --wait listens before catch-up, checks at 30 seconds and wakes prompt
   assert.equal(clock.pending.size, 0);
 });
 
-for (const source of ['file', 'env']) test(`pair --wait uses the two-second cadence when opted out by ${source}`, async t => {
+for (const source of ['file', 'env']) test(`wait on an existing pairing uses the two-second cadence when opted out by ${source}`, async t => {
   const { home, now, clock, pending, sockets, WebSocket } = pairingWaitHome(t, source === 'file' ? { fast_path: 'off' } : { fast_path: 'on' });
   const sleeps = [];
-  const result = await runCli(['--home', home, 'pair', '--wait', '--v1', '--no-qr', '--timeout', '5'], {
+  await startLegacyPairing(home, { v1: true, now, fetch: () => Response.json(pending) });
+  const result = await runCli(['--home', home, 'wait', '--timeout', '5'], {
     now, WebSocket, timers: clock.timers, env: source === 'env' ? { SYNCKY_FAST_PATH: 'off' } : {},
-    fetch: async (url, options) => Response.json(options.method === 'POST' ? pending : { status: 'pending' }),
+    fetch: async () => Response.json({ status: 'pending' }),
     sleep: async ms => { assert.ok(sleeps.length < 3); sleeps.push(ms); clock.advance(ms); },
   });
   assert.equal(result.code, 4);
@@ -103,71 +121,205 @@ test('receive exposes explicit record output while other commands refuse it', ()
   assert.throws(() => parseArgs(['inbox', '--emit-records']), /unknown option/);
 });
 
-function commandReceiveHome(t, { enforceFloor = false } = {}) {
-  const { home, transport } = setup(t);
-  saveSecrets(home, { private_key: keys.agent.sk, public_key: keys.agent.pk,
-    token: `sk_${identity.hub_id}_${'T'.repeat(40)}`, webhook_secret: `whsec_${'W'.repeat(43)}` });
-  saveConfig(home, { relay_url: 'https://relay.example', name: 'Test', fast_path: 'off', heartbeat: 'off' });
-  let at = Date.parse('2026-11-05T12:00:00Z'), messages = [], retryAfter, polledAt, lastDataSend, seq = 1;
-  const queries = [];
-  const run = (args, opts) => runCli(['--home', home, ...args], { now: () => new Date(at),
-    fetch: async (rawUrl, { method, body }) => {
-      const url = new URL(rawUrl);
-      if (url.pathname === '/v1/acks') return Response.json({ acked: 1 });
-      if (url.pathname !== '/v1/messages') return Response.json({ state: 'active' });
-      if (method === 'POST') {
-        if (JSON.parse(body).kind === 'data') lastDataSend = at;
-        return Response.json({ seq: ++seq }, { status: 201 });
-      }
-      const commandAck = url.searchParams.get('command_ack');
-      queries.push(commandAck);
-      if (enforceFloor && polledAt !== undefined && at < polledAt + 300_000) {
-        const ackWindow = commandAck === '1' && lastDataSend !== undefined && at < lastDataSend + RESPONSE_WAIT_MS;
-        const ackDue = polledAt + 25_000;
-        if (!ackWindow || (polledAt >= lastDataSend && at < ackDue)) {
-          const due = ackWindow && ackDue < lastDataSend + RESPONSE_WAIT_MS ? ackDue : polledAt + 300_000;
-          retryAfter = { seconds: Math.ceil((due - at) / 1000), reason: 'agent_poll_floor' };
-        }
-      }
-      if (retryAfter !== undefined) {
-        const { seconds, reason } = retryAfter;
-        retryAfter = undefined;
-        return Response.json({ error: 'rate_limited', details: { retry_after_s: seconds, reason } },
-          { status: 429, headers: { 'Retry-After': String(seconds) } });
-      }
-      polledAt = at;
-      return Response.json({ messages, next_after: messages.at(-1)?.seq ?? 0, has_more: false });
-    }, ...opts,
+test('inbox refuses a repeated prune flag before parsing the final ID', () => {
+  assert.throws(() => parseArgs(['inbox', '--prune', 'first', '--prune=second']), /only be specified once/);
+});
+
+test('receive emits only clipboard metadata and inbox returns the text', async t => {
+  const phone = commandReceiveHome(t);
+  const text = 'Private clipboard fixture text';
+  await phone.offer(1, { v: 1, type: 'clipboard', text });
+  const result = await phone.run(['receive', '--once', '--emit-records']);
+  assert.equal(result.code, 0);
+  const emitted = JSON.parse(result.stdout);
+  assert.equal(emitted.type, 'clipboard');
+  assert.equal(emitted.inner, undefined);
+  assert.ok(!result.stdout.includes(text) && !result.stderr.includes(text));
+  const inbox = await phone.run(['inbox', '--type', 'clipboard']);
+  assert.equal(inbox.code, 0);
+  assert.equal(JSON.parse(inbox.stdout).records[0].inner.text, text);
+});
+
+test('send --validate accepts clipboard text longer than the old 4096-byte cap', async t => {
+  const phone = commandReceiveHome(t);
+  const send = text => phone.run(['send', '--type', 'commands', '--json', '-', '--validate'], {
+    stdin: Readable.from([JSON.stringify({ v: 1, type: 'commands', commands: [
+      { command_id: 'copy', version: 1, op: 'action', type: 'clipboard', text },
+    ] })]),
   });
-  const receive = async () => {
-    const result = await run(['receive', '--once']);
-    assert.equal(result.code, 0);
-    return result.stderr.trim().split('\n').map(line => JSON.parse(line)).find(line => line.event === 'receive_cycle');
-  };
-  const send = async () => {
-    const date = new Date(at).toISOString().replace('.000Z', 'Z');
-    const result = await run(['send', '--type', 'commands', '--json', '-'], { stdin: Readable.from([JSON.stringify({
-      v: 1, type: 'commands', commands: [{ command_id: 'write-1', version: 1, op: 'write', type: 'dietary_water',
-        value: 0.25, unit: 'L', start: date, end: date }],
-    })]) });
-    assert.equal(result.code, 0);
-    assert.equal(JSON.parse(result.stdout).state, 'sent');
-  };
-  const sendInner = async inner => {
-    const result = await run(['send', '--type', inner.type, '--json', '-'], { stdin: Readable.from([JSON.stringify({ v: 1, ...inner })]) });
-    assert.equal(result.code, 0);
-    assert.equal(JSON.parse(result.stdout).state, 'sent');
-  };
-  const sendControl = (kind, ref = 'a') => sendInner({ type: `${kind}_request`, request_ref: ref.repeat(32),
-    created_at: formatTimestamp(at), expires_at: formatTimestamp(at + 86400000),
-    ...(kind === 'access' && { read: ['steps'], write: [] }) });
-  return { home, run, receive, send, sendInner, sendControl, queries, advance: ms => { at += ms; },
-    relayPolledAt: () => (polledAt = at),
-    limitNextPoll: (seconds, reason) => { retryAfter = { seconds, reason }; },
-    deliver: async (seq, acks) => { messages = [await delivery(transport, seq, { v: 1, type: 'sync', samples: [], acks, more: false })]; },
-    deliverInner: async (seq, inner) => { messages = [await delivery(transport, seq, inner)]; },
-  };
+  const accepted = await send('🙂'.repeat(4096));
+  assert.equal(accepted.code, 0);
+  assert.deepEqual(JSON.parse(accepted.stdout), { valid: true });
+});
+
+const findPhone = { command_id: 'ring', version: 1, op: 'action', type: 'find_phone' };
+const notification = { command_id: 'notice', version: 1, op: 'action', type: 'notification', title: 'Ready' };
+const commandBatch = commands => ({ v: 1, type: 'commands', commands });
+const sendActions = (phone, commands, flags = []) => phone.run(['send', '--type', 'commands', '--json', '-', ...flags], {
+  stdin: Readable.from([JSON.stringify(commandBatch(commands))]),
+});
+
+async function assertNoSend(phone) {
+  assert.equal(phone.posts.length, 0);
+  const status = await phone.run(['status', '--json']);
+  assert.equal(status.code, 0);
+  assert.deepEqual(JSON.parse(status.stdout).outbox, { pending: 0, sent: 0, failed: 0 });
 }
+
+const calendarEvent = { command_id: 'event', version: 1, op: 'action', type: 'calendar_event', title: 'Test', date: '2026-12-05' };
+const busyHint = errorHint('action_unavailable', 'busy_unsupported');
+
+async function calendarPhone(t, actions) {
+  const phone = commandReceiveHome(t);
+  await phone.offer(1, { v: 1, type: 'sync', samples: [], actions, more: false });
+  await phone.receive();
+  return phone;
+}
+
+test('CLI and MCP deliver the destination and write set on item edits', async t => {
+  const phone = await calendarPhone(t, ['calendar_event', 'reminder']);
+  for (const [type, target] of [['calendar_event', { calendar: 'Work' }], ['reminder', { list: 'Home' }]]) {
+    const command = { command_id: type, version: 1, op: 'action', type, item: 'a'.repeat(32), target_set: 'b'.repeat(32), ...target };
+    const inner = commandBatch([command]);
+    assert.equal((await sendActions(phone, [command], ['--validate'])).code, 0);
+    if (type === 'calendar_event') {
+      assert.equal((await sendActions(phone, [command])).code, 0);
+    } else {
+      const request = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: {
+        name: 'syncky_send', arguments: { type: 'commands', inner },
+      } };
+      await phone.run(['mcp'], { stdin: Readable.from([JSON.stringify(request) + '\n']) });
+    }
+    const opened = await phone.transport.receive({ envelope: phone.posts.at(-1), hubId: identity.hub_id,
+      self: { memberId: keys.dev1.member_id, privateKey: b64uDecode(keys.dev1.sk) }, senderKeyOf: () => b64uDecode(keys.agent.pk) });
+    assert.deepEqual(opened.inner, inner);
+  }
+});
+
+test('send --if-free refuses a phone offering calendar reads without busy times', async t => {
+  const phone = await calendarPhone(t, ['calendar_event', 'calendar_read']);
+  const result = await sendActions(phone, [calendarEvent], ['--if-free']);
+  assert.equal(result.code, 4);
+  assert.deepEqual(JSON.parse(result.stderr), { error: 'action_unavailable', detail: 'busy_unsupported', hint: busyHint });
+  await assertNoSend(phone);
+});
+
+test('MCP refuses a calendar-only conflict check on a phone without busy times', async t => {
+  const phone = await calendarPhone(t, ['calendar_read']);
+  const request = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: {
+    name: 'syncky_send', arguments: { type: 'commands', inner: commandBatch([{ ...calendarEvent, if_free: 'calendar' }]) },
+  } };
+  const response = await phone.run(['mcp'], { stdin: Readable.from([JSON.stringify(request) + '\n']) });
+  const { result } = JSON.parse(response.stdout);
+  assert.equal(result.isError, true);
+  assert.deepEqual(result.structuredContent, { code: 'action_unavailable', detail: 'busy_unsupported', hint: busyHint });
+  await assertNoSend(phone);
+});
+
+test('thin runtime refuses the whole batch when a later event needs unsupported busy times', async t => {
+  const phone = await calendarPhone(t, ['calendar_event', 'calendar_read']);
+  const runtime = createRuntime({ home: phone.home, env: {}, fetch: () => assert.fail('unexpected network') });
+  const inner = commandBatch([calendarEvent, { ...calendarEvent, command_id: 'checked', if_free: true }]);
+  await assert.rejects(runtime.send({ type: 'commands', inner }), { code: 'action_unavailable', detail: 'busy_unsupported', message: busyHint });
+  await assertNoSend(phone);
+});
+
+test('send --if-free with calendar reading off asks for reading access instead of an update', async t => {
+  const phone = await calendarPhone(t, ['calendar_event']);
+  const result = await sendActions(phone, [calendarEvent], ['--if-free']);
+  assert.equal(result.code, 4);
+  assert.deepEqual(JSON.parse(result.stderr), { error: 'action_unavailable', detail: 'read_off', hint: errorHint('action_unavailable', 'read_off') });
+  await assertNoSend(phone);
+});
+
+test('before the first sync only the event sent with if_free gets the busy hint on unexpected_field', async t => {
+  const phone = commandReceiveHome(t);
+  const commands = [calendarEvent, { ...calendarEvent, command_id: 'checked', if_free: true }];
+  assert.equal(JSON.parse((await sendActions(phone, commands)).stdout).state, 'sent');
+  phone.advance(2000);
+  const outcome = { status: 'rejected', reason: 'invalid', detail: 'unexpected_field' };
+  await phone.deliver(3, commands.map(({ command_id, version }) => ({ command_id, version, ...outcome })));
+  await phone.receive();
+  const waits = JSON.parse((await phone.run(['status', '--json'])).stdout).transport.response_waits;
+  for (const command of commands) {
+    const wait = waits.find(w => w.command_id === command.command_id);
+    assert.deepEqual(wait.outcome, outcome);
+    assert.equal(wait.notice, command.if_free ? busyHint : undefined);
+  }
+});
+
+test('send --if-free accepts a phone advertising busy times', async t => {
+  const phone = await calendarPhone(t, ['calendar_busy', 'calendar_event', 'calendar_read']);
+  const result = await sendActions(phone, [calendarEvent], ['--if-free', 'calendar']);
+  assert.equal(JSON.parse(result.stdout).state, 'sent');
+  assert.equal(phone.posts.length, 1);
+});
+
+test('send uses an authenticated urgent wake after the phone reports Find phone', async t => {
+  const phone = commandReceiveHome(t);
+  await phone.offer(1, { v: 1, type: 'sync', samples: [], actions: ['find_phone'], more: false });
+  await phone.receive();
+  const open = envelope => phone.transport.receive({ envelope, hubId: identity.hub_id,
+    self: { memberId: keys.dev1.member_id, privateKey: b64uDecode(keys.dev1.sk) }, senderKeyOf: () => b64uDecode(keys.agent.pk) });
+  for (const commands of [[findPhone], [findPhone, { ...findPhone, command_id: 'ring-2' }]]) {
+    const result = await sendActions(phone, commands);
+    assert.equal(result.code, 0);
+    assert.equal(JSON.parse(result.stdout).state, 'sent');
+    const { feature, wake, ...unmarked } = phone.posts.at(-1);
+    assert.equal(feature, 'find_phone');
+    assert.equal(wake, 'urgent');
+    assert.deepEqual((await open({ ...unmarked, feature, wake })).inner, commandBatch(commands));
+    await assert.rejects(open(unmarked), { code: 'hpke_open_failed' });
+  }
+  assert.equal(phone.posts.length, 2);
+});
+
+for (const [report, actions] of [['no action list', undefined], ['an empty action list', []], ['only notifications', ['notification']]]) {
+  test(`send refuses Find phone when the phone reports ${report}`, async t => {
+    const phone = commandReceiveHome(t);
+    await phone.offer(1, { v: 1, type: 'sync', samples: [], actions, more: false });
+    await phone.receive();
+    const result = await sendActions(phone, [findPhone]);
+    assert.equal(result.code, 4);
+    assert.equal(JSON.parse(result.stderr).error, 'action_unavailable');
+    await assertNoSend(phone);
+  });
+}
+
+test('MCP refuses a mixed Find phone batch before the first sync', async t => {
+  const phone = commandReceiveHome(t);
+  const request = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: {
+    name: 'syncky_send', arguments: { type: 'commands', inner: commandBatch([notification, findPhone]) },
+  } };
+  const response = await phone.run(['mcp'], { stdin: Readable.from([JSON.stringify(request) + '\n']) });
+  assert.equal(response.code, 0);
+  const { result } = JSON.parse(response.stdout);
+  assert.equal(result.isError, true);
+  assert.equal(result.structuredContent.code, 'schema_invalid');
+  assert.equal(result.structuredContent.detail, 'action_mixed');
+  await assertNoSend(phone);
+});
+
+test('send refuses to mix Find phone with other commands even when the phone supports it', async t => {
+  const phone = commandReceiveHome(t);
+  await phone.offer(1, { v: 1, type: 'sync', samples: [], actions: ['find_phone'], more: false });
+  await phone.receive();
+  const result = await sendActions(phone, [notification, findPhone]);
+  assert.equal(result.code, 4);
+  const { error, detail } = JSON.parse(result.stderr);
+  assert.equal(error, 'schema_invalid');
+  assert.equal(detail, 'action_mixed');
+  await assertNoSend(phone);
+});
+
+test('send keeps notifications on ordinary delivery when the phone has never reported actions', async t => {
+  const phone = commandReceiveHome(t);
+  const result = await sendActions(phone, [notification]);
+  assert.equal(result.code, 0);
+  assert.equal(JSON.parse(result.stdout).state, 'sent');
+  assert.equal(phone.posts.length, 1);
+  assert.equal(phone.posts[0].wake, undefined);
+});
 
 test('inbox filters request_status and status shows a diagnostics request waiting on Home', async t => {
   const phone = commandReceiveHome(t);
@@ -233,6 +385,182 @@ test('rate-workout sends a rating and surfaces an already_rated refusal for its 
   const status = JSON.parse((await phone.run(['status', '--json'])).stdout);
   const wait = status.transport.response_waits.find(w => w.command_id === 'rate-1');
   assert.deepEqual(wait.outcome, { status: 'rejected', reason: 'invalid', detail: 'already_rated' });
+});
+
+const readSet = '0123456789abcdef0123456789abcdef';
+const readingSync = (extra = {}) => ({ v: 1, type: 'sync', samples: [], acks: [], more: false,
+  actions: ['calendar_read', 'reminder_read'], read_targets: { calendar_read: { allowed: ['Work', 'Home'], set: readSet } }, ...extra });
+const event = (n, start) => ({ item: `evt_${n}`, calendar: 'Work', title: `Meeting ${n}`, start_at: start, end_at: start + 1800,
+  repeats: false, own: false, can_write: false });
+const answerPart = (part, more, events) => ({ v: 1, type: 'calendar_events', command_id: 'cal-1', version: 1, part, more, truncated: false, events });
+const readJson = async (phone, args, opts) => { const result = await phone.run(['read', ...args], opts); return { code: result.code, out: JSON.parse(result.stdout || result.stderr) }; };
+
+test('read calendar asks the phone for one shared calendar and read result joins the answer parts in order', async t => {
+  const phone = commandReceiveHome(t);
+  await phone.deliverInner(1, readingSync());
+  await phone.receive();
+  const targets = await readJson(phone, ['targets']);
+  assert.deepEqual(targets.out.calendar, { readable: true, allowed: ['Work', 'Home'], set: readSet });
+  assert.deepEqual(targets.out.reminders, { readable: true, allowed: [] });
+
+  phone.advance(1000);
+  const sent = await readJson(phone, ['calendar', '--from', '2026-11-05T00:00:00Z', '--until', '2026-11-12T00:00:00+00:00', '--calendar', 'Work', '--command-id', 'cal-1']);
+  assert.equal(sent.code, 0);
+  assert.deepEqual([sent.out.command_id, sent.out.version, sent.out.state], ['cal-1', 1, 'sent']);
+  const envelope = phone.posts.at(-1);
+  assert.equal(envelope.feature, 'calendar_read', 'the relay admits a read only under its own feature label');
+  const { inner } = await phone.transport.receive({ envelope, hubId: identity.hub_id,
+    self: { memberId: keys.dev1.member_id, privateKey: b64uDecode(keys.dev1.sk) }, senderKeyOf: () => b64uDecode(keys.agent.pk) });
+  assert.deepEqual(inner, commandBatch([{ command_id: 'cal-1', version: 1, op: 'action', type: 'calendar_read',
+    from: Date.parse('2026-11-05T00:00:00Z') / 1000, to: Date.parse('2026-11-12T00:00:00Z') / 1000,
+    calendar: 'Work', target_set: readSet }]));
+  assert.equal((await readJson(phone, ['result', 'cal-1'])).out.state, 'waiting');
+
+  const first = event(1, 1762336800), second = event(2, 1762423200);
+  phone.advance(1000);
+  await phone.deliverInner(3, answerPart(2, false, [second]));
+  await phone.receive();
+  const partial = await readJson(phone, ['result', 'cal-1']);
+  assert.equal(partial.out.state, 'waiting', 'a later part alone is not an answer');
+  assert.equal(partial.out.received_parts, 1);
+  await phone.deliverInner(4, answerPart(1, true, [first]));
+  phone.advance(30_000);
+  await phone.receive();
+  const answered = await readJson(phone, ['result', 'cal-1']);
+  assert.deepEqual(answered.out, { command_id: 'cal-1', version: 1, member_id: keys.dev1.member_id, state: 'answered',
+    type: 'calendar_events', parts: 2, truncated: false, events: [first, second] });
+});
+
+test('read result finds an answer after more than a page of other calendar answers', async t => {
+  const phone = commandReceiveHome(t);
+  const items = [event(1, 1793872800)];
+  const records = Array.from({ length: 1002 }, (_, index) => {
+    const seq = index + 1;
+    return JSON.stringify({ seq, cursor: seq, from: keys.dev1.member_id, kind: 'data', type: 'calendar_events',
+      received_at: '2026-11-05T12:00:00Z', inner: index === 1001 ? answerPart(1, false, items)
+        : { ...answerPart(1, false, []), command_id: `other-${seq}` } });
+  });
+  const inbox = join(phone.home, 'inbox');
+  fs.mkdirSync(inbox, { mode: 0o700 });
+  fs.writeFileSync(join(inbox, '2026-11-05.jsonl'), records.join('\n') + '\n', { mode: 0o600 });
+  const { code, out } = await readJson(phone, ['result', 'cal-1']);
+  assert.equal(code, 0);
+  assert.equal(out.state, 'answered');
+  assert.deepEqual(out.events, items);
+});
+
+test('read result selects a newer queued version over an older sent version', async t => {
+  const phone = commandReceiveHome(t);
+  await phone.deliverInner(1, readingSync());
+  await phone.receive();
+  const read = ['calendar', '--from', '2026-11-05T00:00:00Z', '--until', '2026-11-12T00:00:00Z', '--command-id', 'cal-1'];
+  assert.equal((await readJson(phone, read)).out.state, 'sent');
+  const limited = async () => Response.json({ error: 'rate_limited' }, { status: 429, headers: { 'Retry-After': '60' } });
+  assert.equal((await readJson(phone, [...read, '--version', '2'], { fetch: limited })).out.state, 'pending');
+
+  const { out } = await readJson(phone, ['result', 'cal-1']);
+  assert.equal(out.version, 2);
+  assert.equal(out.state, 'queued');
+  assert.equal((await readJson(phone, ['result', 'cal-1', '--version', '1'])).out.state, 'waiting');
+});
+
+test('read result refuses a command ID for a sent workout rating', async t => {
+  const phone = commandReceiveHome(t);
+  const workout = '6F1D2C3B-4A59-4E68-9B7C-8D9EAFB0C1D2';
+  const sent = await phone.run(['rate-workout', '--workout', workout, '--score', '7', '--command-id', 'rate-1']);
+  assert.equal(sent.code, 0);
+  assert.equal(JSON.parse(sent.stdout).state, 'sent');
+
+  const { code, out } = await readJson(phone, ['result', 'rate-1']);
+  assert.notEqual(code, 0);
+  assert.deepEqual([out.error, out.detail], ['invalid_input', 'not_a_read']);
+});
+
+test('a read is refused before sending when the phone has not allowed it, the name is not shared or the period is wrong', async t => {
+  const phone = commandReceiveHome(t);
+  await phone.deliverInner(1, readingSync({ actions: ['calendar_read'] }));
+  await phone.receive();
+  const posted = phone.posts.length;
+  const week = ['--from', '1762300800', '--until', '1762905600'];
+  for (const [args, error, detail] of [
+    [['reminders'], 'action_unavailable', 'read_off'],
+    [['busy', ...week], 'action_unavailable', 'busy_unsupported'],
+    [['calendar', ...week, '--calendar', 'Private'], 'invalid_input', 'not_readable'],
+    [['calendar', '--from', '1762300800', '--until', String(1762300800 + 93 * 86400)], 'invalid_input', 'bad_range'],
+    [['calendar', '--from', '2026-11-05', '--until', '2026-11-06'], 'invalid_input', 'bad_range'],
+  ]) {
+    const result = await readJson(phone, args);
+    assert.notEqual(result.code, 0, args.join(' '));
+    assert.deepEqual([result.out.error, result.out.detail], [error, detail], args.join(' '));
+    assert.equal(result.out.hint, errorHint(error, detail));
+  }
+  assert.equal(phone.posts.length, posted, 'nothing reaches the relay');
+});
+
+test('a named reminder read says the phone sent no read names when it lists reading without read targets', async t => {
+  const phone = commandReceiveHome(t);
+  await phone.deliverInner(1, readingSync());
+  await phone.receive();
+  const posted = phone.posts.length;
+  const { code, out } = await readJson(phone, ['reminders', '--list', 'Errands']);
+  assert.notEqual(code, 0);
+  assert.deepEqual([out.error, out.detail], ['invalid_input', 'no_read_names']);
+  assert.equal(out.hint, errorHint('invalid_input', 'no_read_names'));
+  assert.equal(phone.posts.length, posted);
+});
+
+test('calendar reads reject an impossible calendar date before sending', async t => {
+  const phone = commandReceiveHome(t);
+  await phone.deliverInner(1, readingSync());
+  await phone.receive();
+  const { code, out } = await readJson(phone, ['calendar', '--from', '2026-02-30T00:00:00Z', '--until', '2026-03-05T00:00:00Z']);
+  assert.notEqual(code, 0);
+  assert.deepEqual([out.error, out.detail], ['invalid_input', 'bad_range']);
+  assert.equal(phone.posts.length, 0);
+});
+
+test('a read the relay or the phone refuses, or the phone never answers, ends instead of waiting', async t => {
+  const phone = commandReceiveHome(t);
+  await phone.deliverInner(1, readingSync());
+  await phone.receive();
+  const week = ['--from', '1762300800', '--until', '1762905600'];
+  const featureOff = async () => Response.json({ error: 'feature_off', message: 'off' }, { status: 403 });
+  const refused = await readJson(phone, ['calendar', ...week, '--command-id', 'cal-off'], { fetch: featureOff });
+  assert.equal(refused.out.state, 'failed');
+  assert.equal(refused.out.relay_code, 'feature_off');
+  assert.equal(refused.out.hint, errorHint('feature_off', 'read_off'));
+  assert.equal((await readJson(phone, ['result', 'cal-off'])).out.state, 'not_sent');
+
+  phone.advance(1000);
+  assert.equal((await readJson(phone, ['calendar', ...week, '--command-id', 'cal-denied'])).out.state, 'sent');
+  phone.advance(1000);
+  await phone.deliver(4, [{ command_id: 'cal-denied', version: 1, status: 'rejected', reason: 'type_not_allowed', detail: 'permission_denied' }]);
+  await phone.receive();
+  const denied = await readJson(phone, ['result', 'cal-denied']);
+  assert.equal(denied.out.state, 'refused');
+  assert.deepEqual(denied.out.outcome, { status: 'rejected', reason: 'type_not_allowed', detail: 'permission_denied' });
+
+  assert.equal((await readJson(phone, ['calendar', ...week, '--command-id', 'cal-silent'])).out.state, 'sent');
+  assert.equal((await readJson(phone, ['result', 'cal-silent'])).out.state, 'waiting');
+  phone.advance(RESPONSE_WAIT_MS + 1000);
+  assert.equal((await readJson(phone, ['result', 'cal-silent'])).out.state, 'no_answer');
+  assert.equal((await readJson(phone, ['result', 'never-sent'])).out.state, 'unknown');
+});
+
+test('a sent read stops waiting on time even when its deadline record is gone', async t => {
+  const phone = commandReceiveHome(t);
+  await phone.deliverInner(1, readingSync());
+  await phone.receive();
+  const read = ['calendar', '--from', '2026-11-05T00:00:00Z', '--until', '2026-11-12T00:00:00Z', '--command-id', 'cal-1'];
+  assert.equal((await readJson(phone, read)).out.state, 'sent');
+  updateHomeState(phone.home, state => {
+    state.transport.command_wait_deadlines = {};
+    state.transport.response_waits = {};
+  });
+  phone.advance(RESPONSE_WAIT_MS - 1);
+  assert.equal((await readJson(phone, ['result', 'cal-1'])).out.state, 'waiting');
+  phone.advance(1);
+  assert.equal((await readJson(phone, ['result', 'cal-1'])).out.state, 'no_answer');
 });
 
 for (const [flag, value] of [['--score', '0x7'], ['--version', '1e3']]) {
@@ -461,4 +789,11 @@ test('the dependency-free command registry states the byte limits the transport 
     max_control_envelope_bytes: MAX_CONTROL_ENVELOPE_BYTES,
     max_access_envelope_bytes: MAX_ACCESS_ENVELOPE_BYTES,
   });
+});
+
+test('send help tells agents to wait on held actions and not to resend a declined one', async () => {
+  let output = '';
+  await main(['help', 'send'], { stdout: { write: text => { output += text; } } });
+  assert.ok(output.includes('On awaiting_user for a command (write, delete or action), access request or diagnostics request, ask the owner to answer on Home and wait for the final result without resending.'));
+  assert.ok(output.includes('After a declined action, do not resend until the owner asks again.'));
 });

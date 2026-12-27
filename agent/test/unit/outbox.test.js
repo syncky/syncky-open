@@ -147,20 +147,27 @@ test("relay client exposes single-attempt independent transport without changing
   assert.equal(calls.length, 3); assert.equal(calls[1].cadence, "25");
 });
 
-test("data Retry-After survives a new enqueue and restart while control still posts", async t => {
+test("data Retry-After survives a new enqueue and restart while control, Card and Home still post", async t => {
   const { home, transport } = setup(t), send = createGenericSender({ home, transport, self, now });
   await send({ type: "commands", innerText: '{"type":"commands"}' });
   let at = now().getTime(), calls = [];
   const relay = { postMessage: async body => {
-    const envelope = JSON.parse(body); calls.push(envelope.kind);
-    if (envelope.kind === "data") throw { status: 429, retryAfterS: 120 };
-    return { seq: 1 };
+    const envelope = JSON.parse(body); calls.push(envelope.feature ?? envelope.kind);
+    if (envelope.kind === "data" && !envelope.feature) throw { status: 429, code: "agent_send_budget", retryAfterS: 120 };
+    return { seq: calls.length };
   } };
   await createOutbox({ home, relay, now: () => new Date(at) }).flush();
   await send({ type: "commands", innerText: '{"type":"commands"}' });
   await send({ type: "future", innerText: '{"type":"future"}' });
+  for (const action of [
+    { type: "card", remove: { id: "daily", revision: 1 } },
+    { type: "home", changes: [{ op: "remove", widget: "steps" }] },
+  ]) {
+    const command = { command_id: action.type, version: 1, op: "action", ...action };
+    await send({ type: "commands", innerText: JSON.stringify({ v: 1, type: "commands", commands: [command] }) });
+  }
   at += 1000; await createOutbox({ home, relay, now: () => new Date(at) }).flush();
-  assert.deepEqual(calls, ["data", "control"]);
+  assert.deepEqual(calls.sort(), ["card", "control", "data", "home"]);
 });
 
 test("migrated commands Retry-After gates new data across restart while control lanes progress", async t => {

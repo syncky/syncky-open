@@ -1,8 +1,10 @@
 import { qrSvg } from "./qr.mjs";
-import { DemoSession, WRITES } from "./session.mjs";
+import { DemoSession } from "./session.mjs";
+import { status } from "./actions.mjs";
 import { pairView } from "./view.mjs";
 
 const RELAY = __SYNCKY_RELAY__;
+const HOME_OPENS = __SYNCKY_HOME_OPENS__;
 
 const $ = (id) => document.getElementById(id);
 const text = (id, value) => {
@@ -30,7 +32,7 @@ const PHASES = {
   error: "Stopped",
 };
 
-const COMMAND_STATES = { pending: "sending…", sent: "sent, waiting for the iPhone", uncertain: "delivery unconfirmed, waiting for the iPhone", applied: "applied", rejected: "rejected", expired: "expired on the relay", not_sent: "not sent" };
+const buttons = ["water", "home", "demo"];
 
 let lastUri = null;
 
@@ -65,19 +67,17 @@ function render(state) {
     $("link").href = "#";
     text("link", "pairing link");
   }
-  $("commands").replaceChildren(
-    ...state.commands.map((c) => {
-      const li = document.createElement("li");
-      li.textContent = `${c.label}: ${COMMAND_STATES[c.state] ?? c.state}${c.reason ? ` (${c.reason})` : ""}`;
-      li.dataset.state = c.state;
-      return li;
-    }),
-  );
+  for (const button of buttons) {
+    const line = status(state.commands, button);
+    if ($(`${button}-status`).textContent !== line) text(`${button}-status`, line);
+  }
+  for (const button of ["home", "demo"]) show(`${button}-opens`, HOME_OPENS !== null && Date.now() < HOME_OPENS);
   text("count", String(state.samples.length));
   $("samples").replaceChildren(
     ...state.samples.map((s) => {
       const tr = document.createElement("tr");
-      for (const value of [s.type, s.time, s.value]) {
+      const cells = s.stat ? [s.type, `${s.start} – ${s.end}`, `${s.stat} ${s.value} ${s.unit}`] : [s.type, s.time, s.value];
+      for (const value of cells) {
         const td = document.createElement("td");
         td.textContent = value;
         tr.append(td);
@@ -94,11 +94,15 @@ function main() {
     return;
   }
   const session = new DemoSession({ relay: RELAY, onChange: render });
+  if (HOME_OPENS !== null) {
+    const date = new Date(HOME_OPENS).toLocaleDateString("en-US", { dateStyle: "long", timeZone: "UTC" });
+    for (const button of ["home", "demo"]) text(`${button}-opens-date`, date);
+  }
   render(session.state);
   $("start-button").addEventListener("click", () => session.start());
   $("again-button").addEventListener("click", () => session.pairAgain());
   $("end-button").addEventListener("click", () => session.end());
-  for (const kind of Object.keys(WRITES)) $(`write-${kind}`).addEventListener("click", () => session.write(kind));
+  for (const kind of buttons) $(`write-${kind}`).addEventListener("click", () => session.write(kind));
   addEventListener("pagehide", () => session.leaveOnUnload());
   // A page restored from the back-forward cache already left its hub on pagehide.
   addEventListener("pageshow", (event) => {

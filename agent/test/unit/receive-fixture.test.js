@@ -7,7 +7,7 @@ import { saveConfig } from '../../src/config.js';
 import { saveSecrets } from '../../src/secrets.js';
 import { createInbox } from '../../src/inbox.js';
 import { readHomeState } from '../../src/home-state.js';
-import { createFixtureRuntime } from '../support/receive-fixture.js';
+import { createFixtureRuntime, observableStatus } from '../support/receive-fixture.js';
 import { createRuntime } from '../../src/runtime.js';
 import { waitFor } from '../support/helpers.js';
 import { setup, keys, identity, now, delivery } from '../support/thin-transport.js';
@@ -52,6 +52,27 @@ test('opt-in fixture cadence polls sooner while preserving Retry-After and produ
   const production = createRuntime({ ...options, flags: { 'poll-interval': '300' } });
   assert.deepEqual(await production.poller.once(), { deferred: true, reason: 'poll_floor', next_poll_at: last + 300000 });
   assert.equal(gets, 4);
+});
+
+test('a waiting test is woken by a stored message, not by idle polls', async t => {
+  const { home, transport } = homeFixture(t);
+  let at = now().getTime(), messages = [], cursor = 0, runtime;
+  const changes = [];
+  let observed;
+  runtime = await createFixtureRuntime({ home, agentBin, env: {}, now: () => new Date(at), pollIntervalMs: 100,
+    onCycle: () => { const current = observableStatus(runtime.status()); if (current !== observed) { observed = current; changes.push(at); } },
+    fetch: async url => {
+      if (new URL(url).pathname !== '/v1/messages') return new Response(null, { status: 204 });
+      const rows = messages.splice(0); cursor = rows.at(-1)?.seq ?? cursor;
+      return Response.json({ messages: rows, next_after: cursor, has_more: false });
+    } });
+  for (let i = 0; i < 3; i++) { await runtime.poller.once(); at += 100; }
+  assert.equal(changes.length, 2, 'only the first idle poll changed what a test can observe');
+  messages = [await delivery(transport, 1)];
+  await runtime.poller.once(); at += 100;
+  await runtime.poller.once(); at += 100;
+  await runtime.poller.once();
+  assert.equal(changes.length, 3, 'the stored message is reported once at the next cycle');
 });
 
 test('fixture cadence rejects invalid intervals', async () => {

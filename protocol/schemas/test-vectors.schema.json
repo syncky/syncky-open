@@ -107,7 +107,7 @@
         "plaintext": { "type": "string" },
         "aad": {
           "type": "string",
-          "pattern": "^syncky-v1\\|hub_[A-Za-z0-9_-]{22}\\|[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\|m_(agent|dev)_[1-9][0-9]{0,5}(\\|control(\\|(diagnostics|access)=(request|reply))?|\\|diagnostics=archive)?$"
+          "pattern": "^syncky-v1\\|hub_[A-Za-z0-9_-]{22}\\|[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\|m_(agent|dev)_[1-9][0-9]{0,5}(\\|control(\\|(diagnostics|access)=(request|reply))?|\\|diagnostics=archive|\\|feature=(notification|reminder|calendar_event|alarm|clipboard|location_request)|\\|feature=find_phone\\|wake=urgent)?$"
         },
         "envelope": { "$ref": "#/$defs/envelope" }
       }
@@ -217,7 +217,7 @@
         "normalized": { "type": "object" },
         "dropped": {
           "type": "array",
-          "items": { "type": "string", "pattern": "^(/(samples|deleted|acks|commands|summaries)/(0|[1-9][0-9]*)|/acks/(0|[1-9][0-9]*)/detail|/scope|/summaries|/type)$" }
+          "items": { "type": "string", "pattern": "^(/(samples|deleted|acks|commands|summaries)/(0|[1-9][0-9]*)|/acks/(0|[1-9][0-9]*)/detail|/scope|/actions|/action_targets|/read_targets|/cards|/summaries|/type)$" }
         }
       },
       "if": { "type": "object", "properties": { "expect": { "type": "string", "const": "ok" } } },
@@ -1025,6 +1025,71 @@
       }
     },
     "webhook_destination_id": { "type": "string", "pattern": "^wh_[A-Za-z0-9_-]{22}$" },
+    "card_format_file": {
+      "type": "object",
+      "required": ["format", "generated_by", "cases"],
+      "additionalProperties": false,
+      "properties": {
+        "format": { "const": 1 },
+        "generated_by": { "type": "string" },
+        "cases": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "properties": {
+              "name": { "type": "string" },
+              "received_at": { "type": "string" },
+              "card": { "type": "object" },
+              "raw_card": { "type": "string" },
+              "outcome": { "enum": ["accepted", "clipped", "partial", "warned", "card_invalid", "too_large"] },
+              "normalized": { "type": "object" },
+              "diagnostics": { "type": "object" },
+              "sequence": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["action", "id", "revision", "outcome"],
+                  "properties": {
+                    "action": { "enum": ["set", "remove"] },
+                    "id": { "type": "string" },
+                    "revision": { "type": "integer", "minimum": 0 },
+                    "outcome": { "enum": ["applied", "stale_revision"] },
+                    "card": { "type": "object" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "card_links_file": {
+      "type": "object",
+      "required": ["format", "generated_by", "cases"],
+      "additionalProperties": false,
+      "properties": {
+        "format": { "const": 1 },
+        "generated_by": { "type": "string" },
+        "cases": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "link", "own_schemes", "own_hosts", "outcome"],
+            "properties": {
+              "name": { "type": "string" },
+              "link": { "type": "object", "required": ["label", "url"], "properties": { "label": { "type": "string" }, "url": { "type": "string" } } },
+              "own_schemes": { "type": "array", "items": { "type": "string" } },
+              "own_hosts": { "type": "array", "items": { "type": "string" } },
+              "outcome": { "enum": ["accepted", "dropped"] },
+              "normalized": { "type": "object" },
+              "reason": { "type": "string" },
+              "field": { "enum": ["label", "url"] }
+            }
+          }
+        }
+      }
+    },
     "command_policy_file": {
       "type": "object",
       "additionalProperties": false,
@@ -1047,6 +1112,7 @@
         "expect": { "type": "string", "enum": ["allow", "reject"] },
         "scope": { "$ref": "#/$defs/command_policy_scope" },
         "declined": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,63}$" } },
+        "allowed_actions": { "type": "array", "uniqueItems": true, "items": { "type": "string", "enum": ["notification", "reminder", "calendar_event", "alarm", "clipboard", "find_phone", "location_request", "calendar_read", "reminder_read", "clipboard_read", "home"] } },
         "detail": { "type": "string", "pattern": "^[a-z_]{1,32}$" },
         "reason": { "type": "string", "enum": ["type_not_allowed", "type_not_in_scope", "invalid", "value_out_of_range"] },
         "value": { "type": "number" },
@@ -1161,7 +1227,7 @@
               "name": { "$ref": "#/$defs/case_name" },
               "kind": {
                 "type": "string",
-                "pattern": "^(pair_result|pairing_prepare_error|status|unpair_result|sync_outcome|results|journal|collected|hub_state|notice_result|push_registration|pair_code_result|webhook_url_policy|webhook_link_preview|webhook_save_result|webhook_delivery_report|diagnostics_requests|access_requests|held_requests|decline_period|core_tools_[a-z][a-z_]*)$"
+                "pattern": "^(pair_result|pairing_prepare_error|status|unpair_result|sync_outcome|results|journal|collected|hub_state|notice_result|push_registration|pair_code_result|webhook_url_policy|webhook_link_preview|webhook_save_result|webhook_delivery_report|diagnostics_requests|access_requests|set_agent_allowed_actions|action_outcomes|held_requests|decline_period|core_tools_[a-z][a-z_]*)$"
               },
               "json": { "type": "string", "minLength": 2 }
             }
@@ -1175,6 +1241,15 @@
       "additionalProperties": false,
       "required": ["v", "msg_id", "kind", "from", "created_at", "recipients", "nonce", "ciphertext"],
       "allOf": [
+        {
+          "if": { "type": "object", "properties": { "feature": true }, "required": ["feature"] },
+          "then": { "type": "object", "properties": { "kind": { "const": "data" }, "access": false, "diagnostics": false } }
+        },
+        {
+          "if": { "type": "object", "properties": { "feature": { "const": "find_phone" } }, "required": ["feature"] },
+          "then": { "type": "object", "properties": { "wake": true }, "required": ["wake"] },
+          "else": { "type": "object", "properties": { "wake": false } }
+        },
         { "not": { "type": "object", "properties": { "diagnostics": true, "access": true }, "required": ["diagnostics", "access"] } },
         { "anyOf": [
           { "not": { "type": "object", "properties": { "access": true }, "required": ["access"] } },
@@ -1194,6 +1269,8 @@
         "kind": { "type": "string", "enum": ["data", "control"] },
         "diagnostics": { "type": "string", "enum": ["request", "reply", "archive"] },
         "access": { "type": "string", "enum": ["request", "reply"] },
+        "feature": { "type": "string", "enum": ["notification", "reminder", "calendar_event", "alarm", "clipboard", "location_request", "find_phone", "calendar_read", "reminder_read", "clipboard_read"] },
+        "wake": { "type": "string", "const": "urgent" },
         "from": { "$ref": "#/$defs/member_id" },
         "created_at": {
           "type": "string",

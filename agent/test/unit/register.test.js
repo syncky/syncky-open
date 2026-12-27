@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { registerAgent, AGENT_FILES, isInitialized } from '../../src/register.js';
 import { loadSecrets } from '../../src/secrets.js';
-import { readHomeState } from '../../src/home-state.js';
+import { readHomeState, updateHomeState } from '../../src/home-state.js';
+import { AGENT_VERSION, localStatus } from '../../src/runtime.js';
 import { redact } from '../../src/log.js';
 import { tempHome, runCli } from '../support/helpers.js';
 import { startRelayDouble } from '../support/relay-double.js';
@@ -22,6 +23,8 @@ test('registration writes protected file identity and no database; all credentia
   const out = JSON.parse(result.stdout), secrets = loadSecrets(home), state = readHomeState(home);
   assert.equal(out.hub_id, state.identity.hub_id); assert.equal(state.identity.public_key, secrets.public_key);
   assert.equal(relay.state.member(out.member_id, out.hub_id).publicKey, secrets.public_key);
+  assert.equal(out.self_update, 'on'); assert.match(out.self_update_notice, /SYNCKY_SELF_UPDATE=off/);
+  assert.equal(JSON.parse(fs.readFileSync(join(home, 'config.json'), 'utf8')).self_update, 'on');
   assert.equal(fs.statSync(home).mode & 0o777, 0o700);
   assert.deepEqual(fs.readdirSync(home).sort(), ['config.json', 'secrets.json', 'state.json']);
   for (const f of fs.readdirSync(home)) assert.equal(fs.statSync(join(home, f)).mode & 0o777, 0o600);
@@ -91,4 +94,40 @@ test('init preserves a bound labelled override', async t => {
   });
   assert.equal(result.code, 0, result.stderr);
   assert.equal(JSON.parse(fs.readFileSync(join(home, 'config.json'))).url_scheme, 'syncky-alpha');
+});
+
+test('an operator who sets the switch off before setup gets a home that refuses phone-requested updates', async t => {
+  const { home, init } = await fixture(t);
+  const result = await init([], { SYNCKY_SELF_UPDATE: 'off' }); assert.equal(result.code, 0);
+  const out = JSON.parse(result.stdout);
+  assert.equal(out.self_update, 'off'); assert.equal(out.self_update_notice, undefined);
+  assert.equal(JSON.parse(fs.readFileSync(join(home, 'config.json'), 'utf8')).self_update, 'off');
+});
+
+test('an operator who declines after setup saves a refusal that a leftover SYNCKY_SELF_UPDATE=on cannot undo', async t => {
+  const { home, init } = await fixture(t);
+  assert.equal((await init()).code, 0);
+  const run = (args, env = {}) => runCli(['--home', home, 'self-update', ...args], { env });
+  const saved = await run(['off'], { SYNCKY_SELF_UPDATE: 'on' }); assert.equal(saved.code, 0);
+  assert.deepEqual(JSON.parse(saved.stdout), { self_update: 'off', effective: 'off', restart_required: true });
+  assert.equal(JSON.parse(fs.readFileSync(join(home, 'config.json'), 'utf8')).name, 'Lab agent');
+  assert.equal(JSON.parse((await run([], { SYNCKY_SELF_UPDATE: 'on' })).stdout).effective, 'off');
+  const blocked = JSON.parse((await run(['on'], { SYNCKY_SELF_UPDATE: 'off' })).stdout);
+  assert.equal(blocked.self_update, 'on'); assert.equal(blocked.effective, 'off'); assert.equal(blocked.self_update_notice, undefined);
+  const enabled = JSON.parse((await run(['on'])).stdout);
+  assert.equal(enabled.effective, 'on'); assert.match(enabled.self_update_notice, /self-update off/);
+  assert.equal((await run(['maybe'])).code, 1);
+});
+
+test('status stops offering a release the receiver already runs, and --version names the runner', async t => {
+  const { home, init } = await fixture(t);
+  assert.equal((await init()).code, 0);
+  const updater = { status: () => ({}), latestAgent: () => '999.0.0' };
+  const before = localStatus(home, updater);
+  assert.equal(before.agent_version, AGENT_VERSION); assert.deepEqual(before.update, { available: '999.0.0' });
+  updateHomeState(home, state => { state.transport.receiver_version = '999.0.0'; });
+  const after = localStatus(home, updater);
+  assert.equal(after.receiver_version, '999.0.0'); assert.equal(after.update, undefined);
+  const version = await runCli(['--version']);
+  assert.equal(version.code, 0); assert.equal(version.stdout, AGENT_VERSION + '\n');
 });

@@ -3,13 +3,14 @@
 Every data kind the iOS 27 HealthKit SDK declares, with how an app may read and write it, its typical size in Syncky's wire form and what Syncky does with it.
 
 - SDKs compared on 2026-10-15: `iPhoneOS27.0` (then the default Xcode) and `iPhoneOS27.2` (Xcode 27.2); re-checked on 2026-10-18 against `iPhoneOS27.1` (the default Xcode since, the SDK of the core's committed snapshot). The identifier and enum sets are identical: 121 quantity, 72 category (1 deprecated), 6 characteristic identifiers, 86 workout activity cases, 24 other kinds and the 13 enums of the snapshot's `enums` section.
+- `iPhoneOS27.3` (Xcode 27.3, compared on 2026-12-15) adds two identifiers, both available from iOS 27.3: the quantity `HKQuantityTypeIdentifierHipCircumference` and the characteristic `HKCharacteristicTypeIdentifierReferenceSex`. That makes 122 quantity and 7 characteristic identifiers; the other sets are unchanged. On an older iOS the app does not offer these two types: it does not read them, and it refuses an agent's write to hip circumference.
 - Sizes are the compact JSON of one wire sample (inner protocol v1). Series (routes, heartbeat series) travel in parts of at most 60 000 bytes.
 
 | Kind | SDK identifier or accessor | Read | Write | Typical size | Syncky |
 | --- | --- | --- | --- | --- | --- |
-| Quantity types `quantity` | `HKQuantityTypeIdentifier*` (121, see `types.json`) | yes, standard read sheet | yes, except the types computed by Apple | ~180 B, 1 value | read since plan 4; an agent receives activity totals (`interval_sums` in `types.json`) as 15-minute interval sums and logged entries such as food and insulin raw |
+| Quantity types `quantity` | `HKQuantityTypeIdentifier*` (122, see `types.json`) | yes, standard read sheet | yes, except the types computed by Apple | ~180 B, 1 value | read since plan 4; an agent receives activity totals (`interval_sums` in `types.json`) as 15-minute interval sums and logged entries such as food and insulin raw |
 | Category types `category` | `HKCategoryTypeIdentifier*` (71, see `types.json`) | yes, standard read sheet | yes, except the types computed by Apple | ~175 B, 1 value | read since plan 4 |
-| Characteristics `characteristic` | `HKCharacteristicTypeIdentifier*` (6) | yes, standard read sheet | no, set in the Health app | ~105 B, 1 value | read since plan 4 |
+| Characteristics `characteristic` | `HKCharacteristicTypeIdentifier*` (7) | yes, standard read sheet | no, set in the Health app | ~105 B, 1 value | read since plan 4 |
 | Workout `workout` (activities, events, statistics, metadata) | `HKWorkoutTypeIdentifier` | yes, standard read sheet | yes, `HKWorkoutBuilder` required | ~220 B flat; 1–5 KB with details, bounded to 60 000 B | read since plan 4; details plan 11 |
 | Workout route `workout_route` | `HKWorkoutRouteTypeIdentifier` | yes, standard read sheet; locations through `HKWorkoutRouteQueryDescriptor` | yes, `HKWorkoutRouteBuilder` and a saved parent workout | ~130 B per point, ~1 point/s: ~470 KB per hour (~8 parts) | plan 11 |
 | Heartbeat series `heartbeat_series` | `HKDataTypeIdentifierHeartbeatSeries` | yes, standard read sheet; beats through `HKHeartbeatSeriesQueryDescriptor` | yes, `HKHeartbeatSeriesBuilder` required | ~10 B per beat, 60–120 beats: ~1.5 KB | plan 11 |

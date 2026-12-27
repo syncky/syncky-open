@@ -1,0 +1,60 @@
+{
+  "cases": [
+    {
+      "hub_id": "hub_01HZX3Q8",
+      "from": "m_agent_1",
+      "command_id": "water-2026-12-15",
+      "version": 1,
+      "confirm_number": "0971"
+    },
+    {
+      "hub_id": "hub_01HZX3Q8",
+      "from": "m_agent_1",
+      "command_id": "water-2026-12-15",
+      "version": 2,
+      "confirm_number": "2409"
+    },
+    {
+      "hub_id": "h",
+      "from": "a",
+      "command_id": "c",
+      "version": 9007199254740991,
+      "confirm_number": "8159"
+    },
+    {
+      "hub_id": "hub_ü",
+      "from": "m_agent_2",
+      "command_id": "reminder:milk",
+      "version": 12,
+      "confirm_number": "7906"
+    },
+    {
+      "hub_id": "hub_01HZX3Q8",
+      "from": "m_agent_1",
+      "command_id": "cmd-132",
+      "version": 1,
+      "confirm_number": "0020"
+    },
+    {
+      "hub_id": "hub_AAAAAAAAAAAAAAAAAAAAAA",
+      "from": "m_agent_1",
+      "command_id": "write-1",
+      "version": 1,
+      "confirm_number": "7810"
+    },
+    {
+      "hub_id": "hub_AAAAAAAAAAAAAAAAAAAAAA",
+      "from": "m_agent_1",
+      "command_id": "write-1",
+      "version": 2,
+      "confirm_number": "2618"
+    },
+    {
+      "hub_id": "hub_AAAAAAAAAAAAAAAAAAAAAA",
+      "from": "m_agent_1",
+      "command_id": "write-2",
+      "version": 2,
+      "confirm_number": "1327"
+    }
+  ]
+}

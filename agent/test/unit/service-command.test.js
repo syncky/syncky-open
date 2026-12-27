@@ -259,7 +259,7 @@ function fixture(t, { supervisor = "systemd", customHome = false, persistent = t
   function run(mode, expected, overrides) {
     const body = script.replaceAll("/etc/services.d", boot).replaceAll("/run/service", scan);
     const result = spawnSync("/bin/sh", ["-c", 'kill() { "$TEST_STATE/../bin/kill" "$@"; }\n' + body, "syncky-service", mode], {
-      env: { ...env, ...overrides }, encoding: "utf8", timeout: 15000,
+      env: { ...env, ...overrides }, encoding: "utf8",
     });
     assert.equal(result.error, undefined);
     assert.equal(result.status, 0, "the script must exit successfully for each result");
@@ -764,11 +764,11 @@ test("a legacy ExecStart continued on the next line is not trusted, since the hi
 test("a timed-out setup is stopped with every process it started", async t => {
   const root = mkdtempSync(join(tmpdir(), "syncky-service-timeout-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const childPid = join(root, "child");
+  const childPid = join(root, "child"), stopped = join(root, "stopped");
   const outcome = await runServiceScript("scheduler", "install", { env: {}, timeoutMs: 300, killGraceMs: 2000,
-    script: `exec 3>&1 >/dev/null 2>&1; /bin/sleep 30 & echo $! >'${childPid}'; wait` });
+    script: `exec 3>&1 >/dev/null 2>&1; /bin/sh -c 'trap "echo >${stopped}; exit 0" TERM; /bin/sleep 30 & wait' & echo $! >'${childPid}'; wait` });
   assert.deepEqual(outcome, { result: "scheduler-unavailable", gateway: "none" });
   const pid = Number(readFileSync(childPid, "utf8"));
-  for (let i = 0; i < 20; i++) { try { process.kill(pid, 0); } catch { break; } Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); }
-  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" }, "a gateway command left running could register a job after setup reported failure");
+  for (;;) { try { process.kill(pid, 0); } catch { break; } Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10); }
+  assert.ok(existsSync(stopped), "a gateway command left running could register a job after setup reported failure");
 });

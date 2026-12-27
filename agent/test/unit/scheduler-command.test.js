@@ -32,7 +32,13 @@ case "$tool" in
     esac ;;
   nohup|setsid) exec "$@" ;;
   timeout) [ "$1" = 30 ] || exit 2; shift; exec "$@" ;;
-  sleep) exec /bin/sleep 0.1 ;;
+  sleep)
+    root=$(dirname "$(dirname "$0")")
+    ours() { [ -n "$1" ] && case "$(/bin/ps -ww -o args= -p "$1" 2>/dev/null)" in *"$root/"*) true ;; *) false ;; esac; }
+    while ours "$(cat "$SYNCKY_AGENT_HOME/receive.pid" 2>/dev/null)" || {
+      owner=$(cat "$TEST_LOCK/pid" 2>/dev/null)
+      [ "$owner" != "$PPID" ] && ours "$owner"
+    }; do /bin/sleep 0.01; done ;;
   runner)
     [ "$1" = --home ] && [ "$2" = "$SYNCKY_AGENT_HOME" ] && [ "$3" = receive ] || exit 2
     printf '%s' "$SYNCKY_RELAY_URL" >"$TEST_STATE/received-value"
@@ -116,13 +122,13 @@ function fixture(t, { host = "openclaw", customHome = false, setsid = false, tim
   const lock = join(home, ".config/syncky-agent", name + ".lock");
   const value = "https://recipe.invalid/quote'backslash\\\nnext='literal'\n";
   const env = {
-    PATH: bin, HOME: home, SYNCKY_RUNNER: join(bin, "runner"), SYNCKY_RELAY_URL: value, TEST_STATE: state,
+    PATH: bin, HOME: home, SYNCKY_RUNNER: join(bin, "runner"), SYNCKY_RELAY_URL: value, TEST_STATE: state, TEST_LOCK: lock,
     TEST_PROCESS_ARGS: `${join(bin, "runner")} --home ${agent} receive`,
     ...(customHome ? { SYNCKY_AGENT_HOME: agent } : {}),
   };
   const read = key => existsSync(join(state, key)) ? readFileSync(join(state, key), "utf8") : "";
-  const args = (mode = "install") => ["-c", script, "syncky-scheduler", mode];
-  const options = overrides => ({ env: { ...env, ...overrides }, timeout: 15000 });
+  const args = (mode = "install") => ["-c", script, join(root, "syncky-scheduler"), mode];
+  const options = overrides => ({ env: { ...env, ...overrides } });
   function assertQuietExit(result) {
     assert.equal(result.status, 0, "the script must exit successfully for each result");
     assert.ok(!result.stdout.includes("recipe.invalid") && result.stderr === "", "the script exposed a setting or command diagnostic");
@@ -149,8 +155,10 @@ function fixture(t, { host = "openclaw", customHome = false, setsid = false, tim
   const jobsFile = host === "hermes" ? join(home, ".hermes/cron/jobs.json") : join(state, "jobs.json");
   const jobs = () => existsSync(jobsFile) ? JSON.parse(readFileSync(jobsFile, "utf8")).jobs : [];
   const setJobs = list => { mkdirSync(join(jobsFile, ".."), { recursive: true }); writeFileSync(jobsFile, JSON.stringify({ jobs: list })); };
+  const ours = pid => spawnSync("/bin/ps", ["-ww", "-o", "args=", "-p", pid], { encoding: "utf8" }).stdout.includes(root + "/");
   const waitFor = (check, label) => {
-    for (let i = 0; i < 50 && !check(); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    const pidFile = join(agent, "receive.pid"), started = existsSync(pidFile) ? readFileSync(pidFile, "utf8").trim() : "";
+    while (started && ours(started)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
     assert.ok(check(), label);
   };
   return {

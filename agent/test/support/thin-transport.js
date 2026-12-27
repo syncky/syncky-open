@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { createHomeState, readHomeState, updateHomeState } from "../../src/home-state.js";
 import { createThinPairing } from "../../src/thin-pairing.js";
 import { createThinTransport } from "../../src/thin-transport.js";
-import { b64uDecode } from "../../src/encoding.js";
+import { b64uDecode, formatTimestamp } from "../../src/encoding.js";
 import { fixture, identity, keys, messageId } from "./thin-home.js";
 import metadata from "../../package.json" with { type: "json" };
 
@@ -24,6 +24,6 @@ export function setup(t, { confirmed = true } = {}) {
 export async function delivery(transport, seq, inner = { type: "future", extra: { value: 1 } }, options = {}) {
   const envelope = await transport.sealMessage({ hubId: identity.hub_id, from: keys.dev1.member_id,
     senderPrivateKey: b64uDecode(keys.dev1.sk), recipients: [{ memberId: self.memberId, publicKey: b64uDecode(keys.agent.pk) }],
-    innerText: typeof inner === "string" ? inner : JSON.stringify(inner), msgId: messageId(seq), ...options });
+    innerText: typeof inner === "string" ? inner : JSON.stringify(inner), msgId: messageId(seq), createdAt: formatTimestamp(now()), ...options });
   return { ...envelope, seq };
 }

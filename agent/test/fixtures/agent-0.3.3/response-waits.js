@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import Ajv from 'ajv/dist/2020.js';
 import { isB64u, isTimestamp } from '../../../src/encoding.js';
 import { isMemberId, isPairingId, isUuidV7 } from '../../../src/ids.js';
@@ -117,7 +118,9 @@ let validators;
 function valid(type, inner) {
   if (!validators) {
     const ajv = new Ajv({ strict: false, validateFormats: false });
-    for (const name of ['inner-system', 'inner-sync', 'inner-diagnostics']) ajv.addSchema(loadJson(`schemas/${name}.schema.json`));
+    ajv.addSchema(loadJson('schemas/inner-system.schema.json'));
+    ajv.addSchema(loadJson('schemas/inner-diagnostics.schema.json'));
+    ajv.addSchema(JSON.parse(readFileSync(new URL('inner-sync.schema.json', import.meta.url), 'utf8')));
     const ref = (file, def) => ajv.compile({ $ref: `https://syncky.app/protocol/schemas/${file}.schema.json#/$defs/${def}` });
     validators = { access_reply: ref('inner-system', 'access_reply'), diagnostics_reply: ref('inner-system', 'diagnostics_reply'), diagnostics: ref('inner-diagnostics', 'diagnostics'), ack: ref('inner-sync', 'ack') };
   }

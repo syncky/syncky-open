@@ -1,0 +1,688 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://syncky.app/protocol/schemas/read-answer.schema.json",
+  "title": "Inner protocol v1, private replies from phone to agent inside a data envelope",
+  "description": "Answers to calendar_read, calendar_busy and reminder_read are 1 to 6 parts that share command_id and version. The command ends applied in a later sync ack only after every part was sent, and a receiver discards the parts of an answer that ended otherwise.",
+  "$defs": {
+    "home_result": {
+      "description": "One reply correlated with the final home ack by command_id and version. The reply and ack may arrive in either order.",
+      "oneOf": [
+        { "$ref": "#/$defs/home_result_success" },
+        { "$ref": "#/$defs/home_result_failure" }
+      ]
+    },
+    "home_result_success": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "type", "command_id", "version", "decided", "results"],
+      "if": { "type": "object", "properties": { "results": { "const": [] } } },
+      "then": { "type": "object", "properties": { "home": { "$ref": "#/$defs/home_snapshot" } }, "required": ["home"] },
+      "properties": {
+        "v": { "type": "integer", "const": 1 },
+        "type": { "type": "string", "const": "home_result" },
+        "command_id": { "$ref": "#/$defs/command_id" },
+        "version": { "$ref": "#/$defs/version" },
+        "decided": { "type": "string", "enum": ["auto", "user"] },
+        "results": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/home_result_row" } },
+        "home": { "$ref": "#/$defs/home_snapshot" }
+      }
+    },
+    "home_result_row": {
+      "description": "One row per change in input order, except status which has no rows. Changes to a widget removed later in the batch use an empty row.",
+      "oneOf": [
+        { "type": "object", "maxProperties": 0 },
+        {
+          "type": "object", "additionalProperties": false, "maxProperties": 2, "required": ["position"],
+          "properties": {
+            "position": { "type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "Final 1-based position among tiles visible to the requesting agent" },
+            "after": { "$ref": "#/$defs/home_result_widget" },
+            "before": { "$ref": "#/$defs/home_result_widget" },
+            "first": { "type": "boolean", "const": true },
+            "last": { "type": "boolean", "const": true }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["value", "unit"],
+          "properties": {
+            "value": { "type": "number", "exclusiveMinimum": 0 },
+            "unit": { "type": "string", "enum": ["kg", "kcal", "g", "mg", "count", "min", "h"] },
+            "kind": { "type": "string", "enum": ["minimum", "limit", "journey"] },
+            "start": { "type": "number", "exclusiveMinimum": 0 },
+            "start_date": { "type": "string", "pattern": "^(?:[0-9]{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)-(?:0[1-9]|[12][0-9]|30)|02-(?:0[1-9]|1[0-9]|2[0-8]))|(?:[0-9]{2}(?:0[48]|[2468][048]|[13579][26])|(?:[02468][048]|[13579][26])00)-02-29)(?!\\s|\\S)" }
+          },
+          "allOf": [
+            {
+              "if": { "type": "object", "required": ["start"], "properties": { "start": {} } },
+              "then": { "type": "object", "required": ["kind"], "properties": { "kind": { "const": "journey" } } }
+            },
+            {
+              "if": { "type": "object", "required": ["start_date"], "properties": { "start_date": {} } },
+              "then": { "type": "object", "required": ["start"], "properties": { "start": {} } }
+            }
+          ]
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["cleared"],
+          "properties": { "cleared": { "type": "boolean", "const": true } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["layout"],
+          "properties": { "layout": { "$ref": "#/$defs/home_layout_id" } }
+        }
+      ]
+    },
+    "home_result_widget": {
+      "description": "Any widget id of the widget grammar. A newer app may list widgets the receiver does not know; a receiver treats them as opaque widgets and keeps the result.",
+      "type": "string", "pattern": "^(?:card:)?[a-z0-9_-]{1,40}(?!\\s|\\S)"
+    },
+    "home_result_failure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "type", "command_id", "version", "failed"],
+      "properties": {
+        "v": { "type": "integer", "const": 1 },
+        "type": { "type": "string", "const": "home_result" },
+        "command_id": { "$ref": "#/$defs/command_id" },
+        "version": { "$ref": "#/$defs/version" },
+        "failed": { "$ref": "#/$defs/home_failed_change" },
+        "failures": { "type": "array", "minItems": 2, "maxItems": 50,
+          "description": "All per-change failures in ascending index order, starting with failed.",
+          "items": { "$ref": "#/$defs/home_failed_change", "not": {
+            "type": "object", "properties": { "reason": { "enum": ["revision_required", "home_changed"] } }
+          } }
+        },
+        "revision": { "type": "string", "pattern": "^[A-Za-z0-9_-]{21}[AQgw](?!\\s|\\S)", "description": "Present only for a conflict ack" },
+        "home": { "$ref": "#/$defs/home_snapshot" }
+      },
+      "dependentSchemas": { "failures": { "$ref": "#/$defs/home_failures_constraints" } },
+      "if": { "type": "object", "properties": {
+        "failed": { "type": "object", "properties": { "reason": { "const": "home_changed" } }, "required": ["reason"] }
+      }, "required": ["failed"] },
+      "then": { "type": "object", "properties": { "revision": true }, "required": ["revision"] }
+    },
+    "home_failed_change": {
+      "type": "object", "additionalProperties": false, "required": ["index", "reason"],
+      "properties": {
+        "index": { "type": "integer", "minimum": 1, "maximum": 50 },
+        "reason": { "type": "string", "enum": [
+          "health_widgets_off", "cards_off", "needs_agent_toolkit", "already_on_home", "not_on_home",
+          "unknown_widget", "unknown_position", "invalid_size", "no_goal", "goal_out_of_range",
+          "event_widgets_off", "bad_calendar", "bad_list",
+          "unknown_layout", "unknown_rule", "too_many_layouts", "too_many_rules", "id_in_use", "too_many_widgets", "revision_required", "home_changed"
+        ] }
+      }
+    },
+    "home_failures_constraints": {
+      "allOf": [
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":1}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":1}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":1}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":2}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":2}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":2}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":3}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":3}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":3}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":4}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":4}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":4}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":5}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":5}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":5}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":6}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":6}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":6}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":7}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":7}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":7}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":8}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":8}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":8}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":9}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":9}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":9}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":10}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":10}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":10}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":11}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":11}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":11}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":12}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":12}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":12}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":13}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":13}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":13}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":14}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":14}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":14}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":15}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":15}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":15}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":16}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":16}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":16}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":17}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":17}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":17}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":18}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":18}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":18}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":19}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":19}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":19}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":20}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":20}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":20}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":21}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":21}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":21}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":22}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":22}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":22}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":23}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":23}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":23}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":24}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":24}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":24}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":25}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":25}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":25}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":26}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":26}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":26}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":27}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":27}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":27}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":28}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":28}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":28}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":29}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":29}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":29}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":30}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":30}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":30}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":31}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":31}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":31}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":32}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":32}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":32}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":33}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":33}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":33}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":34}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":34}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":34}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":35}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":35}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":35}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":36}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":36}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":36}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":37}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":37}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":37}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":38}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":38}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":38}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":39}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":39}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":39}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":40}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":40}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":40}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":41}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":41}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":41}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":42}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":42}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":42}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":43}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":43}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":43}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":44}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":44}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":44}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":45}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":45}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":45}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":46}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":46}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":46}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":47}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":47}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":47}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":48}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":48}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":48}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":49}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":49}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":49}}}]}}}
+        },
+        {
+          "type": "object",
+          "properties": {"failures":{"type":"array","contains":{"type":"object","properties":{"index":{"const":50}}},"minContains":0,"maxContains":1}},
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"index":{"const":50}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"index":{"const":50}}}]}}}
+        },
+        {
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"reason":{"const":"health_widgets_off"}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"reason":{"const":"health_widgets_off"}}}]}}}
+        },
+        {
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"reason":{"const":"cards_off"}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"reason":{"const":"cards_off"}}}]}}}
+        },
+        {
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"reason":{"const":"needs_agent_toolkit"}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"reason":{"const":"needs_agent_toolkit"}}}]}}}
+        },
+        {
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"reason":{"const":"already_on_home"}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"reason":{"const":"already_on_home"}}}]}}}
+        },
+        {
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"reason":{"const":"not_on_home"}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"reason":{"const":"not_on_home"}}}]}}}
+        },
+        {
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"reason":{"const":"unknown_widget"}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"reason":{"const":"unknown_widget"}}}]}}}
+        },
+        {
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"reason":{"const":"unknown_position"}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"reason":{"const":"unknown_position"}}}]}}}
+        },
+        {
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"reason":{"const":"invalid_size"}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"reason":{"const":"invalid_size"}}}]}}}
+        },
+        {
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"reason":{"const":"no_goal"}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"reason":{"const":"no_goal"}}}]}}}
+        },
+        {
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"reason":{"const":"goal_out_of_range"}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"reason":{"const":"goal_out_of_range"}}}]}}}
+        },
+        {
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"reason":{"const":"event_widgets_off"}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"reason":{"const":"event_widgets_off"}}}]}}}
+        },
+        {
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"reason":{"const":"bad_calendar"}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"reason":{"const":"bad_calendar"}}}]}}}
+        },
+        {
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"reason":{"const":"bad_list"}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"reason":{"const":"bad_list"}}}]}}}
+        },
+        {
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"reason":{"const":"unknown_layout"}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"reason":{"const":"unknown_layout"}}}]}}}
+        },
+        {
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"reason":{"const":"unknown_rule"}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"reason":{"const":"unknown_rule"}}}]}}}
+        },
+        {
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"reason":{"const":"too_many_layouts"}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"reason":{"const":"too_many_layouts"}}}]}}}
+        },
+        {
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"reason":{"const":"too_many_rules"}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"reason":{"const":"too_many_rules"}}}]}}}
+        },
+        {
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"reason":{"const":"id_in_use"}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"reason":{"const":"id_in_use"}}}]}}}
+        },
+        {
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"reason":{"const":"too_many_widgets"}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"reason":{"const":"too_many_widgets"}}}]}}}
+        },
+        {
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"reason":{"const":"revision_required"}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"reason":{"const":"revision_required"}}}]}}}
+        },
+        {
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"reason":{"const":"home_changed"}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"reason":{"const":"home_changed"}}}]}}}
+        }
+      ]
+    },
+    "home_layout_id": { "type": "string", "pattern": "^[a-z0-9_-]{1,40}(?!\\s|\\S)" },
+    "home_snapshot": {
+      "type": "object", "additionalProperties": false, "required": ["revision", "tiles", "showing", "schedule", "layouts"],
+      "properties": {
+        "revision": { "type": "string", "pattern": "^[A-Za-z0-9_-]{22}(?!\\s|\\S)" },
+        "tiles": { "type": "array", "items": { "$ref": "#/$defs/home_snapshot_tile" } },
+        "showing": { "anyOf": [{ "$ref": "#/$defs/home_layout_id" }, { "type": "null" }] },
+        "schedule": { "$ref": "#/$defs/home_snapshot_schedule" },
+        "layouts": { "type": "array", "items": { "$ref": "#/$defs/home_snapshot_layout" } },
+        "goals": { "type": "array", "items": { "type": "object" }, "description": "Reserved for a later app version; receivers accept and ignore it." },
+        "truncated": { "const": true, "description": "The whole Home did not fit one reply: goals, then saved layouts, schedule rules and tiles were left out from the end until it fit." }
+      }
+    },
+    "home_snapshot_tile": {
+      "$ref": "#/$defs/home_snapshot_widget", "type": "object",
+      "properties": { "size": true }, "required": ["size"]
+    },
+    "home_snapshot_widget": {
+      "type": "object", "additionalProperties": false, "required": ["widget"],
+      "properties": {
+        "widget": { "$ref": "#/$defs/home_result_widget" },
+        "size": { "enum": ["compact", "expanded", "large"] },
+        "hidden": { "type": "boolean" }
+      }
+    },
+    "home_snapshot_schedule": {
+      "type": "object", "additionalProperties": false, "required": ["on", "default", "rules"],
+      "properties": {
+        "on": { "type": "boolean" },
+        "default": { "anyOf": [{ "$ref": "#/$defs/home_layout_id" }, { "type": "null" }] },
+        "rules": { "type": "array", "items": { "$ref": "#/$defs/home_snapshot_rule" } }
+      }
+    },
+    "home_snapshot_rule": {
+      "type": "object", "additionalProperties": false, "required": ["rule", "layout", "from", "days"],
+      "properties": {
+        "rule": { "$ref": "#/$defs/home_layout_id" }, "layout": { "$ref": "#/$defs/home_layout_id" },
+        "from": { "$ref": "#/$defs/home_clock" },
+        "until": { "$ref": "#/$defs/home_clock" },
+        "enabled": { "const": false },
+        "days": { "type": "array", "minItems": 1, "maxItems": 7, "uniqueItems": true,
+          "items": { "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] } }
+      }
+    },
+    "home_clock": { "type": "string", "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9](?!\\s|\\S)" },
+    "home_snapshot_layout": {
+      "type": "object", "additionalProperties": false, "required": ["layout", "name", "widgets"],
+      "properties": {
+        "layout": { "$ref": "#/$defs/home_layout_id" },
+        "name": { "type": "string", "minLength": 1, "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200e\\u200f\\u2028-\\u202e\\u2066-\\u2069\\ud800-\\udfff]+(?!\\s|\\S)" },
+        "made_by": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\ud800-\\udfff]+(?!\\s|\\S)" },
+        "widgets": { "type": "array", "items": { "$ref": "#/$defs/home_snapshot_widget" } }
+      }
+    },
+    "calendar_busy": {
+      "type": "object",
+      "description": "One part with at most 2000 intervals in total. Ends are exclusive. A truncated answer cannot establish free time.",
+      "additionalProperties": false,
+      "required": ["v", "type", "command_id", "version", "tz", "from", "to", "truncated", "busy", "all_day", "calendars"],
+      "properties": {
+        "v": { "const": 1 },
+        "type": { "const": "calendar_busy" },
+        "command_id": { "$ref": "#/$defs/command_id" },
+        "version": { "$ref": "#/$defs/version" },
+        "tz": { "type": "string", "pattern": "^[A-Za-z0-9_+./-]{1,128}$" },
+        "from": { "$ref": "#/$defs/epoch_seconds" },
+        "to": { "$ref": "#/$defs/epoch_seconds" },
+        "truncated": { "type": "boolean" },
+        "calendars": { "type": "integer", "minimum": 1 },
+        "busy": { "type": "array", "maxItems": 2000, "items": { "$ref": "#/$defs/busy_interval" } },
+        "all_day": { "type": "array", "maxItems": 2000, "items": { "$ref": "#/$defs/busy_days" } }
+      }
+    },
+    "busy_interval": {
+      "type": "object", "additionalProperties": false, "required": ["start_at", "end_at", "kind"],
+      "properties": {
+        "start_at": { "$ref": "#/$defs/epoch_seconds" },
+        "end_at": { "$ref": "#/$defs/epoch_seconds" },
+        "kind": { "enum": ["busy", "tentative", "unavailable"] }
+      }
+    },
+    "busy_days": {
+      "type": "object", "additionalProperties": false, "required": ["date", "end_date", "kind"],
+      "properties": {
+        "date": { "$ref": "#/$defs/date_only" },
+        "end_date": { "$ref": "#/$defs/date_only" },
+        "kind": { "enum": ["busy", "tentative", "unavailable"] }
+      }
+    },
+    "calendar_events": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "type", "command_id", "version", "part", "more", "truncated", "events"],
+      "properties": {
+        "v": { "type": "integer", "const": 1 },
+        "type": { "type": "string", "const": "calendar_events" },
+        "command_id": { "$ref": "#/$defs/command_id" },
+        "version": { "$ref": "#/$defs/version" },
+        "part": { "$ref": "#/$defs/part" },
+        "more": { "type": "boolean", "description": "true on every part but the last" },
+        "truncated": { "type": "boolean", "description": "true when the period held more than one answer carries (500 items or 1,048,576 encoded bytes); ask again for a shorter period" },
+        "events": { "type": "array", "maxItems": 500, "items": { "$ref": "#/$defs/event" } }
+      }
+    },
+    "reminders": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "type", "command_id", "version", "part", "more", "truncated", "reminders"],
+      "properties": {
+        "v": { "type": "integer", "const": 1 },
+        "type": { "type": "string", "const": "reminders" },
+        "command_id": { "$ref": "#/$defs/command_id" },
+        "version": { "$ref": "#/$defs/version" },
+        "part": { "$ref": "#/$defs/part" },
+        "more": { "type": "boolean" },
+        "truncated": { "type": "boolean" },
+        "reminders": { "type": "array", "maxItems": 500, "items": { "$ref": "#/$defs/reminder" } }
+      }
+    },
+    "event": {
+      "description": "A timed event carries start_at and end_at, an all-day event date and end_date. Text limits are UTF-8 bytes, checked separately from maxLength; a *_truncated flag is present only when the phone cut that text.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["item", "calendar", "title", "repeats", "own", "can_write"],
+      "properties": {
+        "item": { "$ref": "#/$defs/item" },
+        "calendar": { "$ref": "#/$defs/destination" },
+        "title": { "$ref": "#/$defs/line_512" },
+        "title_truncated": { "type": "boolean", "const": true },
+        "start_at": { "$ref": "#/$defs/epoch_seconds" },
+        "end_at": { "$ref": "#/$defs/epoch_seconds" },
+        "date": { "$ref": "#/$defs/date_only" },
+        "end_date": { "$ref": "#/$defs/date_only" },
+        "location": { "$ref": "#/$defs/line_512" },
+        "location_truncated": { "type": "boolean", "const": true },
+        "notes": { "$ref": "#/$defs/notes" },
+        "notes_truncated": { "type": "boolean", "const": true },
+        "repeats": { "type": "boolean", "description": "true for one occurrence of a repeating event; an edit or delete by item applies to this occurrence only" },
+        "own": { "$ref": "#/$defs/own" },
+        "can_write": { "$ref": "#/$defs/can_write" }
+      },
+      "oneOf": [
+        { "type": "object", "properties": { "start_at": true, "end_at": true, "date": false, "end_date": false }, "required": ["start_at", "end_at"] },
+        { "type": "object", "properties": { "date": true, "end_date": true, "start_at": false, "end_at": false }, "required": ["date", "end_date"] }
+      ]
+    },
+    "reminder": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["item", "list", "title", "completed", "own", "can_write"],
+      "properties": {
+        "item": { "$ref": "#/$defs/item" },
+        "list": { "$ref": "#/$defs/destination" },
+        "title": { "$ref": "#/$defs/line_512" },
+        "title_truncated": { "type": "boolean", "const": true },
+        "notes": { "$ref": "#/$defs/notes" },
+        "notes_truncated": { "type": "boolean", "const": true },
+        "due_at": { "$ref": "#/$defs/epoch_seconds" },
+        "due_date": { "$ref": "#/$defs/date_only" },
+        "priority": { "type": "integer", "minimum": 0, "maximum": 9 },
+        "completed": { "type": "boolean" },
+        "completed_at": { "$ref": "#/$defs/epoch_seconds" },
+        "own": { "$ref": "#/$defs/own" },
+        "can_write": { "$ref": "#/$defs/can_write" }
+      },
+      "not": { "type": "object", "properties": { "due_at": true, "due_date": true }, "required": ["due_at", "due_date"] },
+      "if": { "type": "object", "properties": { "completed_at": true }, "required": ["completed_at"] },
+      "then": { "type": "object", "properties": { "completed": { "const": true } } }
+    },
+    "item": {
+      "description": "An opaque reference to this item for this agent, stable across answers. Use it as item in a calendar_event or reminder command. The phone forgets a reference 7 days after it last sent it.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}(?!\\s|\\S)"
+    },
+    "own": { "type": "boolean", "description": "true when this agent created the item" },
+    "can_write": { "type": "boolean", "description": "true when an edit or delete by item may be asked for this item now" },
+    "destination": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\ud800-\\udfff]*(?!\\s|\\S)" },
+    "line_512": { "type": "string", "maxLength": 512, "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\ud800-\\udfff]*(?!\\s|\\S)" },
+    "notes": { "description": "Free text with line feeds, at most 2048 UTF-8 bytes.", "type": "string", "minLength": 1, "maxLength": 2048, "pattern": "^[^\\u0000-\\u0009\\u000b-\\u001f\\u007f-\\u009f\\ud800-\\udfff]*(?!\\s|\\S)" },
+    "command_id": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,64}(?!\\s|\\S)" },
+    "version": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+    "part": { "type": "integer", "minimum": 1, "maximum": 6 },
+    "epoch_seconds": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+    "date_only": { "type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])(?!\\s|\\S)" }
+  }
+}

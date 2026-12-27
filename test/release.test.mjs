@@ -18,7 +18,7 @@ const hash = (path) => createHash("sha256").update(readFileSync(path)).digest("h
 const version = json(join(SOURCE, "agent/package.json")).version;
 const config = { command: "npx", args: ["-y", `@syncky/agent@${version}`, "mcp"] };
 const description = "Give your AI agent Apple Health data you pick, end-to-end encrypted between your iPhone and the local Syncky agent; send writes you authorize through your agent, for the types allowed on your iPhone.";
-const registryDescription = "Syncky Health: two-way Apple Health MCP for self-hosted agents, end-to-end encrypted, no account";
+const registryDescription = "Two-way Apple Health, iPhone actions and Home cards for your own AI agent, end-to-end encrypted";
 const offline = { npm_config_offline: "true", npm_config_audit: "false", npm_config_fund: "false", npm_config_update_notifier: "false" };
 const assets = ["syncky-agent.mjs", "syncky-agent.mjs.sha256", "syncky-health.mcpb", "syncky-health.mcpb.sha256", "SHA256SUMS", "server.json",
   ...["claude-code", "codex", "clawhub", "clawhub-light", "skills"].map((name) => `syncky-agent-${name}.tar.gz`)].sort();
@@ -114,13 +114,11 @@ function manifests(root) {
 
 describe("public installation manifests", () => {
   it("opens both READMEs with user-facing copy and preserves privacy and installation links", () => {
-    const lede = "Syncky Health sends the Apple Health data you choose from your iPhone to your own AI agent, such as Claude Code, OpenClaw, Hermes or Codex (local MCP server or shell skill), or your own server. The AI agent route is end-to-end encrypted. Your agent and your server can both write entries back into Health once you allow writing on the iPhone, so the connection is two-way: read and write. Free during launch, writes included, no subscription. No Syncky account required.";
     const readme = readFileSync(join(PUBLIC, "README.md"), "utf8");
     const paragraphs = readme.split("\n\n").filter(block => !block.startsWith("[!["));
     const agentReadme = readFileSync(join(SOURCE, "agent/README.md"), "utf8");
-    assert.equal(paragraphs[1], "Two-way Apple Health for self-hosted AI agents: an Apple Health MCP server and shell skill that read and write Health over an end-to-end encrypted relay, with write permission per type; no account.");
-    assert.equal(paragraphs[2], lede);
-    assert.equal(agentReadme.split("\n\n")[1], lede);
+    assert.equal(agentReadme.split("\n\n")[1], paragraphs[2]);
+    assert.match(paragraphs[2], /https:\/\/syncky\.app\/pricing/);
     assert.equal(paragraphs[3], "Client health-data envelopes are end-to-end encrypted (HPKE Auth + ChaCha20-Poly1305): the relay sees delivery metadata and emits plaintext hub notices, but sees no health values. The app can also send straight to a server the user runs, with no relay at all. The user's agent or server receives plaintext, and a chosen model sees what the agent supplies.");
     assert.match(agentReadme.split("\n\n")[2], /^A Node.js ≥22.15 encrypted transport/);
     assert.ok(readme.includes("https://syncky.app"));

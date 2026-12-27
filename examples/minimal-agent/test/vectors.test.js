@@ -43,7 +43,8 @@ describe("envelopes.json", () => {
   });
   for (const c of cases) {
     it(`${c.name}: every recipient opens it to the exact inner bytes`, async () => {
-      assert.equal(envelopeAad(c.hub_id, c.envelope.msg_id, c.envelope.from, c.envelope.kind, c.envelope.diagnostics, c.envelope.access), c.aad);
+      const { msg_id, from, kind, diagnostics, access, feature, wake } = c.envelope;
+      assert.equal(envelopeAad(c.hub_id, msg_id, from, kind, diagnostics, access, feature, wake), c.aad);
       for (const r of c.recipients) {
         const text = await openEnvelope(c.envelope, {
           hubId: c.hub_id,

@@ -1,3 +1,4 @@
+import { startLegacyPairing } from './legacy-pairing.js';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import fs from 'node:fs';
@@ -104,7 +105,7 @@ export async function proveSkillExtension(t) {
           assert.equal(reply.error, undefined); return reply.result;
         };
         const identity = await ok(['init', '--relay', relay.url, '--name', 'Extension fixture', '--invite', 'test-invite']);
-        const pairing = await ok(['pair', '--v1', '--json'], '', true);
+        const pairing = await startLegacyPairing(home, { v1: true, fetch });
         const phone = createFakePhone({ relayUrl: relay.url }); await phone.pair(pairing.uri);
         const clock = receiverClock();
         let receivedCount = 0;

@@ -447,6 +447,29 @@
       "dropped": []
     },
     {
+      "name": "calendar_if_free_refused",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"acks\":[{\"command_id\":\"c_1\",\"version\":1,\"status\":\"rejected\",\"reason\":\"invalid\",\"detail\":\"slot_taken\"}]}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [
+          {
+            "command_id": "c_1",
+            "version": 1,
+            "status": "rejected",
+            "reason": "invalid",
+            "detail": "slot_taken"
+          }
+        ],
+        "more": false
+      },
+      "dropped": []
+    },
+    {
       "name": "sync_ack_detail_kept",
       "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"acks\":[{\"command_id\":\"c_1\",\"version\":1,\"status\":\"rejected\",\"reason\":\"invalid\",\"detail\":\"bad_value\"}]}",
       "expect": "ok",
@@ -580,6 +603,34 @@
             "status": "rejected",
             "reason": "type_not_in_scope",
             "detail": "declined_by_user"
+          }
+        ],
+        "more": false
+      },
+      "dropped": []
+    },
+    {
+      "name": "sync_ack_notification_outcomes",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"acks\":[{\"command_id\":\"notice\",\"version\":1,\"status\":\"rejected\",\"reason\":\"type_not_allowed\",\"detail\":\"action_off\"},{\"command_id\":\"notice\",\"version\":2,\"status\":\"applied\"}]}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [
+          {
+            "command_id": "notice",
+            "version": 1,
+            "status": "rejected",
+            "reason": "type_not_allowed",
+            "detail": "action_off"
+          },
+          {
+            "command_id": "notice",
+            "version": 2,
+            "status": "applied"
           }
         ],
         "more": false
@@ -1200,6 +1251,210 @@
         "more": false
       },
       "dropped": []
+    },
+    {
+      "name": "sync_actions_enabled",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"scope\":{\"read\":\"none\",\"write\":\"none\"},\"actions\":[\"notification\"]}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "scope": {
+          "read": "none",
+          "write": "none"
+        },
+        "actions": [
+          "notification"
+        ]
+      },
+      "dropped": []
+    },
+    {
+      "name": "sync_actions_cleared",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[]}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": []
+      },
+      "dropped": []
+    },
+    {
+      "name": "sync_actions_malformed_dropped",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"z_action\",\"notification\"]}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false
+      },
+      "dropped": [
+        "/actions"
+      ]
+    },
+    {
+      "name": "sync_action_targets",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"calendar_event\",\"reminder\"],\"action_targets\":{\"calendar_event\":{\"default\":\"Home\",\"allowed\":[\"Home\",\"Work\"]},\"reminder\":{\"default\":\"Errands\",\"allowed\":[\"Errands\"],\"set\":\"0123456789abcdef0123456789abcdef\"}}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": [
+          "calendar_event",
+          "reminder"
+        ],
+        "action_targets": {
+          "calendar_event": {
+            "default": "Home",
+            "allowed": [
+              "Home",
+              "Work"
+            ]
+          },
+          "reminder": {
+            "default": "Errands",
+            "allowed": [
+              "Errands"
+            ],
+            "set": "0123456789abcdef0123456789abcdef"
+          }
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "sync_read_targets",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"calendar_read\",\"reminder_read\"],\"read_targets\":{\"calendar_read\":{\"allowed\":[\"Family\",\"Work\"],\"set\":\"0123456789abcdef0123456789abcdef\"},\"reminder_read\":{\"allowed\":[\"Errands\"],\"set\":\"fedcba9876543210fedcba9876543210\"}}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": [
+          "calendar_read",
+          "reminder_read"
+        ],
+        "read_targets": {
+          "calendar_read": {
+            "allowed": [
+              "Family",
+              "Work"
+            ],
+            "set": "0123456789abcdef0123456789abcdef"
+          },
+          "reminder_read": {
+            "allowed": [
+              "Errands"
+            ],
+            "set": "fedcba9876543210fedcba9876543210"
+          }
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "sync_read_targets_with_default_dropped",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"calendar_read\"],\"read_targets\":{\"calendar_read\":{\"default\":\"Work\",\"allowed\":[\"Work\"],\"set\":\"0123456789abcdef0123456789abcdef\"}}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": [
+          "calendar_read"
+        ]
+      },
+      "dropped": [
+        "/read_targets"
+      ]
+    },
+    {
+      "name": "sync_read_kind_in_action_targets_dropped",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"calendar_read\"],\"action_targets\":{\"calendar_read\":{\"allowed\":[\"Work\"],\"set\":\"0123456789abcdef0123456789abcdef\"}}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": [
+          "calendar_read"
+        ]
+      },
+      "dropped": [
+        "/action_targets"
+      ]
+    },
+    {
+      "name": "sync_action_targets_bad_set_dropped",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"reminder\"],\"action_targets\":{\"reminder\":{\"default\":\"Errands\",\"allowed\":[\"Errands\"],\"set\":\"Errands\"}}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": [
+          "reminder"
+        ]
+      },
+      "dropped": [
+        "/action_targets"
+      ]
+    },
+    {
+      "name": "sync_action_targets_default_not_allowed_dropped",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"reminder\"],\"action_targets\":{\"reminder\":{\"default\":\"Errands\",\"allowed\":[\"Work\"]}}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": [
+          "reminder"
+        ]
+      },
+      "dropped": [
+        "/action_targets"
+      ]
     },
     {
       "name": "sync_scope_malformed_dropped_not_object",
@@ -3364,6 +3619,95 @@
       "dropped": []
     },
     {
+      "name": "commands_notification_action",
+      "json": "{\"v\":1,\"type\":\"commands\",\"commands\":[{\"command_id\":\"notice\",\"version\":2,\"op\":\"action\",\"type\":\"notification\",\"title\":\"Ready 🟢\",\"body\":\"The report is ready.\",\"deliver_at\":1791709200}]}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "commands",
+        "commands": [
+          {
+            "command_id": "notice",
+            "version": 2,
+            "op": "action",
+            "type": "notification",
+            "title": "Ready 🟢",
+            "body": "The report is ready.",
+            "deliver_at": 1791709200
+          }
+        ]
+      },
+      "dropped": []
+    },
+    {
+      "name": "commands_question_action",
+      "json": "{\"v\":1,\"type\":\"commands\",\"commands\":[{\"command_id\":\"q\",\"version\":1,\"op\":\"action\",\"type\":\"question\",\"title\":\"Ready?\",\"options\":[\"Yes\",\"No\"],\"text_reply\":true}]}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "commands",
+        "commands": [
+          {
+            "command_id": "q",
+            "version": 1,
+            "op": "action",
+            "type": "question",
+            "title": "Ready?",
+            "options": [
+              "Yes",
+              "No"
+            ],
+            "text_reply": true
+          }
+        ]
+      },
+      "dropped": []
+    },
+    {
+      "name": "commands_notification_action_expires",
+      "json": "{\"v\":1,\"type\":\"commands\",\"commands\":[{\"command_id\":\"notice\",\"version\":1,\"op\":\"action\",\"type\":\"notification\",\"title\":\"Ready\",\"expires_at\":1800000000}]}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "commands",
+        "commands": [
+          {
+            "command_id": "notice",
+            "version": 1,
+            "op": "action",
+            "type": "notification",
+            "title": "Ready",
+            "expires_at": 1800000000
+          }
+        ]
+      },
+      "dropped": []
+    },
+    {
+      "name": "commands_notification_malformed_fields_kept",
+      "json": "{\"v\":1,\"type\":\"commands\",\"commands\":[{\"command_id\":\"notice\",\"version\":1,\"op\":\"action\",\"type\":\"notification\",\"title\":7,\"body\":null,\"deliver_at\":\"tomorrow\",\"extra\":[\"raw\"]}]}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "commands",
+        "commands": [
+          {
+            "command_id": "notice",
+            "version": 1,
+            "op": "action",
+            "type": "notification",
+            "title": 7,
+            "body": null,
+            "deliver_at": "tomorrow",
+            "extra": [
+              "raw"
+            ]
+          }
+        ]
+      },
+      "dropped": []
+    },
+    {
       "name": "commands_unknown_fields_kept_after_known_keys",
       "json": "{\"v\":1,\"type\":\"commands\",\"commands\":[{\"note\":\"from the agent\",\"end\":\"2026-10-11T08:00:00Z\",\"version\":1,\"unit\":\"L\",\"meta\":{\"b\":2.0,\"a\":[1.0,2.5,\"3\"]},\"value\":0.5,\"type\":\"dietary_water\",\"start\":\"2026-10-11T08:00:00Z\",\"op\":\"write\",\"command_id\":\"c_1\"}],\"x_top\":true}",
       "expect": "ok",
@@ -4883,6 +5227,429 @@
       "expect": "invalid"
     },
     {
+      "name": "system_location_tracking",
+      "json": "{\"v\":1,\"type\":\"location\",\"source\":\"tracking\",\"latitude\":12.345,\"longitude\":-89.25,\"horizontal_accuracy\":8,\"timestamp\":\"2026-11-26T08:10:00Z\"}",
+      "kind": "control",
+      "expect": "invalid"
+    },
+    {
+      "name": "system_location_significant_change",
+      "json": "{\"v\":1,\"type\":\"location\",\"source\":\"significant_change\",\"latitude\":12.345,\"longitude\":-89.25,\"horizontal_accuracy\":65,\"timestamp\":\"2026-11-26T08:10:00Z\"}",
+      "kind": "control",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "location",
+        "source": "significant_change",
+        "latitude": 12.345,
+        "longitude": -89.25,
+        "horizontal_accuracy": 65,
+        "timestamp": "2026-11-26T08:10:00Z"
+      },
+      "dropped": []
+    },
+    {
+      "name": "system_location_significant_change_identity",
+      "json": "{\"v\":1,\"type\":\"location\",\"source\":\"significant_change\",\"latitude\":12.345,\"longitude\":-89.25,\"horizontal_accuracy\":65,\"timestamp\":\"2026-11-26T08:10:00Z\",\"command_id\":\"loc-1\",\"version\":2}",
+      "kind": "control",
+      "expect": "invalid"
+    },
+    {
+      "name": "system_location_request",
+      "json": "{\"v\":1,\"type\":\"location\",\"source\":\"request\",\"latitude\":12.345,\"longitude\":-89.25,\"horizontal_accuracy\":8,\"timestamp\":\"2026-11-26T08:10:00Z\",\"command_id\":\"loc-1\",\"version\":2}",
+      "kind": "control",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "location",
+        "source": "request",
+        "latitude": 12.345,
+        "longitude": -89.25,
+        "horizontal_accuracy": 8,
+        "timestamp": "2026-11-26T08:10:00Z",
+        "command_id": "loc-1",
+        "version": 2
+      },
+      "dropped": []
+    },
+    {
+      "name": "system_location_bad_latitude",
+      "json": "{\"v\":1,\"type\":\"location\",\"source\":\"request\",\"latitude\":90.001,\"longitude\":-89.25,\"horizontal_accuracy\":8,\"timestamp\":\"2026-11-26T08:10:00Z\",\"command_id\":\"loc-1\",\"version\":2}",
+      "kind": "control",
+      "expect": "invalid"
+    },
+    {
+      "name": "system_location_bad_longitude",
+      "json": "{\"v\":1,\"type\":\"location\",\"source\":\"request\",\"latitude\":12.345,\"longitude\":-180.001,\"horizontal_accuracy\":8,\"timestamp\":\"2026-11-26T08:10:00Z\",\"command_id\":\"loc-1\",\"version\":2}",
+      "kind": "control",
+      "expect": "invalid"
+    },
+    {
+      "name": "system_location_bad_accuracy",
+      "json": "{\"v\":1,\"type\":\"location\",\"source\":\"request\",\"latitude\":12.345,\"longitude\":-89.25,\"horizontal_accuracy\":-8,\"timestamp\":\"2026-11-26T08:10:00Z\",\"command_id\":\"loc-1\",\"version\":2}",
+      "kind": "control",
+      "expect": "invalid"
+    },
+    {
+      "name": "system_location_nonfinite_accuracy",
+      "json": "{\"v\":1,\"type\":\"location\",\"source\":\"request\",\"latitude\":12.345,\"longitude\":-89.25,\"horizontal_accuracy\":1e999,\"timestamp\":\"2026-11-26T08:10:00Z\",\"command_id\":\"loc-1\",\"version\":2}",
+      "kind": "control",
+      "expect": "invalid"
+    },
+    {
+      "name": "system_location_missing_identity",
+      "json": "{\"v\":1,\"type\":\"location\",\"source\":\"request\",\"latitude\":12.345,\"longitude\":-89.25,\"horizontal_accuracy\":8,\"timestamp\":\"2026-11-26T08:10:00Z\"}",
+      "kind": "control",
+      "expect": "invalid"
+    },
+    {
+      "name": "system_location_tracking_identity",
+      "json": "{\"v\":1,\"type\":\"location\",\"source\":\"tracking\",\"latitude\":12.345,\"longitude\":-89.25,\"horizontal_accuracy\":8,\"timestamp\":\"2026-11-26T08:10:00Z\",\"command_id\":\"loc-1\",\"version\":2}",
+      "kind": "control",
+      "expect": "invalid"
+    },
+    {
+      "name": "system_location_non_utc",
+      "json": "{\"v\":1,\"type\":\"location\",\"source\":\"request\",\"latitude\":12.345,\"longitude\":-89.25,\"horizontal_accuracy\":8,\"timestamp\":\"2026-11-26T08:10:00+01:00\",\"command_id\":\"loc-1\",\"version\":2}",
+      "kind": "control",
+      "expect": "invalid"
+    },
+    {
+      "name": "system_question_answer_option",
+      "json": "{\"v\":1,\"type\":\"question_answer\",\"command_id\":\"q\",\"version\":1,\"answered_at\":1800000000,\"option\":{\"index\":1,\"label\":\"Yes\"}}",
+      "kind": "control",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "question_answer",
+        "command_id": "q",
+        "version": 1,
+        "answered_at": 1800000000,
+        "option": {
+          "index": 1,
+          "label": "Yes"
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "system_question_answer_text",
+      "json": "{\"v\":1,\"type\":\"question_answer\",\"command_id\":\"q\",\"version\":1,\"answered_at\":1800000000,\"text\":\"Ready\",\"text_truncated\":true}",
+      "kind": "control",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "question_answer",
+        "command_id": "q",
+        "version": 1,
+        "answered_at": 1800000000,
+        "text": "Ready",
+        "text_truncated": true
+      },
+      "dropped": []
+    },
+    {
+      "name": "system_clipboard_multiline",
+      "json": "{\"v\":1,\"type\":\"clipboard\",\"text\":\"First\\nSecond 🙂\"}",
+      "kind": "control",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "clipboard",
+        "text": "First\nSecond 🙂"
+      },
+      "dropped": []
+    },
+    {
+      "name": "system_clipboard_at_byte_limit",
+      "json": "{\"v\":1,\"type\":\"clipboard\",\"text\":\"🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂\"}",
+      "kind": "control",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "clipboard",
+        "text": "🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂"
+      },
+      "dropped": []
+    },
+    {
+      "name": "system_clipboard_over_byte_limit",
+      "json": "{\"v\":1,\"type\":\"clipboard\",\"text\":\"🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂x\"}",
+      "kind": "control",
+      "expect": "invalid"
+    },
+    {
+      "name": "system_clipboard_missing_text",
+      "json": "{\"v\":1,\"type\":\"clipboard\"}",
+      "kind": "control",
+      "expect": "invalid"
+    },
+    {
+      "name": "system_clipboard_empty",
+      "json": "{\"v\":1,\"type\":\"clipboard\",\"text\":\"\"}",
+      "kind": "control",
+      "expect": "invalid"
+    },
+    {
+      "name": "system_clipboard_control_character",
+      "json": "{\"v\":1,\"type\":\"clipboard\",\"text\":\"First\\tSecond\"}",
+      "kind": "control",
+      "expect": "invalid"
+    },
+    {
+      "name": "system_calendar_busy",
+      "json": "{\"v\":1,\"type\":\"calendar_busy\",\"command_id\":\"cmd-busy\",\"version\":1,\"tz\":\"Europe/Vienna\",\"from\":1798790400,\"to\":1798963200,\"truncated\":false,\"busy\":[{\"start_at\":1798790400,\"end_at\":1798791300,\"kind\":\"busy\"},{\"start_at\":1798791300,\"end_at\":1798793100,\"kind\":\"unavailable\"}],\"all_day\":[{\"date\":\"2027-01-02\",\"end_date\":\"2027-01-03\",\"kind\":\"unavailable\"}],\"calendars\":2}",
+      "kind": "data",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "calendar_busy",
+        "command_id": "cmd-busy",
+        "version": 1,
+        "tz": "Europe/Vienna",
+        "from": 1798790400,
+        "to": 1798963200,
+        "truncated": false,
+        "busy": [
+          {
+            "start_at": 1798790400,
+            "end_at": 1798791300,
+            "kind": "busy"
+          },
+          {
+            "start_at": 1798791300,
+            "end_at": 1798793100,
+            "kind": "unavailable"
+          }
+        ],
+        "all_day": [
+          {
+            "date": "2027-01-02",
+            "end_date": "2027-01-03",
+            "kind": "unavailable"
+          }
+        ],
+        "calendars": 2
+      },
+      "dropped": []
+    },
+    {
+      "name": "system_calendar_busy_truncated",
+      "json": "{\"v\":1,\"type\":\"calendar_busy\",\"command_id\":\"cmd-busy\",\"version\":1,\"tz\":\"UTC\",\"from\":1798790400,\"to\":1798963200,\"truncated\":true,\"busy\":[{\"start_at\":1798790400,\"end_at\":1798792200,\"kind\":\"tentative\"}],\"all_day\":[],\"calendars\":1}",
+      "kind": "data",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "calendar_busy",
+        "command_id": "cmd-busy",
+        "version": 1,
+        "tz": "UTC",
+        "from": 1798790400,
+        "to": 1798963200,
+        "truncated": true,
+        "busy": [
+          {
+            "start_at": 1798790400,
+            "end_at": 1798792200,
+            "kind": "tentative"
+          }
+        ],
+        "all_day": [],
+        "calendars": 1
+      },
+      "dropped": []
+    },
+    {
+      "name": "system_calendar_events_first_part",
+      "json": "{\"v\":1,\"type\":\"calendar_events\",\"command_id\":\"cmd-read-1\",\"version\":1,\"part\":1,\"more\":true,\"truncated\":false,\"events\":[{\"item\":\"0123456789abcdef0123456789abcdef\",\"calendar\":\"Work\",\"title\":\"Stand-up\",\"start_at\":1798790400,\"end_at\":1798794000,\"location\":\"Room 4\",\"notes\":\"Agenda\\nBudget\",\"repeats\":true,\"own\":false,\"can_write\":true}]}",
+      "kind": "data",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "calendar_events",
+        "command_id": "cmd-read-1",
+        "version": 1,
+        "part": 1,
+        "more": true,
+        "truncated": false,
+        "events": [
+          {
+            "item": "0123456789abcdef0123456789abcdef",
+            "calendar": "Work",
+            "title": "Stand-up",
+            "start_at": 1798790400,
+            "end_at": 1798794000,
+            "location": "Room 4",
+            "notes": "Agenda\nBudget",
+            "repeats": true,
+            "own": false,
+            "can_write": true
+          }
+        ]
+      },
+      "dropped": []
+    },
+    {
+      "name": "system_calendar_events_last_part_read_only",
+      "json": "{\"v\":1,\"type\":\"calendar_events\",\"command_id\":\"cmd-read-1\",\"version\":1,\"part\":2,\"more\":false,\"truncated\":false,\"events\":[{\"item\":\"1123456789abcdef0123456789abcdef\",\"calendar\":\"Family\",\"title\":\"Day off\",\"date\":\"2027-01-02\",\"end_date\":\"2027-01-02\",\"notes\":\"…\",\"notes_truncated\":true,\"repeats\":false,\"own\":false,\"can_write\":false}]}",
+      "kind": "data",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "calendar_events",
+        "command_id": "cmd-read-1",
+        "version": 1,
+        "part": 2,
+        "more": false,
+        "truncated": false,
+        "events": [
+          {
+            "item": "1123456789abcdef0123456789abcdef",
+            "calendar": "Family",
+            "title": "Day off",
+            "date": "2027-01-02",
+            "end_date": "2027-01-02",
+            "notes": "…",
+            "notes_truncated": true,
+            "repeats": false,
+            "own": false,
+            "can_write": false
+          }
+        ]
+      },
+      "dropped": []
+    },
+    {
+      "name": "system_calendar_events_empty",
+      "json": "{\"v\":1,\"type\":\"calendar_events\",\"command_id\":\"cmd-read-1\",\"version\":1,\"part\":1,\"more\":false,\"truncated\":false,\"events\":[]}",
+      "kind": "data",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "calendar_events",
+        "command_id": "cmd-read-1",
+        "version": 1,
+        "part": 1,
+        "more": false,
+        "truncated": false,
+        "events": []
+      },
+      "dropped": []
+    },
+    {
+      "name": "system_reminders_completed",
+      "json": "{\"v\":1,\"type\":\"reminders\",\"command_id\":\"cmd-read-1\",\"version\":1,\"part\":1,\"more\":false,\"truncated\":false,\"reminders\":[{\"item\":\"2123456789abcdef0123456789abcdef\",\"list\":\"Errands\",\"title\":\"Buy milk\",\"due_date\":\"2027-01-03\",\"priority\":1,\"completed\":true,\"completed_at\":1798790400,\"own\":true,\"can_write\":true}]}",
+      "kind": "data",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "reminders",
+        "command_id": "cmd-read-1",
+        "version": 1,
+        "part": 1,
+        "more": false,
+        "truncated": false,
+        "reminders": [
+          {
+            "item": "2123456789abcdef0123456789abcdef",
+            "list": "Errands",
+            "title": "Buy milk",
+            "due_date": "2027-01-03",
+            "priority": 1,
+            "completed": true,
+            "completed_at": 1798790400,
+            "own": true,
+            "can_write": true
+          }
+        ]
+      },
+      "dropped": []
+    },
+    {
+      "name": "system_calendar_events_in_control_envelope",
+      "json": "{\"v\":1,\"type\":\"calendar_events\",\"command_id\":\"cmd-read-1\",\"version\":1,\"part\":1,\"more\":false,\"truncated\":false,\"events\":[{\"item\":\"0123456789abcdef0123456789abcdef\",\"calendar\":\"Work\",\"title\":\"Stand-up\",\"start_at\":1798790400,\"end_at\":1798794000,\"location\":\"Room 4\",\"notes\":\"Agenda\\nBudget\",\"repeats\":true,\"own\":false,\"can_write\":true}]}",
+      "kind": "control",
+      "expect": "invalid"
+    },
+    {
+      "name": "system_calendar_events_unknown_field",
+      "json": "{\"v\":1,\"type\":\"calendar_events\",\"command_id\":\"cmd-read-1\",\"version\":1,\"part\":1,\"more\":false,\"truncated\":false,\"events\":[{\"item\":\"0123456789abcdef0123456789abcdef\",\"calendar\":\"Work\",\"title\":\"Stand-up\",\"start_at\":1798790400,\"end_at\":1798794000,\"location\":\"Room 4\",\"notes\":\"Agenda\\nBudget\",\"url\":\"https://example.com\",\"repeats\":true,\"own\":false,\"can_write\":true}]}",
+      "kind": "data",
+      "expect": "invalid"
+    },
+    {
+      "name": "system_calendar_events_tab_in_notes",
+      "json": "{\"v\":1,\"type\":\"calendar_events\",\"command_id\":\"cmd-read-1\",\"version\":1,\"part\":1,\"more\":false,\"truncated\":false,\"events\":[{\"item\":\"0123456789abcdef0123456789abcdef\",\"calendar\":\"Work\",\"title\":\"Stand-up\",\"start_at\":1798790400,\"end_at\":1798794000,\"location\":\"Room 4\",\"notes\":\"Agenda\\tBudget\",\"repeats\":true,\"own\":false,\"can_write\":true}]}",
+      "kind": "data",
+      "expect": "invalid"
+    },
+    {
+      "name": "system_calendar_events_part_over_limit",
+      "json": "{\"v\":1,\"type\":\"calendar_events\",\"command_id\":\"cmd-read-1\",\"version\":1,\"part\":7,\"more\":false,\"truncated\":false,\"events\":[]}",
+      "kind": "data",
+      "expect": "invalid"
+    },
+    {
+      "name": "system_reminders_completed_at_on_open",
+      "json": "{\"v\":1,\"type\":\"reminders\",\"command_id\":\"cmd-read-1\",\"version\":1,\"part\":1,\"more\":false,\"truncated\":false,\"reminders\":[{\"item\":\"2123456789abcdef0123456789abcdef\",\"list\":\"Errands\",\"title\":\"Buy milk\",\"due_date\":\"2027-01-03\",\"priority\":1,\"completed\":false,\"completed_at\":1798790400,\"own\":true,\"can_write\":true}]}",
+      "kind": "data",
+      "expect": "invalid"
+    },
+    {
+      "name": "system_clipboard_request_answer",
+      "json": "{\"v\":1,\"type\":\"clipboard\",\"text\":\"First\\nSecond\",\"source\":\"request\",\"command_id\":\"cmd-clip-1\",\"version\":2}",
+      "kind": "control",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "clipboard",
+        "text": "First\nSecond",
+        "source": "request",
+        "command_id": "cmd-clip-1",
+        "version": 2
+      },
+      "dropped": []
+    },
+    {
+      "name": "system_clipboard_request_at_byte_limit",
+      "json": "{\"v\":1,\"type\":\"clipboard\",\"text\":\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\",\"source\":\"request\",\"command_id\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"version\":9007199254740991}",
+      "kind": "control",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "clipboard",
+        "text": "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"",
+        "source": "request",
+        "command_id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "version": 9007199254740991
+      },
+      "dropped": []
+    },
+    {
+      "name": "system_clipboard_request_over_byte_limit",
+      "json": "{\"v\":1,\"type\":\"clipboard\",\"text\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"source\":\"request\",\"command_id\":\"cmd-clip-1\",\"version\":2}",
+      "kind": "control",
+      "expect": "invalid"
+    },
+    {
+      "name": "system_clipboard_request_without_identity",
+      "json": "{\"v\":1,\"type\":\"clipboard\",\"text\":\"Example\",\"source\":\"request\"}",
+      "kind": "control",
+      "expect": "invalid"
+    },
+    {
+      "name": "system_clipboard_identity_without_source",
+      "json": "{\"v\":1,\"type\":\"clipboard\",\"text\":\"Example\",\"command_id\":\"cmd-clip-1\",\"version\":2}",
+      "kind": "control",
+      "expect": "invalid"
+    },
+    {
+      "name": "system_clipboard_wrong_kind",
+      "json": "{\"v\":1,\"type\":\"clipboard\",\"text\":\"Example\"}",
+      "kind": "data",
+      "expect": "invalid"
+    },
+    {
       "name": "system_keys_in_any_order",
       "json": "{\"reason\":\"user_paused\",\"type\":\"paused\",\"v\":1.0}",
       "kind": "control",
@@ -4946,6 +5713,88 @@
     {
       "name": "system_resync_request_bad_from",
       "json": "{\"v\":1,\"type\":\"resync_request\",\"from\":\"last week\"}",
+      "kind": "control",
+      "expect": "invalid"
+    },
+    {
+      "name": "system_agent_update",
+      "json": "{\"v\":1,\"type\":\"agent_update\",\"request_ref\":\"0123456789abcdef0123456789abcdef\"}",
+      "kind": "control",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "agent_update",
+        "request_ref": "0123456789abcdef0123456789abcdef"
+      },
+      "dropped": []
+    },
+    {
+      "name": "system_agent_update_bad_ref",
+      "json": "{\"v\":1,\"type\":\"agent_update\",\"request_ref\":\"abc\"}",
+      "kind": "control",
+      "expect": "invalid"
+    },
+    {
+      "name": "system_agent_update_extra_field",
+      "json": "{\"v\":1,\"type\":\"agent_update\",\"request_ref\":\"0123456789abcdef0123456789abcdef\",\"version\":\"9.9.9\"}",
+      "kind": "control",
+      "expect": "invalid"
+    },
+    {
+      "name": "system_agent_update_reply_started",
+      "json": "{\"v\":1,\"type\":\"agent_update_reply\",\"request_ref\":\"0123456789abcdef0123456789abcdef\",\"status\":\"started\"}",
+      "kind": "control",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "agent_update_reply",
+        "request_ref": "0123456789abcdef0123456789abcdef",
+        "status": "started"
+      },
+      "dropped": []
+    },
+    {
+      "name": "system_agent_update_reply_current",
+      "json": "{\"v\":1,\"type\":\"agent_update_reply\",\"request_ref\":\"0123456789abcdef0123456789abcdef\",\"status\":\"current\"}",
+      "kind": "control",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "agent_update_reply",
+        "request_ref": "0123456789abcdef0123456789abcdef",
+        "status": "current"
+      },
+      "dropped": []
+    },
+    {
+      "name": "system_agent_update_reply_manual",
+      "json": "{\"v\":1,\"type\":\"agent_update_reply\",\"request_ref\":\"0123456789abcdef0123456789abcdef\",\"status\":\"manual\"}",
+      "kind": "control",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "agent_update_reply",
+        "request_ref": "0123456789abcdef0123456789abcdef",
+        "status": "manual"
+      },
+      "dropped": []
+    },
+    {
+      "name": "system_agent_update_reply_failed",
+      "json": "{\"v\":1,\"type\":\"agent_update_reply\",\"request_ref\":\"0123456789abcdef0123456789abcdef\",\"status\":\"failed\"}",
+      "kind": "control",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "agent_update_reply",
+        "request_ref": "0123456789abcdef0123456789abcdef",
+        "status": "failed"
+      },
+      "dropped": []
+    },
+    {
+      "name": "system_agent_update_reply_unknown_status",
+      "json": "{\"v\":1,\"type\":\"agent_update_reply\",\"request_ref\":\"0123456789abcdef0123456789abcdef\",\"status\":\"done\"}",
       "kind": "control",
       "expect": "invalid"
     },
@@ -6072,6 +6921,1399 @@
         ]
       },
       "dropped": []
+    },
+    {
+      "name": "sync_ack_awaiting_user_held_until",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"acks\":[{\"command_id\":\"c_1\",\"version\":1,\"status\":\"awaiting_user\",\"held_until\":\"2026-10-11T08:30:00Z\"}]}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [
+          {
+            "command_id": "c_1",
+            "version": 1,
+            "status": "awaiting_user",
+            "held_until": "2026-10-11T08:30:00Z"
+          }
+        ],
+        "more": false
+      },
+      "dropped": []
+    },
+    {
+      "name": "sync_ack_card_clipped_partial_slow_down",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"acks\":[{\"command_id\":\"card_1\",\"version\":1,\"status\":\"applied\",\"card\":{\"clipped\":[{\"path\":\"links[0].url\",\"reason\":\"scheme\"}],\"partial\":true,\"slow_down\":true}}]}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [
+          {
+            "command_id": "card_1",
+            "version": 1,
+            "status": "applied",
+            "card": {
+              "clipped": [
+                {
+                  "path": "links[0].url",
+                  "reason": "scheme"
+                }
+              ],
+              "partial": true,
+              "slow_down": true
+            }
+          }
+        ],
+        "more": false
+      },
+      "dropped": []
+    },
+    {
+      "name": "sync_ack_card_invalid",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"acks\":[{\"command_id\":\"card_2\",\"version\":1,\"status\":\"rejected\",\"reason\":\"invalid\",\"detail\":\"card_invalid\",\"card\":{\"clipped\":[{\"path\":\"compact[0].value\",\"reason\":\"invalid\"}]}}]}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [
+          {
+            "command_id": "card_2",
+            "version": 1,
+            "status": "rejected",
+            "reason": "invalid",
+            "detail": "card_invalid",
+            "card": {
+              "clipped": [
+                {
+                  "path": "compact[0].value",
+                  "reason": "invalid"
+                }
+              ]
+            }
+          }
+        ],
+        "more": false
+      },
+      "dropped": []
+    },
+    {
+      "name": "sync_ack_card_bad_path_dropped",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"acks\":[{\"command_id\":\"card_3\",\"version\":1,\"status\":\"applied\",\"card\":{\"clipped\":[{\"path\":\"links[100].url\",\"reason\":\"scheme\"}]}}]}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false
+      },
+      "dropped": [
+        "/acks/0"
+      ]
+    },
+    {
+      "name": "sync_ack_home_replaced",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"acks\":[{\"command_id\":\"home_old\",\"version\":1,\"status\":\"rejected\",\"reason\":\"invalid\",\"detail\":\"replaced\"}]}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [
+          {
+            "command_id": "home_old",
+            "version": 1,
+            "status": "rejected",
+            "reason": "invalid",
+            "detail": "replaced"
+          }
+        ],
+        "more": false
+      },
+      "dropped": []
+    },
+    {
+      "name": "sync_ack_home_withdrawn",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"acks\":[{\"command_id\":\"home_waiting\",\"version\":1,\"status\":\"rejected\",\"reason\":\"type_not_allowed\",\"detail\":\"withdrawn\"}]}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [
+          {
+            "command_id": "home_waiting",
+            "version": 1,
+            "status": "rejected",
+            "reason": "type_not_allowed",
+            "detail": "withdrawn"
+          }
+        ],
+        "more": false
+      },
+      "dropped": []
+    },
+    {
+      "name": "sync_ack_home_closed",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"acks\":[{\"command_id\":\"home_plan\",\"version\":1,\"status\":\"rejected\",\"reason\":\"type_not_allowed\",\"detail\":\"closed\"}]}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [
+          {
+            "command_id": "home_plan",
+            "version": 1,
+            "status": "rejected",
+            "reason": "type_not_allowed",
+            "detail": "closed"
+          }
+        ],
+        "more": false
+      },
+      "dropped": []
+    },
+    {
+      "name": "home_result_success",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"decided\":\"user\",\"results\":[{\"position\":2,\"after\":\"today\"},{\"position\":3},{\"value\":2000,\"unit\":\"kcal\"},{\"cleared\":true},{}]}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "home_result",
+        "command_id": "home_1",
+        "version": 1,
+        "decided": "user",
+        "results": [
+          {
+            "position": 2,
+            "after": "today"
+          },
+          {
+            "position": 3
+          },
+          {
+            "value": 2000,
+            "unit": "kcal"
+          },
+          {
+            "cleared": true
+          },
+          {}
+        ]
+      },
+      "dropped": []
+    },
+    {
+      "name": "home_result_refused",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"failed\":{\"index\":2,\"reason\":\"unknown_position\"}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "home_result",
+        "command_id": "home_1",
+        "version": 1,
+        "failed": {
+          "index": 2,
+          "reason": "unknown_position"
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "home_result_refused_multiple",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"failed\":{\"index\":2,\"reason\":\"unknown_position\"},\"failures\":[{\"index\":2,\"reason\":\"unknown_position\"},{\"index\":4,\"reason\":\"not_on_home\"}],\"home\":{\"revision\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"tiles\":[{\"widget\":\"calendar\",\"size\":\"large\"}],\"showing\":\"focus\",\"schedule\":{\"on\":true,\"default\":\"focus\",\"rules\":[{\"rule\":\"morning\",\"layout\":\"focus\",\"from\":\"07:00\",\"days\":[\"mon\",\"tue\"],\"enabled\":false}]},\"layouts\":[{\"layout\":\"focus\",\"name\":\"Focus\",\"widgets\":[{\"widget\":\"calendar\",\"size\":\"large\"}]}]}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "home_result",
+        "command_id": "home_1",
+        "version": 1,
+        "failed": {
+          "index": 2,
+          "reason": "unknown_position"
+        },
+        "failures": [
+          {
+            "index": 2,
+            "reason": "unknown_position"
+          },
+          {
+            "index": 4,
+            "reason": "not_on_home"
+          }
+        ],
+        "home": {
+          "layouts": [
+            {
+              "layout": "focus",
+              "name": "Focus",
+              "widgets": [
+                {
+                  "size": "large",
+                  "widget": "calendar"
+                }
+              ]
+            }
+          ],
+          "revision": "AAAAAAAAAAAAAAAAAAAAAA",
+          "schedule": {
+            "default": "focus",
+            "on": true,
+            "rules": [
+              {
+                "days": [
+                  "mon",
+                  "tue"
+                ],
+                "enabled": false,
+                "from": "07:00",
+                "layout": "focus",
+                "rule": "morning"
+              }
+            ]
+          },
+          "showing": "focus",
+          "tiles": [
+            {
+              "size": "large",
+              "widget": "calendar"
+            }
+          ]
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "home_result_conflict",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"failed\":{\"index\":2,\"reason\":\"unknown_position\"},\"revision\":\"AAAAAAAAAAAAAAAAAAAAAA\"}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "home_result",
+        "command_id": "home_1",
+        "version": 1,
+        "failed": {
+          "index": 2,
+          "reason": "unknown_position"
+        },
+        "revision": "AAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "dropped": []
+    },
+    {
+      "name": "home_result_source_success",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"decided\":\"user\",\"results\":[{}]}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "home_result",
+        "command_id": "home_1",
+        "version": 1,
+        "decided": "user",
+        "results": [
+          {}
+        ]
+      },
+      "dropped": []
+    },
+    {
+      "name": "home_result_source_refused",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"failed\":{\"index\":1,\"reason\":\"event_widgets_off\"}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "home_result",
+        "command_id": "home_1",
+        "version": 1,
+        "failed": {
+          "index": 1,
+          "reason": "event_widgets_off"
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "home_result_source_conflict",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"failed\":{\"index\":1,\"reason\":\"bad_list\"},\"revision\":\"AAAAAAAAAAAAAAAAAAAAAA\"}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "home_result",
+        "command_id": "home_1",
+        "version": 1,
+        "failed": {
+          "index": 1,
+          "reason": "bad_list"
+        },
+        "revision": "AAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "dropped": []
+    },
+    {
+      "name": "home_result_layout_save",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"decided\":\"user\",\"results\":[{\"layout\":\"focus\"}],\"home\":{\"revision\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"tiles\":[{\"widget\":\"calendar\",\"size\":\"large\"}],\"showing\":\"focus\",\"schedule\":{\"on\":true,\"default\":\"focus\",\"rules\":[{\"rule\":\"morning\",\"layout\":\"focus\",\"from\":\"07:00\",\"days\":[\"mon\",\"tue\"],\"enabled\":false}]},\"layouts\":[{\"layout\":\"focus\",\"name\":\"Focus\",\"widgets\":[{\"widget\":\"calendar\",\"size\":\"large\"}]}]}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "home_result",
+        "command_id": "home_1",
+        "version": 1,
+        "decided": "user",
+        "results": [
+          {
+            "layout": "focus"
+          }
+        ],
+        "home": {
+          "layouts": [
+            {
+              "layout": "focus",
+              "name": "Focus",
+              "widgets": [
+                {
+                  "size": "large",
+                  "widget": "calendar"
+                }
+              ]
+            }
+          ],
+          "revision": "AAAAAAAAAAAAAAAAAAAAAA",
+          "schedule": {
+            "default": "focus",
+            "on": true,
+            "rules": [
+              {
+                "days": [
+                  "mon",
+                  "tue"
+                ],
+                "enabled": false,
+                "from": "07:00",
+                "layout": "focus",
+                "rule": "morning"
+              }
+            ]
+          },
+          "showing": "focus",
+          "tiles": [
+            {
+              "size": "large",
+              "widget": "calendar"
+            }
+          ]
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "home_result_layout_status",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"decided\":\"auto\",\"results\":[],\"home\":{\"revision\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"tiles\":[{\"widget\":\"calendar\",\"size\":\"large\"}],\"showing\":\"focus\",\"schedule\":{\"on\":true,\"default\":\"focus\",\"rules\":[{\"rule\":\"morning\",\"layout\":\"focus\",\"from\":\"07:00\",\"days\":[\"mon\",\"tue\"],\"enabled\":false}]},\"layouts\":[{\"layout\":\"focus\",\"name\":\"Focus\",\"widgets\":[{\"widget\":\"calendar\",\"size\":\"large\"}]}]}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "home_result",
+        "command_id": "home_1",
+        "version": 1,
+        "decided": "auto",
+        "results": [],
+        "home": {
+          "layouts": [
+            {
+              "layout": "focus",
+              "name": "Focus",
+              "widgets": [
+                {
+                  "size": "large",
+                  "widget": "calendar"
+                }
+              ]
+            }
+          ],
+          "revision": "AAAAAAAAAAAAAAAAAAAAAA",
+          "schedule": {
+            "default": "focus",
+            "on": true,
+            "rules": [
+              {
+                "days": [
+                  "mon",
+                  "tue"
+                ],
+                "enabled": false,
+                "from": "07:00",
+                "layout": "focus",
+                "rule": "morning"
+              }
+            ]
+          },
+          "showing": "focus",
+          "tiles": [
+            {
+              "size": "large",
+              "widget": "calendar"
+            }
+          ]
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "home_result_status_many_live_tiles",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"decided\":\"auto\",\"results\":[],\"home\":{\"revision\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"tiles\":[{\"widget\":\"card:tile-0\",\"size\":\"expanded\"},{\"widget\":\"card:tile-1\",\"size\":\"expanded\"},{\"widget\":\"card:tile-2\",\"size\":\"expanded\"},{\"widget\":\"card:tile-3\",\"size\":\"expanded\"},{\"widget\":\"card:tile-4\",\"size\":\"expanded\"},{\"widget\":\"card:tile-5\",\"size\":\"expanded\"},{\"widget\":\"card:tile-6\",\"size\":\"expanded\"},{\"widget\":\"card:tile-7\",\"size\":\"expanded\"},{\"widget\":\"card:tile-8\",\"size\":\"expanded\"},{\"widget\":\"card:tile-9\",\"size\":\"expanded\"},{\"widget\":\"card:tile-10\",\"size\":\"expanded\"},{\"widget\":\"card:tile-11\",\"size\":\"expanded\"},{\"widget\":\"card:tile-12\",\"size\":\"expanded\"},{\"widget\":\"card:tile-13\",\"size\":\"expanded\"},{\"widget\":\"card:tile-14\",\"size\":\"expanded\"},{\"widget\":\"card:tile-15\",\"size\":\"expanded\"},{\"widget\":\"card:tile-16\",\"size\":\"expanded\"},{\"widget\":\"card:tile-17\",\"size\":\"expanded\"},{\"widget\":\"card:tile-18\",\"size\":\"expanded\"},{\"widget\":\"card:tile-19\",\"size\":\"expanded\"},{\"widget\":\"card:tile-20\",\"size\":\"expanded\"},{\"widget\":\"card:tile-21\",\"size\":\"expanded\"},{\"widget\":\"card:tile-22\",\"size\":\"expanded\"},{\"widget\":\"card:tile-23\",\"size\":\"expanded\"},{\"widget\":\"card:tile-24\",\"size\":\"expanded\"},{\"widget\":\"card:tile-25\",\"size\":\"expanded\"},{\"widget\":\"card:tile-26\",\"size\":\"expanded\"},{\"widget\":\"card:tile-27\",\"size\":\"expanded\"},{\"widget\":\"card:tile-28\",\"size\":\"expanded\"},{\"widget\":\"card:tile-29\",\"size\":\"expanded\"},{\"widget\":\"card:tile-30\",\"size\":\"expanded\"},{\"widget\":\"card:tile-31\",\"size\":\"expanded\"},{\"widget\":\"card:tile-32\",\"size\":\"expanded\"},{\"widget\":\"card:tile-33\",\"size\":\"expanded\"},{\"widget\":\"card:tile-34\",\"size\":\"expanded\"},{\"widget\":\"card:tile-35\",\"size\":\"expanded\"},{\"widget\":\"card:tile-36\",\"size\":\"expanded\"},{\"widget\":\"card:tile-37\",\"size\":\"expanded\"},{\"widget\":\"card:tile-38\",\"size\":\"expanded\"},{\"widget\":\"card:tile-39\",\"size\":\"expanded\"},{\"widget\":\"card:tile-40\",\"size\":\"expanded\"},{\"widget\":\"card:tile-41\",\"size\":\"expanded\"},{\"widget\":\"card:tile-42\",\"size\":\"expanded\"},{\"widget\":\"card:tile-43\",\"size\":\"expanded\"},{\"widget\":\"card:tile-44\",\"size\":\"expanded\"},{\"widget\":\"card:tile-45\",\"size\":\"expanded\"},{\"widget\":\"card:tile-46\",\"size\":\"expanded\"},{\"widget\":\"card:tile-47\",\"size\":\"expanded\"},{\"widget\":\"card:tile-48\",\"size\":\"expanded\"},{\"widget\":\"card:tile-49\",\"size\":\"expanded\"},{\"widget\":\"card:tile-50\",\"size\":\"expanded\"},{\"widget\":\"card:tile-51\",\"size\":\"expanded\"},{\"widget\":\"card:tile-52\",\"size\":\"expanded\"},{\"widget\":\"card:tile-53\",\"size\":\"expanded\"},{\"widget\":\"card:tile-54\",\"size\":\"expanded\"},{\"widget\":\"card:tile-55\",\"size\":\"expanded\"},{\"widget\":\"card:tile-56\",\"size\":\"expanded\"},{\"widget\":\"card:tile-57\",\"size\":\"expanded\"},{\"widget\":\"card:tile-58\",\"size\":\"expanded\"},{\"widget\":\"card:tile-59\",\"size\":\"expanded\"},{\"widget\":\"card:tile-60\",\"size\":\"expanded\"},{\"widget\":\"card:tile-61\",\"size\":\"expanded\"},{\"widget\":\"card:tile-62\",\"size\":\"expanded\"},{\"widget\":\"card:tile-63\",\"size\":\"expanded\"},{\"widget\":\"card:tile-64\",\"size\":\"expanded\"},{\"widget\":\"card:tile-65\",\"size\":\"expanded\"},{\"widget\":\"card:tile-66\",\"size\":\"expanded\"},{\"widget\":\"card:tile-67\",\"size\":\"expanded\"},{\"widget\":\"card:tile-68\",\"size\":\"expanded\"},{\"widget\":\"card:tile-69\",\"size\":\"expanded\"},{\"widget\":\"card:tile-70\",\"size\":\"expanded\"},{\"widget\":\"card:tile-71\",\"size\":\"expanded\"},{\"widget\":\"card:tile-72\",\"size\":\"expanded\"},{\"widget\":\"card:tile-73\",\"size\":\"expanded\"},{\"widget\":\"card:tile-74\",\"size\":\"expanded\"},{\"widget\":\"card:tile-75\",\"size\":\"expanded\"},{\"widget\":\"card:tile-76\",\"size\":\"expanded\"},{\"widget\":\"card:tile-77\",\"size\":\"expanded\"},{\"widget\":\"card:tile-78\",\"size\":\"expanded\"},{\"widget\":\"card:tile-79\",\"size\":\"expanded\"},{\"widget\":\"card:tile-80\",\"size\":\"expanded\"},{\"widget\":\"card:tile-81\",\"size\":\"expanded\"},{\"widget\":\"card:tile-82\",\"size\":\"expanded\"},{\"widget\":\"card:tile-83\",\"size\":\"expanded\"},{\"widget\":\"card:tile-84\",\"size\":\"expanded\"},{\"widget\":\"card:tile-85\",\"size\":\"expanded\"},{\"widget\":\"card:tile-86\",\"size\":\"expanded\"},{\"widget\":\"card:tile-87\",\"size\":\"expanded\"},{\"widget\":\"card:tile-88\",\"size\":\"expanded\"},{\"widget\":\"card:tile-89\",\"size\":\"expanded\"},{\"widget\":\"card:tile-90\",\"size\":\"expanded\"},{\"widget\":\"card:tile-91\",\"size\":\"expanded\"},{\"widget\":\"card:tile-92\",\"size\":\"expanded\"},{\"widget\":\"card:tile-93\",\"size\":\"expanded\"},{\"widget\":\"card:tile-94\",\"size\":\"expanded\"},{\"widget\":\"card:tile-95\",\"size\":\"expanded\"},{\"widget\":\"card:tile-96\",\"size\":\"expanded\"},{\"widget\":\"card:tile-97\",\"size\":\"expanded\"},{\"widget\":\"card:tile-98\",\"size\":\"expanded\"},{\"widget\":\"card:tile-99\",\"size\":\"expanded\"},{\"widget\":\"card:tile-100\",\"size\":\"expanded\"},{\"widget\":\"card:tile-101\",\"size\":\"expanded\"},{\"widget\":\"card:tile-102\",\"size\":\"expanded\"},{\"widget\":\"card:tile-103\",\"size\":\"expanded\"},{\"widget\":\"card:tile-104\",\"size\":\"expanded\"},{\"widget\":\"card:tile-105\",\"size\":\"expanded\"},{\"widget\":\"card:tile-106\",\"size\":\"expanded\"},{\"widget\":\"card:tile-107\",\"size\":\"expanded\"},{\"widget\":\"card:tile-108\",\"size\":\"expanded\"},{\"widget\":\"card:tile-109\",\"size\":\"expanded\"},{\"widget\":\"card:tile-110\",\"size\":\"expanded\"},{\"widget\":\"card:tile-111\",\"size\":\"expanded\"},{\"widget\":\"card:tile-112\",\"size\":\"expanded\"},{\"widget\":\"card:tile-113\",\"size\":\"expanded\"},{\"widget\":\"card:tile-114\",\"size\":\"expanded\"},{\"widget\":\"card:tile-115\",\"size\":\"expanded\"},{\"widget\":\"card:tile-116\",\"size\":\"expanded\"},{\"widget\":\"card:tile-117\",\"size\":\"expanded\"},{\"widget\":\"card:tile-118\",\"size\":\"expanded\"},{\"widget\":\"card:tile-119\",\"size\":\"expanded\"}],\"showing\":\"focus\",\"schedule\":{\"on\":true,\"default\":\"focus\",\"rules\":[{\"rule\":\"morning\",\"layout\":\"focus\",\"from\":\"07:00\",\"days\":[\"mon\",\"tue\"],\"enabled\":false}]},\"layouts\":[{\"layout\":\"focus\",\"name\":\"Focus\",\"widgets\":[{\"widget\":\"calendar\",\"size\":\"large\"}]}]}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "home_result",
+        "command_id": "home_1",
+        "version": 1,
+        "decided": "auto",
+        "results": [],
+        "home": {
+          "layouts": [
+            {
+              "layout": "focus",
+              "name": "Focus",
+              "widgets": [
+                {
+                  "size": "large",
+                  "widget": "calendar"
+                }
+              ]
+            }
+          ],
+          "revision": "AAAAAAAAAAAAAAAAAAAAAA",
+          "schedule": {
+            "default": "focus",
+            "on": true,
+            "rules": [
+              {
+                "days": [
+                  "mon",
+                  "tue"
+                ],
+                "enabled": false,
+                "from": "07:00",
+                "layout": "focus",
+                "rule": "morning"
+              }
+            ]
+          },
+          "showing": "focus",
+          "tiles": [
+            {
+              "size": "expanded",
+              "widget": "card:tile-0"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-1"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-2"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-3"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-4"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-5"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-6"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-7"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-8"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-9"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-10"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-11"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-12"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-13"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-14"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-15"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-16"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-17"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-18"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-19"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-20"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-21"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-22"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-23"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-24"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-25"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-26"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-27"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-28"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-29"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-30"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-31"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-32"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-33"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-34"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-35"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-36"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-37"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-38"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-39"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-40"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-41"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-42"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-43"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-44"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-45"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-46"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-47"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-48"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-49"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-50"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-51"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-52"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-53"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-54"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-55"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-56"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-57"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-58"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-59"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-60"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-61"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-62"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-63"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-64"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-65"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-66"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-67"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-68"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-69"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-70"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-71"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-72"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-73"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-74"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-75"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-76"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-77"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-78"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-79"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-80"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-81"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-82"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-83"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-84"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-85"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-86"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-87"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-88"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-89"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-90"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-91"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-92"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-93"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-94"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-95"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-96"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-97"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-98"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-99"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-100"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-101"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-102"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-103"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-104"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-105"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-106"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-107"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-108"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-109"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-110"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-111"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-112"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-113"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-114"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-115"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-116"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-117"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-118"
+            },
+            {
+              "size": "expanded",
+              "widget": "card:tile-119"
+            }
+          ]
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "home_result_layout_refused",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"failed\":{\"index\":1,\"reason\":\"id_in_use\"},\"failures\":[{\"index\":1,\"reason\":\"id_in_use\"},{\"index\":2,\"reason\":\"too_many_widgets\"}],\"home\":{\"revision\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"tiles\":[{\"widget\":\"calendar\",\"size\":\"large\"}],\"showing\":\"focus\",\"schedule\":{\"on\":true,\"default\":\"focus\",\"rules\":[{\"rule\":\"morning\",\"layout\":\"focus\",\"from\":\"07:00\",\"days\":[\"mon\",\"tue\"],\"enabled\":false}]},\"layouts\":[{\"layout\":\"focus\",\"name\":\"Focus\",\"widgets\":[{\"widget\":\"calendar\",\"size\":\"large\"}]}]}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "home_result",
+        "command_id": "home_1",
+        "version": 1,
+        "failed": {
+          "index": 1,
+          "reason": "id_in_use"
+        },
+        "failures": [
+          {
+            "index": 1,
+            "reason": "id_in_use"
+          },
+          {
+            "index": 2,
+            "reason": "too_many_widgets"
+          }
+        ],
+        "home": {
+          "layouts": [
+            {
+              "layout": "focus",
+              "name": "Focus",
+              "widgets": [
+                {
+                  "size": "large",
+                  "widget": "calendar"
+                }
+              ]
+            }
+          ],
+          "revision": "AAAAAAAAAAAAAAAAAAAAAA",
+          "schedule": {
+            "default": "focus",
+            "on": true,
+            "rules": [
+              {
+                "days": [
+                  "mon",
+                  "tue"
+                ],
+                "enabled": false,
+                "from": "07:00",
+                "layout": "focus",
+                "rule": "morning"
+              }
+            ]
+          },
+          "showing": "focus",
+          "tiles": [
+            {
+              "size": "large",
+              "widget": "calendar"
+            }
+          ]
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "home_result_status_without_snapshot",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"decided\":\"auto\",\"results\":[]}",
+      "expect": "invalid"
+    },
+    {
+      "name": "home_result_layout_conflict",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"failed\":{\"index\":1,\"reason\":\"home_changed\"},\"home\":{\"revision\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"tiles\":[{\"widget\":\"calendar\",\"size\":\"large\"}],\"showing\":\"focus\",\"schedule\":{\"on\":true,\"default\":\"focus\",\"rules\":[{\"rule\":\"morning\",\"layout\":\"focus\",\"from\":\"07:00\",\"days\":[\"mon\",\"tue\"],\"enabled\":false}]},\"layouts\":[{\"layout\":\"focus\",\"name\":\"Focus\",\"widgets\":[{\"widget\":\"calendar\",\"size\":\"large\"}]}]},\"revision\":\"AAAAAAAAAAAAAAAAAAAAAA\"}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "home_result",
+        "command_id": "home_1",
+        "version": 1,
+        "failed": {
+          "index": 1,
+          "reason": "home_changed"
+        },
+        "revision": "AAAAAAAAAAAAAAAAAAAAAA",
+        "home": {
+          "layouts": [
+            {
+              "layout": "focus",
+              "name": "Focus",
+              "widgets": [
+                {
+                  "size": "large",
+                  "widget": "calendar"
+                }
+              ]
+            }
+          ],
+          "revision": "AAAAAAAAAAAAAAAAAAAAAA",
+          "schedule": {
+            "default": "focus",
+            "on": true,
+            "rules": [
+              {
+                "days": [
+                  "mon",
+                  "tue"
+                ],
+                "enabled": false,
+                "from": "07:00",
+                "layout": "focus",
+                "rule": "morning"
+              }
+            ]
+          },
+          "showing": "focus",
+          "tiles": [
+            {
+              "size": "large",
+              "widget": "calendar"
+            }
+          ]
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "home_result_layout_conflict_without_revision",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"failed\":{\"index\":1,\"reason\":\"home_changed\"},\"home\":{\"revision\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"tiles\":[{\"widget\":\"calendar\",\"size\":\"large\"}],\"showing\":\"focus\",\"schedule\":{\"on\":true,\"default\":\"focus\",\"rules\":[{\"rule\":\"morning\",\"layout\":\"focus\",\"from\":\"07:00\",\"days\":[\"mon\",\"tue\"],\"enabled\":false}]},\"layouts\":[{\"layout\":\"focus\",\"name\":\"Focus\",\"widgets\":[{\"widget\":\"calendar\",\"size\":\"large\"}]}]}}",
+      "expect": "invalid"
+    },
+    {
+      "name": "home_result_snapshot_goals_not_a_list",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"decided\":\"user\",\"results\":[{\"position\":2,\"after\":\"today\"},{\"position\":3},{\"value\":2000,\"unit\":\"kcal\"},{\"cleared\":true},{}],\"home\":{\"revision\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"tiles\":[{\"widget\":\"calendar\",\"size\":\"large\"}],\"showing\":\"focus\",\"schedule\":{\"on\":true,\"default\":\"focus\",\"rules\":[{\"rule\":\"morning\",\"layout\":\"focus\",\"from\":\"07:00\",\"days\":[\"mon\",\"tue\"],\"enabled\":false}]},\"layouts\":[{\"layout\":\"focus\",\"name\":\"Focus\",\"widgets\":[{\"widget\":\"calendar\",\"size\":\"large\"}]}],\"goals\":{}}}",
+      "expect": "invalid"
+    },
+    {
+      "name": "home_result_snapshot_with_goals",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"decided\":\"auto\",\"results\":[],\"home\":{\"revision\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"tiles\":[{\"widget\":\"calendar\",\"size\":\"large\"}],\"showing\":\"focus\",\"schedule\":{\"on\":true,\"default\":\"focus\",\"rules\":[{\"rule\":\"morning\",\"layout\":\"focus\",\"from\":\"07:00\",\"days\":[\"mon\",\"tue\"],\"enabled\":false}]},\"layouts\":[{\"layout\":\"focus\",\"name\":\"Focus\",\"widgets\":[{\"widget\":\"calendar\",\"size\":\"large\"}]}],\"goals\":[{\"widget\":\"protein\",\"value\":120,\"unit\":\"g\",\"kind\":\"minimum\"}]}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "home_result",
+        "command_id": "home_1",
+        "version": 1,
+        "decided": "auto",
+        "results": [],
+        "home": {
+          "goals": [
+            {
+              "kind": "minimum",
+              "unit": "g",
+              "value": 120,
+              "widget": "protein"
+            }
+          ],
+          "layouts": [
+            {
+              "layout": "focus",
+              "name": "Focus",
+              "widgets": [
+                {
+                  "size": "large",
+                  "widget": "calendar"
+                }
+              ]
+            }
+          ],
+          "revision": "AAAAAAAAAAAAAAAAAAAAAA",
+          "schedule": {
+            "default": "focus",
+            "on": true,
+            "rules": [
+              {
+                "days": [
+                  "mon",
+                  "tue"
+                ],
+                "enabled": false,
+                "from": "07:00",
+                "layout": "focus",
+                "rule": "morning"
+              }
+            ]
+          },
+          "showing": "focus",
+          "tiles": [
+            {
+              "size": "large",
+              "widget": "calendar"
+            }
+          ]
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "home_result_unknown_widgets",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"decided\":\"user\",\"results\":[{\"position\":2,\"after\":\"future_widget\"}],\"home\":{\"revision\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"tiles\":[{\"widget\":\"future_widget\",\"size\":\"compact\"}],\"showing\":\"focus\",\"schedule\":{\"on\":true,\"default\":\"focus\",\"rules\":[{\"rule\":\"morning\",\"layout\":\"focus\",\"from\":\"07:00\",\"days\":[\"mon\",\"tue\"],\"enabled\":false}]},\"layouts\":[{\"layout\":\"focus\",\"name\":\"Focus\",\"widgets\":[{\"widget\":\"future_widget\"}]}]}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "home_result",
+        "command_id": "home_1",
+        "version": 1,
+        "decided": "user",
+        "results": [
+          {
+            "position": 2,
+            "after": "future_widget"
+          }
+        ],
+        "home": {
+          "layouts": [
+            {
+              "layout": "focus",
+              "name": "Focus",
+              "widgets": [
+                {
+                  "widget": "future_widget"
+                }
+              ]
+            }
+          ],
+          "revision": "AAAAAAAAAAAAAAAAAAAAAA",
+          "schedule": {
+            "default": "focus",
+            "on": true,
+            "rules": [
+              {
+                "days": [
+                  "mon",
+                  "tue"
+                ],
+                "enabled": false,
+                "from": "07:00",
+                "layout": "focus",
+                "rule": "morning"
+              }
+            ]
+          },
+          "showing": "focus",
+          "tiles": [
+            {
+              "size": "compact",
+              "widget": "future_widget"
+            }
+          ]
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "home_result_snapshot_widget_outside_grammar",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"decided\":\"auto\",\"results\":[],\"home\":{\"revision\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"tiles\":[{\"widget\":\"Saturated Fat\",\"size\":\"compact\"}],\"showing\":\"focus\",\"schedule\":{\"on\":true,\"default\":\"focus\",\"rules\":[{\"rule\":\"morning\",\"layout\":\"focus\",\"from\":\"07:00\",\"days\":[\"mon\",\"tue\"],\"enabled\":false}]},\"layouts\":[{\"layout\":\"focus\",\"name\":\"Focus\",\"widgets\":[{\"widget\":\"calendar\",\"size\":\"large\"}]}]}}",
+      "expect": "invalid"
+    },
+    {
+      "name": "home_result_snapshot_unknown_key",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"decided\":\"auto\",\"results\":[],\"home\":{\"revision\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"tiles\":[{\"widget\":\"calendar\",\"size\":\"large\"}],\"showing\":\"focus\",\"schedule\":{\"on\":true,\"default\":\"focus\",\"rules\":[{\"rule\":\"morning\",\"layout\":\"focus\",\"from\":\"07:00\",\"days\":[\"mon\",\"tue\"],\"enabled\":false}]},\"layouts\":[{\"layout\":\"focus\",\"name\":\"Focus\",\"widgets\":[{\"widget\":\"calendar\",\"size\":\"large\"}]}],\"streaks\":[]}}",
+      "expect": "invalid"
+    },
+    {
+      "name": "home_result_snapshot_truncated",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"decided\":\"auto\",\"results\":[],\"home\":{\"revision\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"tiles\":[{\"widget\":\"calendar\",\"size\":\"large\"}],\"showing\":\"focus\",\"schedule\":{\"on\":true,\"default\":\"focus\",\"rules\":[{\"rule\":\"morning\",\"layout\":\"focus\",\"from\":\"07:00\",\"days\":[\"mon\",\"tue\"],\"enabled\":false}]},\"layouts\":[{\"layout\":\"focus\",\"name\":\"Focus\",\"widgets\":[{\"widget\":\"calendar\",\"size\":\"large\"}]}],\"truncated\":true}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "home_result",
+        "command_id": "home_1",
+        "version": 1,
+        "decided": "auto",
+        "results": [],
+        "home": {
+          "layouts": [
+            {
+              "layout": "focus",
+              "name": "Focus",
+              "widgets": [
+                {
+                  "size": "large",
+                  "widget": "calendar"
+                }
+              ]
+            }
+          ],
+          "revision": "AAAAAAAAAAAAAAAAAAAAAA",
+          "schedule": {
+            "default": "focus",
+            "on": true,
+            "rules": [
+              {
+                "days": [
+                  "mon",
+                  "tue"
+                ],
+                "enabled": false,
+                "from": "07:00",
+                "layout": "focus",
+                "rule": "morning"
+              }
+            ]
+          },
+          "showing": "focus",
+          "tiles": [
+            {
+              "size": "large",
+              "widget": "calendar"
+            }
+          ],
+          "truncated": true
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "home_result_snapshot_truncated_false",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"decided\":\"auto\",\"results\":[],\"home\":{\"revision\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"tiles\":[{\"widget\":\"calendar\",\"size\":\"large\"}],\"showing\":\"focus\",\"schedule\":{\"on\":true,\"default\":\"focus\",\"rules\":[{\"rule\":\"morning\",\"layout\":\"focus\",\"from\":\"07:00\",\"days\":[\"mon\",\"tue\"],\"enabled\":false}]},\"layouts\":[{\"layout\":\"focus\",\"name\":\"Focus\",\"widgets\":[{\"widget\":\"calendar\",\"size\":\"large\"}]}],\"truncated\":false}}",
+      "expect": "invalid"
+    },
+    {
+      "name": "home_result_success_with_revision",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"decided\":\"user\",\"results\":[{\"position\":2,\"after\":\"today\"},{\"position\":3},{\"value\":2000,\"unit\":\"kcal\"},{\"cleared\":true},{}],\"revision\":\"AAAAAAAAAAAAAAAAAAAAAA\"}",
+      "expect": "invalid"
+    },
+    {
+      "name": "home_result_unknown_failure",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"failed\":{\"index\":1,\"reason\":\"other\"}}",
+      "expect": "invalid"
+    },
+    {
+      "name": "home_result_single_failure_in_array",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"failed\":{\"index\":2,\"reason\":\"unknown_position\"},\"failures\":[{\"index\":2,\"reason\":\"unknown_position\"}]}",
+      "expect": "invalid"
+    },
+    {
+      "name": "home_result_duplicate_failure_index",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"failed\":{\"index\":2,\"reason\":\"unknown_position\"},\"failures\":[{\"index\":2,\"reason\":\"unknown_position\"},{\"index\":2,\"reason\":\"not_on_home\"}]}",
+      "expect": "invalid"
+    },
+    {
+      "name": "home_result_mismatched_first_failure",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"failed\":{\"index\":2,\"reason\":\"unknown_position\"},\"failures\":[{\"index\":2,\"reason\":\"already_on_home\"},{\"index\":4,\"reason\":\"not_on_home\"}]}",
+      "expect": "invalid"
+    },
+    {
+      "name": "home_result_hidden_field",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"decided\":\"user\",\"results\":[{\"position\":1,\"hidden\":true}]}",
+      "expect": "invalid"
+    },
+    {
+      "name": "sync_cards_capability",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"card\",\"home\"],\"cards\":{\"schema\":1,\"blocks\":[\"value\",\"text\",\"list\",\"row\",\"gauge\",\"progress\",\"chart\",\"segments\",\"table\"],\"chart_styles\":[\"line\",\"area\",\"bar\",\"point\"],\"links\":false,\"answers\":false,\"large\":true}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": [
+          "card",
+          "home"
+        ],
+        "cards": {
+          "schema": 1,
+          "blocks": [
+            "value",
+            "text",
+            "list",
+            "row",
+            "gauge",
+            "progress",
+            "chart",
+            "segments",
+            "table"
+          ],
+          "chart_styles": [
+            "line",
+            "area",
+            "bar",
+            "point"
+          ],
+          "links": false,
+          "answers": false,
+          "large": true
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "sync_cards_bad_capability_dropped",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"card\",\"home\"],\"cards\":{\"schema\":1}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": [
+          "card",
+          "home"
+        ]
+      },
+      "dropped": [
+        "/cards"
+      ]
     }
   ]
 }

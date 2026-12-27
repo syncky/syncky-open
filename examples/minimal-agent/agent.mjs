@@ -23,18 +23,15 @@ const usage = (message) => exitError(2, `${message}\n${USAGE}`);
 export function loadState(home) {
   const file = join(home, "state.json");
   try { if (statSync(file).mode & 0o077) throw new Error("state.json must be private (chmod 600)"); } catch (err) { if (err.code === "ENOENT") return null; throw err; }
-  let state;
-  try { state = JSON.parse(readFileSync(file, "utf8")); } catch {}
+  let state; try { state = JSON.parse(readFileSync(file, "utf8")); } catch {}
   if (!state || typeof state !== "object" || Array.isArray(state)) throw new Error("The private state file is unreadable. Stop, keep this home, and tell the owner so they can restore it from a trusted backup.");
   return state;
 }
 export function saveState(home, state) {
-  mkdirSync(home, { recursive: true, mode: 0o700 });
-  chmodSync(home, 0o700);
+  mkdirSync(home, { recursive: true, mode: 0o700 }); chmodSync(home, 0o700);
   const file = join(home, "state.json"), tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-  chmodSync(tmp, 0o600);
-  renameSync(tmp, file);
+  chmodSync(tmp, 0o600); renameSync(tmp, file);
 }
 // poll may run beside pair or send-water, so each change re-reads state.json under state.lock, which holds its owner's pid and when that process started: a pid alone outlives its process, because a later process or boot can reuse it. An owner whose start cannot be read counts as running. Only the waiter holding state.lock.claim may remove a lock whose owner is gone; a claim whose owner is gone is left for the user, because two waiters removing it could each delete the other's fresh claim.
 export const lockOwner = (pid) => { try { if (process.platform !== "linux") return `${pid} ${execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, LC_ALL: "C", TZ: "UTC" } }).trim()}`; const stat = readFileSync(`/proc/${pid}/stat`, "utf8"); return `${pid} ${readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim()}:${stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]}`; } catch { return `${pid} `; } };
@@ -91,13 +88,18 @@ export function publicPairCode(hubId, pairingId, agentPk) {
   return { shown: `${pad(digest.readUInt16BE(0))} ${pad(digest.readUInt16BE(2))}`, choices: [0, first, second].map(offset => pad(digest.readUInt16BE(4) + offset)).sort() };
 }
 const CEK_INFO = utf8("syncky-cek-v1");
-export const envelopeAad = (hubId, msgId, from, kind = "data", diagnostics, access) => `syncky-v1|${hubId}|${msgId}|${from}${kind === "control" ? "|control" : ""}${diagnostics === undefined ? "" : `|diagnostics=${diagnostics}`}${access === undefined ? "" : `|access=${access}`}`;
-const validMarker = e => (!Object.hasOwn(e, "access") || !Object.hasOwn(e, "diagnostics") && e.kind === "control" && ["request", "reply"].includes(e.access)) && (!Object.hasOwn(e, "diagnostics") || (e.diagnostics === "archive" ? e.kind === "data" : ["request", "reply"].includes(e.diagnostics) && e.kind === "control"));
+export const envelopeAad = (hubId, msgId, from, kind = "data", ...markers) => `syncky-v1|${hubId}|${msgId}|${from}${kind === "control" ? "|control" : ""}${["diagnostics", "access", "feature", "wake"].map((k, i) => markers[i] === undefined ? "" : `|${k}=${markers[i]}`).join("")}`;
+const actionKinds = ["notification", "reminder", "calendar_event", "alarm", "clipboard", "location_request", "find_phone"];
+function validMarker(e) {
+  const has = k => Object.hasOwn(e, k), access = has("access"), diagnostics = has("diagnostics");
+  if (has("feature")) return e.kind === "data" && !access && !diagnostics && actionKinds.includes(e.feature) && (e.feature === "find_phone" ? e.wake === "urgent" : !has("wake"));
+  return !has("wake") && (!access || !diagnostics && e.kind === "control" && ["request", "reply"].includes(e.access)) && (!diagnostics || (e.diagnostics === "archive" ? e.kind === "data" : ["request", "reply"].includes(e.diagnostics) && e.kind === "control"));
+}
 const diagnosticsType = { archive: "diagnostics", request: "diagnostics_request", reply: "diagnostics_reply" };
 const envelopeCap = (e) => e.kind === "data" ? 262_144 : Object.hasOwn(e, "access") ? 131_072 : 4_096;
-function submittedEnvelopeBytes({ v, msg_id, kind, access, diagnostics, from, created_at, recipients, nonce, ciphertext }) {
+function submittedEnvelopeBytes({ v, msg_id, kind, access, diagnostics, feature, wake, from, created_at, recipients, nonce, ciphertext }) {
   const entries = recipients.map((r) => ({ member_id: r?.member_id, enc: r?.enc, wrapped_key: r?.wrapped_key }));
-  return Buffer.byteLength(JSON.stringify({ v, msg_id, kind, access, diagnostics, from, created_at, recipients: entries, nonce, ciphertext }));
+  return Buffer.byteLength(JSON.stringify({ v, msg_id, kind, access, diagnostics, feature, wake, from, created_at, recipients: entries, nonce, ciphertext }));
 }
 export async function sealEnvelope({ hubId, from, sk, recipients, plaintext, msgId = uuidv7(), kind = "data", diagnostics, access }) {
   const markers = { ...(access === undefined ? {} : { access }), ...(diagnostics === undefined ? {} : { diagnostics }) };
@@ -105,16 +107,14 @@ export async function sealEnvelope({ hubId, from, sk, recipients, plaintext, msg
   if (!validMarker({ kind, ...markers })) throw fail("invalid_input", "invalid marker");
   const aad = utf8(envelopeAad(hubId, msgId, from, kind, diagnostics, access));
   const [cek, nonce] = [randomBytes(32), randomBytes(12)];
-  const senderKey = await importPrivate(sk);
-  const sealed = [];
+  const senderKey = await importPrivate(sk), sealed = [];
   for (const r of recipients) {
     const ctx = await suite.createSenderContext({ recipientPublicKey: await importPublic(r.pk), senderKey, info: CEK_INFO });
     const wrapped = new Uint8Array(await ctx.seal(cek, aad));
     sealed.push({ member_id: r.member_id, enc: b64u(new Uint8Array(ctx.enc)), wrapped_key: b64u(wrapped) });
   }
   const ciphertext = new Uint8Array(await new Chacha20Poly1305().createEncryptionContext(cek).seal(nonce, utf8(plaintext), aad));
-  cek.fill(0);
-  const envelope = { v: 1, msg_id: msgId, kind, ...markers, from, created_at: nowText(), recipients: sealed, nonce: b64u(nonce), ciphertext: b64u(ciphertext) };
+  cek.fill(0); const envelope = { v: 1, msg_id: msgId, kind, ...markers, from, created_at: nowText(), recipients: sealed, nonce: b64u(nonce), ciphertext: b64u(ciphertext) };
   if (submittedEnvelopeBytes(envelope) > envelopeCap(envelope)) throw fail("invalid_input", "envelope too large");
   return envelope;
 }
@@ -127,7 +127,7 @@ export async function openEnvelope(e, { hubId, memberId, sk, registry, kind = "d
   if (!Object.hasOwn(registry, e.from)) throw fail("unknown_sender", "sender is not a confirmed member");
   const [enc, wrapped, nonce, ciphertext] = [unb64u(mine.enc, 32), unb64u(mine.wrapped_key, 48), unb64u(e.nonce, 12), unb64u(e.ciphertext)];
   if (ciphertext.length < 16) throw fail("malformed", "ciphertext shorter than the tag");
-  const aad = utf8(envelopeAad(hubId, e.msg_id, e.from, kind, e.diagnostics, e.access));
+  const aad = utf8(envelopeAad(hubId, e.msg_id, e.from, kind, e.diagnostics, e.access, e.feature, e.wake));
   let cek;
   try {
     const senderPublicKey = await importPublic(registry[e.from]);
@@ -140,6 +140,7 @@ export async function openEnvelope(e, { hubId, memberId, sk, registry, kind = "d
     const markedType = Object.hasOwn(e, "access") ? `access_${e.access}` : diagnosticsType[e.diagnostics];
     let inner; try { inner = JSON.parse(text); } catch { if (markedType) throw fail("inner_invalid", "invalid marked inner"); }
     if (markedType ? inner?.v !== 1 || inner.type !== markedType : ["access_request", "access_reply"].includes(inner?.type)) throw fail("inner_invalid", "invalid marked inner");
+    if (e.feature && !(inner?.v === 1 && inner.type === "commands" && inner.commands?.length && inner.commands.every?.(c => c?.op === "action" && (c.type === e.feature || (c.type === "question" && e.feature === "notification"))))) throw fail("inner_invalid", "invalid marked inner");
     return text;
   } catch (err) {
     if (err.code === "inner_invalid") throw err;
@@ -156,8 +157,7 @@ const RELAY_RE = /^(?:[A-Za-z0-9.-]{1,253}|\[[0-9A-Fa-f:.]{2,45}\])(?::([1-9][0-
 const PAIR_CHECKS = {
   r: (v) => { const m = RELAY_RE.exec(v); return !!m && (m[1] === undefined || Number(m[1]) <= 65535); },
   h: (v) => /^hub_[A-Za-z0-9_-]{22}$/.test(v),
-  p: (v) => PAIRING_ID_RE.test(v),
-  k: (v) => isB64u(v, 32),
+  p: (v) => PAIRING_ID_RE.test(v), k: (v) => isB64u(v, 32),
   n: (v) => v.length >= 1 && v.length <= 64,
 };
 const pctEncode = (v) => encodeURIComponent(String(v).toWellFormed()).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
@@ -489,7 +489,7 @@ async function main(argv) {
   if (name === "send-water") return sendWater(home, state, values);
   console.log(`relay ${state.relay}\nhub ${state.hub_id}, this agent ${state.member_id} "${clean(state.name)}"\nlast seq ${state.last_seq}`);
   for (const [id, m] of Object.entries(state.members)) console.log(`member ${id} "${clean(m.name)}": ${m.state === "joined" ? "not confirmed" : m.state}`);
-  for (const [id, c] of Object.entries(state.commands)) console.log(`command ${id} v${c.version} dietary_water to ${c.to}: ${c.state}${c.awaiting_user ? " (awaiting_user)" : ""}${c.reason ? ` (${c.reason}${c.detail ? `/${c.detail}` : ""})` : ""}`);
+  for (const [id, c] of Object.entries(state.commands)) console.log(`command ${id} v${c.version} dietary_water to ${c.to}: ${c.state}${c.awaiting_user ? ` (awaiting_user) confirm_number ${String(createHash("sha256").update(`syncky-confirm-v1|${state.hub_id}|${state.member_id}|${id}|${c.version}`).digest().readUInt32BE(0) % 10000).padStart(4, "0")}` : ""}${c.reason ? ` (${c.reason}${c.detail ? `/${c.detail}` : ""})` : ""}`);
 }
 if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
   process.umask(0o077);

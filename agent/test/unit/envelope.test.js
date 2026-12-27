@@ -13,6 +13,7 @@ import {
   validateEnvelopeShape,
 } from "../support/envelope.js";
 import { isUuidV7 } from "../../src/ids.js";
+import { MAX_CONTROL_ENVELOPE_BYTES, MAX_MEMBERS } from "../../src/thin-transport.js";
 
 const HUB = "hub_AAAAAAAAAAAAAAAAAAAAAA";
 const OTHER_HUB = "hub_BBBBBBBBBBBBBBBBBBBBBB";
@@ -77,7 +78,7 @@ function flipString(value, rng) {
 }
 
 before(async () => {
-  for (const id of [AGENT, ...Array.from({ length: 8 }, (_, i) => `m_dev_${i + 1}`)]) {
+  for (const id of [AGENT, ...Array.from({ length: MAX_MEMBERS }, (_, i) => `m_dev_${i + 1}`)]) {
     members[id] = await generateKeyPair();
   }
 });
@@ -101,15 +102,15 @@ describe("sealEnvelope", () => {
     });
   });
 
-  it("round-trips for 7 recipients and every recipient opens it", async () => {
-    const ids = Array.from({ length: 7 }, (_, i) => `m_dev_${i + 1}`);
+  it("round-trips for the most recipients a hub allows and every recipient opens it", async () => {
+    const ids = Array.from({ length: MAX_MEMBERS - 1 }, (_, i) => `m_dev_${i + 1}`);
     const env = await seal(ids);
     assert.deepEqual(
       env.recipients.map((r) => r.member_id),
       ids,
     );
     for (const id of ids) assert.deepEqual(await open(env, id), utf8(PLAINTEXT));
-    await rejectsWith(open(env, "m_dev_8"), "not_a_recipient");
+    await rejectsWith(open(env, `m_dev_${MAX_MEMBERS}`), "not_a_recipient");
   });
 
   it("accepts a string plaintext and serializes compactly", async () => {
@@ -137,8 +138,8 @@ describe("sealEnvelope", () => {
       drawn += 1;
       return new Uint8Array(n);
     };
-    const eight = Array.from({ length: 8 }, (_, i) => `m_dev_${i + 1}`);
-    for (const ids of [eight, ["m_dev_1", AGENT], [AGENT], [], ["m_dev_1", "m_dev_1"]]) {
+    const tooMany = Array.from({ length: MAX_MEMBERS }, (_, i) => `m_dev_${i + 1}`);
+    for (const ids of [tooMany, ["m_dev_1", AGENT], [AGENT], [], ["m_dev_1", "m_dev_1"]]) {
       const recipients = ids.map((memberId) => ({ memberId, publicKey: members[memberId].publicKey }));
       await rejectsWith(
         sealEnvelope({
@@ -223,7 +224,7 @@ describe("openEnvelope", () => {
 
   it("measures only submitted fields at the control and access byte caps", async () => {
     for (const markers of [{}, { diagnostics: "request" }, { diagnostics: "reply" }, { access: "request" }, { access: "reply" }]) {
-      const cap = markers.access ? 131072 : 4096;
+      const cap = markers.access ? 131072 : MAX_CONTROL_ENVELOPE_BYTES;
       let options, length;
       for (const createdAt of ["2026-11-04T12:00:00Z", "2026-11-04T12:00:00.0Z", "2026-11-04T12:00:00.00Z"]) {
         options = { kind: "control", ...markers, createdAt };

@@ -1,3 +1,4 @@
+import { startLegacyPairing } from '../support/legacy-pairing.js';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import fs from 'node:fs';
@@ -99,11 +100,11 @@ for (const stage of ['access maintenance', 'join', 'expiry', 'join cleanup']) {
   test(`scoped receive --once retries a live state lock during pairing ${stage}`, async t => {
     const home = homeFixture(t), at = new Date('2026-11-08T00:00:00Z'), now = () => at;
     const pairingId = `p_${'A'.repeat(22)}`;
-    const pairing = createPairingService({ home, publicKey: keys.agent.pk, agentName: 'Test', now, relay: {
+    const relay = {
       baseUrl: 'http://127.0.0.1:8787', createPairing: async () => ({ hub_id: identity.hub_id,
         pairing_id: pairingId, pairing_token: `pt_${'P'.repeat(43)}`, expires_at: '2026-11-08T00:05:00Z', pairing_scope_stored: true }),
-    } });
-    await pairing.startPairing({ v2: true, read: ['steps'] });
+    };
+    await startLegacyPairing(home, { runtime: { relay, config: { name: 'Test' } }, now, read: ['steps'] });
     updateHomeState(home, s => {
       const row = s.pairings[pairingId];
       if (stage === 'access maintenance' || stage === 'expiry') {
@@ -166,11 +167,11 @@ for (const stage of ['access maintenance', 'join', 'expiry', 'join cleanup']) {
 for (const stage of ['access maintenance', 'expiry']) test(`waiter startup cleans an expired pairing under a live state lock without relay access during ${stage}`, async t => {
   const home = homeFixture(t), at = new Date('2026-11-08T00:00:00Z'), now = () => at;
   const pairingId = `p_${'A'.repeat(22)}`;
-  const pairing = createPairingService({ home, publicKey: keys.agent.pk, agentName: 'Test', now, relay: {
+  const relay = {
     baseUrl: 'http://127.0.0.1:8787', createPairing: async () => ({ hub_id: identity.hub_id,
       pairing_id: pairingId, pairing_token: `pt_${'P'.repeat(43)}`, expires_at: '2026-11-08T00:05:00Z', pairing_scope_stored: true }),
-  } });
-  await pairing.startPairing({ v2: true, read: ['steps'] });
+  };
+  await startLegacyPairing(home, { runtime: { relay, config: { name: 'Test' } }, now, read: ['steps'] });
   updateHomeState(home, s => {
     s.pairings[pairingId].status = 'expired';
     if (stage === 'expiry') s.pairings[pairingId].access.state = 'cancelled';
@@ -194,11 +195,11 @@ for (const stage of ['access maintenance', 'expiry']) test(`waiter startup clean
 test('receive --once retries state renames after watching a scoped pairing', async t => {
   const home = homeFixture(t), race = replaceDuringRead(t, home);
   const now = () => new Date('2026-11-08T00:00:00Z');
-  const pairing = createPairingService({ home, publicKey: keys.agent.pk, agentName: 'Test', now, relay: {
+  const relay = {
     baseUrl: 'http://127.0.0.1:8787', createPairing: async () => ({ hub_id: identity.hub_id,
       pairing_id: `p_${'A'.repeat(22)}`, pairing_token: `pt_${'P'.repeat(43)}`, expires_at: '2026-11-08T00:05:00Z', pairing_scope_stored: true }),
-  } });
-  await pairing.startPairing({ v2: true, read: ['steps'] });
+  };
+  await startLegacyPairing(home, { runtime: { relay, config: { name: 'Test' } }, now, read: ['steps'] });
   let polls = 0, refreshes = 0;
   const runtime = createRuntime({ home, env: {}, now, fetch: async url => {
     const path = new URL(url).pathname;
@@ -314,13 +315,13 @@ for (const completed of [false, true]) test(`pairing refresh retries member stat
   const pairingId = `p_${'A'.repeat(22)}`, member = { member_id: keys.dev1.member_id,
     public_key: keys.dev1.pk, role: 'device', state: 'joined', pairing_id: pairingId };
   let refreshes = 0, listings = 0;
-  const pairing = createPairingService({ home, publicKey: keys.agent.pk, agentName: 'Test', now, relay: {
+  const relay = {
     baseUrl: 'http://127.0.0.1:8787', createPairing: async () => ({ hub_id: identity.hub_id,
       pairing_id: pairingId, pairing_token: `pt_${'P'.repeat(43)}`, expires_at: '2026-11-08T00:05:00Z', pairing_scope_stored: true }),
     getPairing: async () => { refreshes++; return { status: 'completed', member_id: member.member_id, public_key: member.public_key }; },
     listMembers: async () => { listings++; race.arm(1); return { members: [member] }; },
-  } });
-  await pairing.startPairing({ v2: true, read: ['steps'] });
+  };
+  await startLegacyPairing(home, { runtime: { relay, config: { name: 'Test' } }, now, read: ['steps'] });
   if (completed) {
     updateHomeState(home, s => {
       s.members[member.member_id] = member;
@@ -329,6 +330,7 @@ for (const completed of [false, true]) test(`pairing refresh retries member stat
     });
     race.arm(1);
   }
+  const pairing = createPairingService({ home, relay, publicKey: keys.agent.pk, agentName: 'Test', now });
   const result = await pairing.refreshPairing(pairingId);
   assert.equal(result.status, 'completed'); assert.equal(result.member.member_id, member.member_id);
   assert.equal(race.writes, 3); assert.equal(refreshes, completed ? 0 : 1); assert.equal(listings, completed ? 0 : 1);
@@ -380,7 +382,7 @@ test('receive outbox lane retries state renames without repeating its send', asy
 });
 
 for (const stage of ['runtime initialization', 'pairing response', 'pairing response without hub_id']) {
-  test(`pair --v1 survives receiver renames during ${stage}`, async t => {
+  test(`public pair survives receiver renames during ${stage}`, async t => {
     const home = fixture(t);
     createHomeState(home, identity);
     saveSecrets(home, { private_key: keys.agent.sk, public_key: keys.agent.pk,
@@ -399,22 +401,24 @@ for (const stage of ['runtime initialization', 'pairing response', 'pairing resp
       return fd;
     });
     let stdout = '', stderr = '';
-    const code = await main(['--home', home, 'pair', '--v1', '--json'], {
-      env: {},
+    const code = await main(['--home', home, 'pair', '--json'], {
+      env: {}, spawn: () => ({ once() {}, unref() {} }),
       fetch: async (url, options) => {
         assert.equal(new URL(url).pathname, '/v1/pairings');
         assert.equal(options.method, 'POST');
         requests++;
-        armed = true;
+        if (!armed) for (; writes < 3; writes++) {
+          updateHomeState(home, state => { state.transport.heartbeat_day = `receiver-${writes + 1}`; });
+        }
         return Response.json({ ...(stage.endsWith('without hub_id') ? {} : { hub_id: identity.hub_id }),
-          pairing_id: `p_${'A'.repeat(22)}`, pairing_token: `pt_${'P'.repeat(43)}`, expires_at: '2099-01-01T00:00:00Z' });
+          pairing_id: `p_${'A'.repeat(22)}`, public_join: true, expires_at: '2099-01-01T00:00:00Z' });
       },
       stdout: { write: s => { stdout += s; } }, stderr: { write: s => { stderr += s; } },
     });
     assert.equal(code, 0, `pair exited ${code}: ${stderr.trim()}`);
     assert.equal(writes, 3);
     assert.equal(requests, 1);
-    assert.equal(JSON.parse(stdout).version, 1);
+    assert.equal(JSON.parse(stdout).version, 3);
     const state = readHomeState(home);
     assert.equal(state.transport.heartbeat_day, 'receiver-3');
     assert.equal(state.pairings[JSON.parse(stdout).pairing_id].status, 'pending');
@@ -466,11 +470,11 @@ for (const name of ['syncky_send', 'syncky_ack']) test(`MCP ${name} survives sta
 
 for (const stage of ['current pairing', 'member state']) test(`pair-waiter survives state renames in isCurrent ${stage}`, async t => {
   const home = homeFixture(t), now = () => new Date('2026-11-08T00:00:00Z');
-  const pairing = createPairingService({ home, publicKey: keys.agent.pk, agentName: 'Test', now, relay: {
+  const relay = {
     baseUrl: 'http://127.0.0.1:8787', createPairing: async () => ({ hub_id: identity.hub_id,
       pairing_id: `p_${'A'.repeat(22)}`, pairing_token: `pt_${'P'.repeat(43)}`, expires_at: '2026-11-08T00:05:00Z' }),
-  } });
-  const started = await pairing.startPairing({ v2: true }), race = replaceDuringRead(t, home), timers = new Set();
+  };
+  const started = await startLegacyPairing(home, { runtime: { relay, config: { name: 'Test' } }, now }), race = replaceDuringRead(t, home), timers = new Set();
   let stderr = '', requests = 0, sleeps = 0;
   const code = await main(['--home', home, 'pair-waiter', started.pairing_id], {
     env: {}, now, WebSocket: null, stdout: { write: () => assert.fail('unexpected stdout') },

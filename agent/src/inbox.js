@@ -162,7 +162,7 @@ export function inboxLines(home, options = {}) {
   }
 }
 
-export function rewriteInbox(home, keep, { fs = nodeFs, dropFile = () => false } = {}) {
+export function rewriteInbox(home, keep, { fs = nodeFs, dropFile = () => false, onlyFile } = {}) {
   const dir = privateDirectory(join(home, "inbox"), { fs }), pending = join(dir, REWRITE_PENDING);
   let rewriting = false;
   const mark = () => { if (!rewriting) { atomicPrivateWrite(pending, "{}\n", { fs }); rewriting = true; } };
@@ -171,6 +171,7 @@ export function rewriteInbox(home, keep, { fs = nodeFs, dropFile = () => false }
     if (privateStat(join(home, ".inbox-index"), { fs, directory: true, optional: true })) removePrivateFile(indexPath(home, name), { fs });
   };
   for (const name of files(home, { fs })) {
+    if (onlyFile !== undefined && name !== onlyFile) continue;
     const path = join(dir, name);
     if (dropFile(name)) { mark(); removeDay(path, name); continue; }
     const index = fileIndex(home, name, decode, { fs });
@@ -322,6 +323,25 @@ export function createInbox(home, { fs = nodeFs, pageBudget = INBOX_PAGE_BUDGET 
       return withHomeLock(home, () => {
         const { inserted, seq } = appendInboxLocked(home, record, { ...options, innerText });
         return { inserted, seq };
+      }, options);
+    },
+    pruneClipboard(msgId) {
+      if (!isUuidV7(msgId)) throw new LocalStateError("invalid_input", "invalid clipboard message ID");
+      return withHomeLock(home, () => {
+        const saved = readPrivateFile(join(home, "state.json"), { ...options, optional: true });
+        if (!saved) return false;
+        const state = parsePrivateJson(saved);
+        let found;
+        for (const line of iterateInbox(home, options)) {
+          const row = line.record;
+          if (row.msg_id !== msgId || row.type !== "clipboard" || row.kind !== "control" || !committedInboxRecord(row, state)) continue;
+          if (found) throw new LocalStateError("invalid_input", "clipboard message ID is ambiguous");
+          found = line;
+        }
+        if (!found) return false;
+        const { cursor } = found.record;
+        rewriteInbox(home, ({ record }) => record.msg_id !== msgId || record.cursor !== cursor, { ...options, onlyFile: found.name });
+        return true;
       }, options);
     },
     prune(now = new Date()) {

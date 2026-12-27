@@ -816,6 +816,32 @@
       "reason": "type_not_allowed"
     },
     {
+      "name": "action_notification_health_policy",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "notification",
+        "title": "Ready"
+      },
+      "expect": "reject",
+      "reason": "type_not_allowed"
+    },
+    {
+      "name": "action_unknown_kind_health_policy",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "unregistered_kind",
+        "title": "Ready"
+      },
+      "expect": "reject",
+      "reason": "type_not_allowed"
+    },
+    {
       "name": "type_name_is_case_sensitive",
       "now": "2026-10-11T09:00:00Z",
       "command": {
@@ -1789,6 +1815,2759 @@
       "unit": "L"
     },
     {
+      "name": "action_kind_before_approval",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "unregistered_kind",
+        "title": " ",
+        "body": "\r",
+        "deliver_at": "tomorrow",
+        "extra": true
+      },
+      "allowed_actions": [],
+      "expect": "reject",
+      "reason": "type_not_allowed"
+    },
+    {
+      "name": "action_approval_before_keys",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "notification",
+        "title": " ",
+        "body": "\r",
+        "deliver_at": "tomorrow",
+        "extra": true
+      },
+      "allowed_actions": [],
+      "expect": "reject",
+      "reason": "type_not_allowed",
+      "detail": "action_off"
+    },
+    {
+      "name": "action_keys_before_title",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "notification",
+        "title": " ",
+        "body": "\r",
+        "deliver_at": "tomorrow",
+        "extra": true
+      },
+      "allowed_actions": [
+        "notification"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "unexpected_field"
+    },
+    {
+      "name": "action_title_before_body",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "notification",
+        "title": " ",
+        "body": "\r",
+        "deliver_at": "tomorrow"
+      },
+      "allowed_actions": [
+        "notification"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_title"
+    },
+    {
+      "name": "question_valid",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "question",
+        "title": "Ready?",
+        "options": [
+          "Yes",
+          "No"
+        ],
+        "expires_at": 1791709800
+      },
+      "allowed_actions": [
+        "notification"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "question_empty",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "question",
+        "title": "Ready?",
+        "options": [],
+        "expires_at": 1791709800
+      },
+      "allowed_actions": [
+        "notification"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_options"
+    },
+    {
+      "name": "question_four",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "question",
+        "title": "Ready?",
+        "options": [
+          "a",
+          "b",
+          "c",
+          "d"
+        ],
+        "expires_at": 1791709800
+      },
+      "allowed_actions": [
+        "notification"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "question_duplicate",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "question",
+        "title": "Ready?",
+        "options": [
+          "a",
+          "a"
+        ],
+        "expires_at": 1791709800
+      },
+      "allowed_actions": [
+        "notification"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_options"
+    },
+    {
+      "name": "question_long",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "question",
+        "title": "Ready?",
+        "options": [
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ],
+        "expires_at": 1791709800
+      },
+      "allowed_actions": [
+        "notification"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "question_option_at_reply_budget",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "question",
+        "title": "Ready?",
+        "options": [
+          "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+        ],
+        "expires_at": 1791709800
+      },
+      "allowed_actions": [
+        "notification"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "question_option_over_reply_budget",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "question",
+        "title": "Ready?",
+        "options": [
+          "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééx"
+        ],
+        "expires_at": 1791709800
+      },
+      "allowed_actions": [
+        "notification"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_options"
+    },
+    {
+      "name": "question_late",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "question",
+        "title": "Ready?",
+        "options": [
+          "a"
+        ],
+        "expires_at": 1800000000
+      },
+      "allowed_actions": [
+        "notification"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_expires_at"
+    },
+    {
+      "name": "notice_deadline",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "notification",
+        "title": "Ready",
+        "expires_at": 1791709260
+      },
+      "allowed_actions": [
+        "notification"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "notice_deadline_order",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "notification",
+        "title": "Ready",
+        "deliver_at": 1791709260,
+        "expires_at": 1791709260
+      },
+      "allowed_actions": [
+        "notification"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_expires_at"
+    },
+    {
+      "name": "notice_deadline_far",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "notification",
+        "title": "Ready",
+        "expires_at": 1794301201
+      },
+      "allowed_actions": [
+        "notification"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "notice_expired",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "notification",
+        "title": "Ready",
+        "expires_at": 1791709199
+      },
+      "allowed_actions": [
+        "notification"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "expired"
+    },
+    {
+      "name": "action_body_before_delivery",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "notification",
+        "title": "Ready",
+        "body": "\r",
+        "deliver_at": "tomorrow"
+      },
+      "allowed_actions": [
+        "notification"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_body"
+    },
+    {
+      "name": "action_delivery_checked_last",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "notification",
+        "title": "Ready",
+        "body": "Body",
+        "deliver_at": "tomorrow"
+      },
+      "allowed_actions": [
+        "notification"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_deliver_at"
+    },
+    {
+      "name": "action_lf_in_title",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "notification",
+        "title": "Ready\n"
+      },
+      "allowed_actions": [
+        "notification"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_title"
+    },
+    {
+      "name": "action_c1_in_body",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "notification",
+        "title": "Ready",
+        "body": "Body"
+      },
+      "allowed_actions": [
+        "notification"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_body"
+    },
+    {
+      "name": "action_approved_outside_health_scope",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "notification",
+        "title": "Ready 🙂",
+        "body": "First\nSecond 🙂"
+      },
+      "scope": {
+        "read": "all",
+        "write": "none"
+      },
+      "allowed_actions": [
+        "notification"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "reminder_without_due",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "reminder",
+        "title": "Renew library card"
+      },
+      "allowed_actions": [
+        "reminder"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "reminder_date_only",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "reminder",
+        "title": "Renew library card",
+        "due_date": "2028-02-29"
+      },
+      "allowed_actions": [
+        "reminder"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "reminder_timed_with_multiline_notes",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "reminder",
+        "title": "Renew library card",
+        "due_at": 1800000000,
+        "notes": "Bring identification\nCheck opening hours"
+      },
+      "allowed_actions": [
+        "reminder"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "reminder_remove",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "reminder",
+        "remove": true
+      },
+      "allowed_actions": [
+        "reminder"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "reminder_blank_title",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "reminder",
+        "title": " "
+      },
+      "allowed_actions": [
+        "reminder"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_title"
+    },
+    {
+      "name": "reminder_both_due_fields",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "reminder",
+        "title": "Renew library card",
+        "due_at": 1800000000,
+        "due_date": "2028-02-29"
+      },
+      "allowed_actions": [
+        "reminder"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_due"
+    },
+    {
+      "name": "reminder_fractional_due",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "reminder",
+        "title": "Renew library card",
+        "due_at": 12.5
+      },
+      "allowed_actions": [
+        "reminder"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_due"
+    },
+    {
+      "name": "reminder_invalid_notes",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "reminder",
+        "title": "Renew library card",
+        "notes": "First\rSecond"
+      },
+      "allowed_actions": [
+        "reminder"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_notes"
+    },
+    {
+      "name": "reminder_false_remove",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "reminder",
+        "remove": false
+      },
+      "allowed_actions": [
+        "reminder"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_remove"
+    },
+    {
+      "name": "calendar_if_free",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "calendar_event",
+        "title": "Walk",
+        "date": "2026-10-11",
+        "if_free": true
+      },
+      "allowed_actions": [
+        "calendar_event",
+        "calendar_read"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "calendar_if_free_read_off",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "calendar_event",
+        "title": "Walk",
+        "date": "2026-10-11",
+        "if_free": "calendar"
+      },
+      "allowed_actions": [
+        "calendar_event"
+      ],
+      "expect": "reject",
+      "reason": "type_not_allowed",
+      "detail": "read_off"
+    },
+    {
+      "name": "calendar_bad_if_free",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "calendar_event",
+        "title": "Walk",
+        "date": "2026-10-11",
+        "if_free": "all"
+      },
+      "allowed_actions": [
+        "calendar_event"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_if_free"
+    },
+    {
+      "name": "calendar_busy_week",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "calendar_busy",
+        "from": 1791709200,
+        "to": 1792314000
+      },
+      "allowed_actions": [
+        "calendar_read"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "calendar_all_day",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "calendar_event",
+        "title": "Day off",
+        "date": "2026-10-11"
+      },
+      "allowed_actions": [
+        "calendar_event"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "calendar_named_calendar",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "calendar_event",
+        "title": "Day off",
+        "date": "2026-10-11",
+        "calendar": "Work",
+        "target_set": "0123456789abcdef0123456789abcdef"
+      },
+      "allowed_actions": [
+        "calendar_event"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "calendar_blank_calendar_name",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "calendar_event",
+        "title": "Day off",
+        "date": "2026-10-11",
+        "calendar": " ",
+        "target_set": "0123456789abcdef0123456789abcdef"
+      },
+      "allowed_actions": [
+        "calendar_event"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_calendar"
+    },
+    {
+      "name": "reminder_named_list",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "reminder",
+        "title": "Renew library card",
+        "list": "Errands"
+      },
+      "allowed_actions": [
+        "reminder"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_list"
+    },
+    {
+      "name": "reminder_remove_with_list",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "reminder",
+        "remove": true,
+        "list": "Errands"
+      },
+      "allowed_actions": [
+        "reminder"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "unexpected_field"
+    },
+    {
+      "name": "reminder_named_list_with_set",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "reminder",
+        "title": "Renew library card",
+        "list": "Errands",
+        "target_set": "0123456789abcdef0123456789abcdef"
+      },
+      "allowed_actions": [
+        "reminder"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "reminder_set_without_list",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "reminder",
+        "title": "Renew library card",
+        "target_set": "0123456789abcdef0123456789abcdef"
+      },
+      "allowed_actions": [
+        "reminder"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_list"
+    },
+    {
+      "name": "calendar_malformed_set",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "calendar_event",
+        "title": "Day off",
+        "date": "2026-10-11",
+        "calendar": "Work",
+        "target_set": "Work"
+      },
+      "allowed_actions": [
+        "calendar_event"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_calendar"
+    },
+    {
+      "name": "calendar_maximum_span_and_alert",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "calendar_event",
+        "title": "Exhibition",
+        "start_at": 1800000000,
+        "end_at": 1802592000,
+        "alert_offset_seconds": 604800
+      },
+      "allowed_actions": [
+        "calendar_event"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "calendar_missing_start",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "calendar_event",
+        "title": "Exhibition",
+        "end_at": 1802592000
+      },
+      "allowed_actions": [
+        "calendar_event"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_start_at"
+    },
+    {
+      "name": "calendar_span_over_30_days",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "calendar_event",
+        "title": "Exhibition",
+        "start_at": 1800000000,
+        "end_at": 1802592001
+      },
+      "allowed_actions": [
+        "calendar_event"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "calendar_impossible_date",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "calendar_event",
+        "title": "Day off",
+        "date": "2026-02-29"
+      },
+      "allowed_actions": [
+        "calendar_event"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_date"
+    },
+    {
+      "name": "calendar_alert_over_one_week",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "calendar_event",
+        "title": "Day off",
+        "date": "2026-10-11",
+        "alert_offset_seconds": 604801
+      },
+      "allowed_actions": [
+        "calendar_event"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "calendar_remove_with_title",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "calendar_event",
+        "remove": true,
+        "title": "Day off"
+      },
+      "allowed_actions": [
+        "calendar_event"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "unexpected_field"
+    },
+    {
+      "name": "alarm_at_30_days",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "alarm",
+        "label": "Departure",
+        "at": 1794301200
+      },
+      "allowed_actions": [
+        "alarm"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "alarm_at_over_30_days",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "alarm",
+        "label": "Departure",
+        "at": 1794301201
+      },
+      "allowed_actions": [
+        "alarm"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "alarm_at_now",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "alarm",
+        "label": "Departure",
+        "at": 1791709200
+      },
+      "allowed_actions": [
+        "alarm"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "expired"
+    },
+    {
+      "name": "alarm_at_fractional",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "alarm",
+        "label": "Departure",
+        "at": 1.7917092015E9
+      },
+      "allowed_actions": [
+        "alarm"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_at"
+    },
+    {
+      "name": "alarm_timer_at_cap",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "alarm",
+        "label": "🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖",
+        "duration_seconds": 86400
+      },
+      "allowed_actions": [
+        "alarm"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "alarm_timer_over_cap",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "alarm",
+        "label": "Bread",
+        "duration_seconds": 86401
+      },
+      "allowed_actions": [
+        "alarm"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "alarm_timer_zero",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "alarm",
+        "label": "Bread",
+        "duration_seconds": 0
+      },
+      "allowed_actions": [
+        "alarm"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_duration"
+    },
+    {
+      "name": "alarm_both_timings",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "alarm",
+        "label": "Bread",
+        "at": 1791709201,
+        "duration_seconds": 60
+      },
+      "allowed_actions": [
+        "alarm"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_at"
+    },
+    {
+      "name": "alarm_without_timing",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "alarm",
+        "label": "Bread"
+      },
+      "allowed_actions": [
+        "alarm"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_at"
+    },
+    {
+      "name": "alarm_long_label",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "alarm",
+        "label": "🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖🥖",
+        "duration_seconds": 60
+      },
+      "allowed_actions": [
+        "alarm"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "alarm_control_in_label",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "alarm",
+        "label": "Bread\n",
+        "duration_seconds": 60
+      },
+      "allowed_actions": [
+        "alarm"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_label"
+    },
+    {
+      "name": "alarm_remove",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "alarm",
+        "remove": true
+      },
+      "allowed_actions": [
+        "alarm"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "alarm_false_remove",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "alarm",
+        "remove": false
+      },
+      "allowed_actions": [
+        "alarm"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_remove"
+    },
+    {
+      "name": "alarm_remove_with_label",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "alarm",
+        "remove": true,
+        "label": "Bread"
+      },
+      "allowed_actions": [
+        "alarm"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "unexpected_field"
+    },
+    {
+      "name": "clipboard_multiline",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "clipboard",
+        "text": "First\nSecond 🙂"
+      },
+      "allowed_actions": [
+        "clipboard"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "clipboard_at_utf8_limit",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "clipboard",
+        "text": "🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂"
+      },
+      "allowed_actions": [
+        "clipboard"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "clipboard_over_utf8_limit",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "clipboard",
+        "text": "🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂x"
+      },
+      "allowed_actions": [
+        "clipboard"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "clipboard_empty_text",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "clipboard",
+        "text": ""
+      },
+      "allowed_actions": [
+        "clipboard"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_text"
+    },
+    {
+      "name": "clipboard_missing_text",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "clipboard"
+      },
+      "allowed_actions": [
+        "clipboard"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_text"
+    },
+    {
+      "name": "clipboard_control_character",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "clipboard",
+        "text": "First\tSecond"
+      },
+      "allowed_actions": [
+        "clipboard"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_text"
+    },
+    {
+      "name": "clipboard_unexpected_field",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "clipboard",
+        "text": "Copy this",
+        "remove": true
+      },
+      "allowed_actions": [
+        "clipboard"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "unexpected_field"
+    },
+    {
+      "name": "location_request_identity_only",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "location_request"
+      },
+      "allowed_actions": [
+        "location_request"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "calendar_read_week",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "calendar_read",
+        "from": 1791709200,
+        "to": 1792314000
+      },
+      "allowed_actions": [
+        "calendar_read"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "calendar_read_92_days",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "calendar_read",
+        "from": 1791709200,
+        "to": 1799658000
+      },
+      "allowed_actions": [
+        "calendar_read"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "calendar_read_93_days",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "calendar_read",
+        "from": 1791709200,
+        "to": 1799744400
+      },
+      "allowed_actions": [
+        "calendar_read"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_range"
+    },
+    {
+      "name": "calendar_read_reversed",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "calendar_read",
+        "from": 1792314000,
+        "to": 1791709200
+      },
+      "allowed_actions": [
+        "calendar_read"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_range"
+    },
+    {
+      "name": "calendar_read_over_a_year_back",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "calendar_read",
+        "from": 1760000000,
+        "to": 1760600000
+      },
+      "allowed_actions": [
+        "calendar_read"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "calendar_read_named",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "calendar_read",
+        "from": 1791709200,
+        "to": 1792314000,
+        "calendar": "Work",
+        "target_set": "0123456789abcdef0123456789abcdef"
+      },
+      "allowed_actions": [
+        "calendar_read"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "calendar_read_name_without_set",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "calendar_read",
+        "from": 1791709200,
+        "to": 1792314000,
+        "calendar": "Work"
+      },
+      "allowed_actions": [
+        "calendar_read"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_calendar"
+    },
+    {
+      "name": "calendar_read_unexpected_field",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "calendar_read",
+        "from": 1791709200,
+        "to": 1792314000,
+        "title": "Work"
+      },
+      "allowed_actions": [
+        "calendar_read"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "unexpected_field"
+    },
+    {
+      "name": "reminder_read_open",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "reminder_read"
+      },
+      "allowed_actions": [
+        "reminder_read"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "reminder_read_completed_period",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "reminder_read",
+        "completed": "only",
+        "completed_from": 1791104400,
+        "completed_to": 1791709200
+      },
+      "allowed_actions": [
+        "reminder_read"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "reminder_read_completed_without_period",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "reminder_read",
+        "completed": "all"
+      },
+      "allowed_actions": [
+        "reminder_read"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_range"
+    },
+    {
+      "name": "reminder_read_period_without_completed",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "reminder_read",
+        "completed_from": 1791104400,
+        "completed_to": 1791709200
+      },
+      "allowed_actions": [
+        "reminder_read"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "unexpected_field"
+    },
+    {
+      "name": "reminder_read_unknown_completed",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "reminder_read",
+        "completed": "yes"
+      },
+      "allowed_actions": [
+        "reminder_read"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_completed"
+    },
+    {
+      "name": "reminder_read_named",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "reminder_read",
+        "list": "Errands",
+        "target_set": "0123456789abcdef0123456789abcdef"
+      },
+      "allowed_actions": [
+        "reminder_read"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "clipboard_read_identity_only",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "clipboard_read"
+      },
+      "allowed_actions": [
+        "clipboard_read"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "clipboard_read_with_field",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "clipboard_read",
+        "text": "Copy this"
+      },
+      "allowed_actions": [
+        "clipboard_read"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "unexpected_field"
+    },
+    {
+      "name": "calendar_remove_by_item",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "calendar_event",
+        "remove": true,
+        "item": "0123456789abcdef0123456789abcdef"
+      },
+      "allowed_actions": [
+        "calendar_event"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "calendar_remove_by_item_with_title",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "calendar_event",
+        "remove": true,
+        "item": "0123456789abcdef0123456789abcdef",
+        "title": "Day off"
+      },
+      "allowed_actions": [
+        "calendar_event"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "unexpected_field"
+    },
+    {
+      "name": "calendar_edit_by_item_moves",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "calendar_event",
+        "item": "0123456789abcdef0123456789abcdef",
+        "start_at": 1791712800,
+        "end_at": 1791716400
+      },
+      "allowed_actions": [
+        "calendar_event"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "calendar_edit_by_item_title_only",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "calendar_event",
+        "item": "0123456789abcdef0123456789abcdef",
+        "title": "Dentist"
+      },
+      "allowed_actions": [
+        "calendar_event"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "calendar_edit_by_item_without_change",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "calendar_event",
+        "item": "0123456789abcdef0123456789abcdef"
+      },
+      "allowed_actions": [
+        "calendar_event"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_item"
+    },
+    {
+      "name": "calendar_edit_by_item_start_only",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "calendar_event",
+        "item": "0123456789abcdef0123456789abcdef",
+        "start_at": 1791712800
+      },
+      "allowed_actions": [
+        "calendar_event"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_end_at"
+    },
+    {
+      "name": "reminder_move_by_item",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "reminder",
+        "item": "0123456789abcdef0123456789abcdef",
+        "list": "Errands",
+        "target_set": "0123456789abcdef0123456789abcdef"
+      },
+      "allowed_actions": [
+        "reminder"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "calendar_edit_by_item_with_calendar",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "calendar_event",
+        "item": "0123456789abcdef0123456789abcdef",
+        "title": "Dentist",
+        "calendar": "Work",
+        "target_set": "0123456789abcdef0123456789abcdef"
+      },
+      "allowed_actions": [
+        "calendar_event"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "calendar_edit_by_item_with_alert",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "calendar_event",
+        "item": "0123456789abcdef0123456789abcdef",
+        "title": "Dentist",
+        "alert_offset_seconds": 600
+      },
+      "allowed_actions": [
+        "calendar_event"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "unexpected_field"
+    },
+    {
+      "name": "calendar_bad_item",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "calendar_event",
+        "remove": true,
+        "item": "0123456789ABCDEF0123456789abcdef"
+      },
+      "allowed_actions": [
+        "calendar_event"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_item"
+    },
+    {
+      "name": "reminder_edit_by_item_completes",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "reminder",
+        "item": "0123456789abcdef0123456789abcdef",
+        "completed": true
+      },
+      "allowed_actions": [
+        "reminder"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "reminder_edit_by_item_bad_completed",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "reminder",
+        "item": "0123456789abcdef0123456789abcdef",
+        "completed": "yes"
+      },
+      "allowed_actions": [
+        "reminder"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_completed"
+    },
+    {
+      "name": "reminder_own_completed_by_version",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "reminder",
+        "title": "Buy milk",
+        "completed": true
+      },
+      "allowed_actions": [
+        "reminder"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "reminder_own_bad_completed_by_version",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "reminder",
+        "title": "Buy milk",
+        "completed": "yes"
+      },
+      "allowed_actions": [
+        "reminder"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_completed"
+    },
+    {
+      "name": "reminder_remove_by_item",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "reminder",
+        "remove": true,
+        "item": "0123456789abcdef0123456789abcdef"
+      },
+      "allowed_actions": [
+        "reminder"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "location_request_unexpected_field",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "location_request",
+        "message": "Where?"
+      },
+      "allowed_actions": [
+        "location_request"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "unexpected_field"
+    },
+    {
+      "name": "find_phone_without_message",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "find_phone"
+      },
+      "allowed_actions": [
+        "find_phone"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "find_phone_at_message_limit",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "find_phone",
+        "message": "🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔"
+      },
+      "allowed_actions": [
+        "find_phone"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "unexpected_field"
+    },
+    {
+      "name": "find_phone_over_message_limit",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "find_phone",
+        "message": "🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔🔔"
+      },
+      "allowed_actions": [
+        "find_phone"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "unexpected_field"
+    },
+    {
+      "name": "find_phone_multiline_message",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "find_phone",
+        "message": "First Second"
+      },
+      "allowed_actions": [
+        "find_phone"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "unexpected_field"
+    },
+    {
+      "name": "find_phone_null_message",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "find_phone",
+        "message": null
+      },
+      "allowed_actions": [
+        "find_phone"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "unexpected_field"
+    },
+    {
+      "name": "find_phone_unexpected_field",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "find_phone",
+        "remove": true
+      },
+      "allowed_actions": [
+        "find_phone"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "unexpected_field"
+    },
+    {
+      "name": "home_at_change_limit",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "home",
+        "changes": [
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          }
+        ]
+      },
+      "allowed_actions": [
+        "home"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "home_over_change_limit",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "home",
+        "changes": [
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          },
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "compact"
+          }
+        ]
+      },
+      "allowed_actions": [
+        "home"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "too_many_changes"
+    },
+    {
+      "name": "home_source_calendar",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "home",
+        "changes": [
+          {
+            "op": "source",
+            "widget": "calendar",
+            "calendars": [
+              "Family",
+              "Work"
+            ],
+            "target_set": "00000000000000000000000000000000"
+          }
+        ]
+      },
+      "allowed_actions": [
+        "home"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "home_source_reminders",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "home",
+        "changes": [
+          {
+            "op": "source",
+            "widget": "reminders",
+            "lists": [
+              "Shopping"
+            ],
+            "target_set": "00000000000000000000000000000000"
+          }
+        ]
+      },
+      "allowed_actions": [
+        "home"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "home_source_wrong_widget",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "home",
+        "changes": [
+          {
+            "op": "source",
+            "widget": "steps",
+            "calendars": [
+              "Family"
+            ],
+            "target_set": "00000000000000000000000000000000"
+          }
+        ]
+      },
+      "allowed_actions": [
+        "home"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "unknown_widget"
+    },
+    {
+      "name": "home_source_missing_token",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "home",
+        "changes": [
+          {
+            "op": "source",
+            "widget": "calendar",
+            "calendars": [
+              "Family"
+            ]
+          }
+        ]
+      },
+      "allowed_actions": [
+        "home"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "unknown_change"
+    },
+    {
+      "name": "home_source_bad_token",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "home",
+        "changes": [
+          {
+            "op": "source",
+            "widget": "reminders",
+            "lists": [
+              "Shopping"
+            ],
+            "target_set": "00000000000000000000000000000000\n"
+          }
+        ]
+      },
+      "allowed_actions": [
+        "home"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "unknown_change"
+    },
+    {
+      "name": "home_source_wrong_name_field",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "home",
+        "changes": [
+          {
+            "op": "source",
+            "widget": "reminders",
+            "calendars": [
+              "Family"
+            ],
+            "target_set": "00000000000000000000000000000000"
+          }
+        ]
+      },
+      "allowed_actions": [
+        "home"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "unknown_change"
+    },
+    {
+      "name": "home_source_both_names",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "home",
+        "changes": [
+          {
+            "op": "source",
+            "widget": "calendar",
+            "calendars": [
+              "Family"
+            ],
+            "lists": [
+              "Shopping"
+            ],
+            "target_set": "00000000000000000000000000000000"
+          }
+        ]
+      },
+      "allowed_actions": [
+        "home"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "unknown_change"
+    },
+    {
+      "name": "home_source_bad_name",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "home",
+        "changes": [
+          {
+            "op": "source",
+            "widget": "calendar",
+            "calendars": [
+              "Family\n"
+            ],
+            "target_set": "00000000000000000000000000000000"
+          }
+        ]
+      },
+      "allowed_actions": [
+        "home"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "unknown_change"
+    },
+    {
+      "name": "home_source_legacy_name",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "home",
+        "changes": [
+          {
+            "op": "source",
+            "widget": "calendar",
+            "calendar": "Family",
+            "target_set": "00000000000000000000000000000000"
+          }
+        ]
+      },
+      "allowed_actions": [
+        "home"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "unknown_change"
+    },
+    {
+      "name": "home_source_empty",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "home",
+        "changes": [
+          {
+            "op": "source",
+            "widget": "calendar",
+            "calendars": [],
+            "target_set": "00000000000000000000000000000000"
+          }
+        ]
+      },
+      "allowed_actions": [
+        "home"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_sources"
+    },
+    {
+      "name": "home_source_duplicate",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "home",
+        "changes": [
+          {
+            "op": "source",
+            "widget": "reminders",
+            "lists": [
+              "A",
+              "A"
+            ],
+            "target_set": "00000000000000000000000000000000"
+          }
+        ]
+      },
+      "allowed_actions": [
+        "home"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "bad_sources"
+    },
+    {
+      "name": "home_source_many",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "home",
+        "changes": [
+          {
+            "op": "source",
+            "widget": "reminders",
+            "lists": [
+              "List 0",
+              "List 1",
+              "List 2",
+              "List 3",
+              "List 4",
+              "List 5",
+              "List 6",
+              "List 7",
+              "List 8",
+              "List 9",
+              "List 10",
+              "List 11",
+              "List 12",
+              "List 13",
+              "List 14",
+              "List 15",
+              "List 16",
+              "List 17",
+              "List 18",
+              "List 19",
+              "List 20",
+              "List 21",
+              "List 22",
+              "List 23",
+              "List 24"
+            ],
+            "target_set": "00000000000000000000000000000000"
+          }
+        ]
+      },
+      "allowed_actions": [
+        "home"
+      ],
+      "expect": "allow"
+    },
+    {
       "name": "rating_whole_score",
       "now": "2026-10-11T09:00:00Z",
       "command": {
@@ -2014,6 +4793,522 @@
       "expect": "reject",
       "reason": "type_not_in_scope",
       "detail": "read_scope_required"
+    },
+    {
+      "name": "home_layout_save",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "home",
+        "changes": [
+          {
+            "op": "layout_save",
+            "layout": "focus",
+            "name": "Focus"
+          }
+        ]
+      },
+      "allowed_actions": [
+        "home"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "home_layout_card_large",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "home",
+        "changes": [
+          {
+            "op": "add",
+            "widget": "card:daily",
+            "size": "large"
+          },
+          {
+            "op": "resize",
+            "widget": "card:daily",
+            "size": "large"
+          }
+        ]
+      },
+      "allowed_actions": [
+        "home"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "home_layout_built_in_large",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "home",
+        "changes": [
+          {
+            "op": "resize",
+            "widget": "steps",
+            "size": "large"
+          }
+        ]
+      },
+      "allowed_actions": [
+        "home"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "invalid_size"
+    },
+    {
+      "name": "home_layout_name_long",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "home",
+        "changes": [
+          {
+            "op": "layout_save",
+            "layout": "focus",
+            "name": "é́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́"
+          }
+        ]
+      },
+      "allowed_actions": [
+        "home"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "home_layout_name_blank",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "home",
+        "changes": [
+          {
+            "op": "layout_save",
+            "layout": "focus",
+            "name": "   "
+          }
+        ]
+      },
+      "allowed_actions": [
+        "home"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "unknown_change"
+    },
+    {
+      "name": "home_layout_many_widgets",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "home",
+        "changes": [
+          {
+            "op": "layout_set",
+            "layout": "focus",
+            "name": "Focus",
+            "widgets": [
+              {
+                "widget": "card:widget-0"
+              },
+              {
+                "widget": "card:widget-1"
+              },
+              {
+                "widget": "card:widget-2"
+              },
+              {
+                "widget": "card:widget-3"
+              },
+              {
+                "widget": "card:widget-4"
+              },
+              {
+                "widget": "card:widget-5"
+              },
+              {
+                "widget": "card:widget-6"
+              },
+              {
+                "widget": "card:widget-7"
+              },
+              {
+                "widget": "card:widget-8"
+              },
+              {
+                "widget": "card:widget-9"
+              },
+              {
+                "widget": "card:widget-10"
+              },
+              {
+                "widget": "card:widget-11"
+              },
+              {
+                "widget": "card:widget-12"
+              },
+              {
+                "widget": "card:widget-13"
+              },
+              {
+                "widget": "card:widget-14"
+              },
+              {
+                "widget": "card:widget-15"
+              },
+              {
+                "widget": "card:widget-16"
+              },
+              {
+                "widget": "card:widget-17"
+              },
+              {
+                "widget": "card:widget-18"
+              },
+              {
+                "widget": "card:widget-19"
+              },
+              {
+                "widget": "card:widget-20"
+              },
+              {
+                "widget": "card:widget-21"
+              },
+              {
+                "widget": "card:widget-22"
+              },
+              {
+                "widget": "card:widget-23"
+              },
+              {
+                "widget": "card:widget-24"
+              },
+              {
+                "widget": "card:widget-25"
+              },
+              {
+                "widget": "card:widget-26"
+              },
+              {
+                "widget": "card:widget-27"
+              },
+              {
+                "widget": "card:widget-28"
+              },
+              {
+                "widget": "card:widget-29"
+              },
+              {
+                "widget": "card:widget-30"
+              },
+              {
+                "widget": "card:widget-31"
+              },
+              {
+                "widget": "card:widget-32"
+              },
+              {
+                "widget": "card:widget-33"
+              },
+              {
+                "widget": "card:widget-34"
+              },
+              {
+                "widget": "card:widget-35"
+              },
+              {
+                "widget": "card:widget-36"
+              },
+              {
+                "widget": "card:widget-37"
+              },
+              {
+                "widget": "card:widget-38"
+              },
+              {
+                "widget": "card:widget-39"
+              },
+              {
+                "widget": "card:widget-40"
+              },
+              {
+                "widget": "card:widget-41"
+              },
+              {
+                "widget": "card:widget-42"
+              },
+              {
+                "widget": "card:widget-43"
+              },
+              {
+                "widget": "card:widget-44"
+              },
+              {
+                "widget": "card:widget-45"
+              },
+              {
+                "widget": "card:widget-46"
+              },
+              {
+                "widget": "card:widget-47"
+              },
+              {
+                "widget": "card:widget-48"
+              },
+              {
+                "widget": "card:widget-49"
+              },
+              {
+                "widget": "card:widget-50"
+              },
+              {
+                "widget": "card:widget-51"
+              },
+              {
+                "widget": "card:widget-52"
+              },
+              {
+                "widget": "card:widget-53"
+              },
+              {
+                "widget": "card:widget-54"
+              },
+              {
+                "widget": "card:widget-55"
+              },
+              {
+                "widget": "card:widget-56"
+              },
+              {
+                "widget": "card:widget-57"
+              },
+              {
+                "widget": "card:widget-58"
+              },
+              {
+                "widget": "card:widget-59"
+              }
+            ]
+          }
+        ]
+      },
+      "allowed_actions": [
+        "home"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "home_layout_set_and_rule",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "home",
+        "changes": [
+          {
+            "op": "layout_set",
+            "layout": "focus",
+            "name": "Focus",
+            "widgets": [
+              {
+                "widget": "calendar",
+                "size": "large"
+              },
+              {
+                "widget": "card:daily",
+                "size": "expanded"
+              }
+            ]
+          },
+          {
+            "op": "rule_set",
+            "rule": "morning",
+            "layout": "focus",
+            "from": "07:00",
+            "until": "09:00",
+            "days": [
+              "mon",
+              "wed"
+            ]
+          }
+        ]
+      },
+      "allowed_actions": [
+        "home"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "home_layout_remove_and_schedule",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "home",
+        "changes": [
+          {
+            "op": "rule_remove",
+            "rule": "morning"
+          },
+          {
+            "op": "layout_remove",
+            "layout": "focus"
+          },
+          {
+            "op": "schedule",
+            "on": true
+          }
+        ],
+        "if_revision": "AAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "allowed_actions": [
+        "home"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "home_layout_status",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "home",
+        "changes": [
+          {
+            "op": "status"
+          }
+        ]
+      },
+      "allowed_actions": [
+        "home"
+      ],
+      "expect": "allow"
+    },
+    {
+      "name": "home_layout_bad_revision",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "home",
+        "changes": [
+          {
+            "op": "schedule",
+            "on": true
+          }
+        ],
+        "if_revision": "short"
+      },
+      "allowed_actions": [
+        "home"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "unknown_change"
+    },
+    {
+      "name": "home_layout_status_batch",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "home",
+        "changes": [
+          {
+            "op": "status"
+          },
+          {
+            "op": "schedule",
+            "on": true
+          }
+        ]
+      },
+      "allowed_actions": [
+        "home"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "unknown_change"
+    },
+    {
+      "name": "home_layout_duplicate_widget",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "home",
+        "changes": [
+          {
+            "op": "layout_set",
+            "layout": "focus",
+            "name": "Focus",
+            "widgets": [
+              {
+                "widget": "steps"
+              },
+              {
+                "widget": "steps",
+                "size": "expanded"
+              }
+            ]
+          }
+        ]
+      },
+      "allowed_actions": [
+        "home"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "unknown_change"
+    },
+    {
+      "name": "home_layout_same_time",
+      "now": "2026-10-11T09:00:00Z",
+      "command": {
+        "command_id": "c_1",
+        "version": 1,
+        "op": "action",
+        "type": "home",
+        "changes": [
+          {
+            "op": "rule_set",
+            "rule": "morning",
+            "layout": "focus",
+            "from": "07:00",
+            "until": "07:00",
+            "days": [
+              "mon",
+              "wed"
+            ]
+          }
+        ]
+      },
+      "allowed_actions": [
+        "home"
+      ],
+      "expect": "reject",
+      "reason": "invalid",
+      "detail": "unknown_change"
     }
   ]
 }

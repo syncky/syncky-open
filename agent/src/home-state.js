@@ -8,7 +8,9 @@ import { atomicPrivateWrite, parsePrivateJson, privateDirectory, privateStat, re
 import { rewriteInbox, iterateInbox, inboxMetadata, inboxCursor, validInboxReplay } from "./inbox.js";
 import { validPairingAccess, validV1Intent } from './pairing-access.js';
 import { validScopeRelease } from './scope-release.js';
-import { validResponseCorrelation, validResponseWaits, validCommandWaitDeadlines, maintainResponseWaits, RESPONSE_WAIT_MS, requestWaitExpiry } from "./response-waits.js";
+import { validCardsCapability, validReportedActions } from './action-availability.js';
+import { isHomeAction } from './home-cards.js';
+import { validResponseCorrelation, validResponseWaits, validCommandWaitDeadlines, maintainResponseWaits, RESPONSE_WAIT_MS, commandWaitExpiry, requestWaitExpiry } from "./response-waits.js";
 
 export const STATE_FILE = "state.json";
 export const MIGRATION_FILE = "migration.json";
@@ -38,6 +40,9 @@ export function validateHomeState(state) {
       || (member.pick_failed !== undefined && member.pick_failed !== true)
       || (member.pair_proof != null && !isB64u(member.pair_proof, { length: 32 }))) throw corrupt();
     if (!validScopeRelease(member.scope_release)) throw corrupt();
+    if ((member.actions !== undefined || member.actions_seq !== undefined) &&
+      (member.role !== "device" || !validReportedActions(member.actions) || !Number.isSafeInteger(member.actions_seq) || member.actions_seq < 0)) throw corrupt();
+    if (member.cards !== undefined && (!member.actions?.includes("card") || !validCardsCapability(member.cards))) throw corrupt();
     if (member.confirmation != null && (!object(member.confirmation) || !isUuidV7(member.confirmation.msg_id)
       || typeof member.confirmation.created_at !== "string" || !Number.isFinite(Date.parse(member.confirmation.created_at)))) throw corrupt();
   }
@@ -108,6 +113,42 @@ function restoreCommandWaits(state) {
   return state;
 }
 
+function restoreCommandHolds(state) {
+  const transport = state?.transport;
+  const previousWaits = transport?.command_wait_extensions?.response_waits;
+  restoreCommandWaits(state);
+  const extensions = transport?.command_hold_extensions;
+  if (extensions === undefined) return state;
+  if (!object(extensions)) throw corrupt();
+  for (const [key, hold] of Object.entries(extensions)) {
+    const deadline = transport.command_wait_deadlines?.[key];
+    if (!object(hold) || deadline?.kind !== "command" || deadline.awaiting_user_at === undefined || deadline.completed_at !== undefined
+      || !Number.isSafeInteger(hold.held_until)
+      || !["kind", "member_id", "public_key", "command_id", "version"].every(field => deadline[field] === hold[field])) continue;
+    const wait = transport.response_waits?.[key];
+    if (wait?.completed_at !== undefined) {
+      deadline.completed_at = wait.completed_at;
+      continue;
+    }
+    if (wait === undefined && Object.hasOwn(previousWaits ?? {}, key)) {
+      // Older readers that remove the row without updating the extension may have received a final.
+      deadline.completed_at = deadline.awaiting_user_at;
+      continue;
+    }
+    const { held_until } = hold;
+    const expires_at = commandWaitExpiry(deadline.awaiting_user_at, held_until);
+    Object.assign(deadline, { held_until, expires_at });
+    if (object(wait)) {
+      Object.assign(wait, { held_until, expires_at });
+    } else if (wait === undefined && hold.closed !== true && expires_at > deadline.awaiting_user_at) {
+      const { awaiting_user_at, ...held } = deadline;
+      (transport.response_waits ??= {})[key] = { ...held, state: "awaiting_user" };
+    }
+  }
+  delete transport.command_hold_extensions;
+  return state;
+}
+
 function restoreRequestWaits(state) {
   const transport = state?.transport, extensions = transport?.request_wait_extensions;
   if (extensions === undefined) return state;
@@ -124,13 +165,39 @@ function restoreRequestWaits(state) {
   return state;
 }
 
+function restoreHomeCommandWaits(state) {
+  const transport = state?.transport, extensions = transport?.home_command_waits;
+  if (extensions === undefined) return state;
+  if (!object(extensions)) throw corrupt();
+  for (const field of waitFields) {
+    const details = extensions[field];
+    if (details === undefined) continue;
+    if (!object(details)) throw corrupt();
+    for (const [key, extra] of Object.entries(details)) {
+      const row = transport[field]?.[key];
+      if (row?.kind !== "command") continue;
+      if (!object(extra) || !isHomeAction(extra.action)) throw corrupt();
+      row.action = extra.action;
+      if (extra.outcome !== undefined) row.outcome = extra.outcome;
+      if (extra.layout_request !== undefined) row.layout_request = extra.layout_request;
+      if (extra.status_request !== undefined) row.status_request = extra.status_request;
+    }
+  }
+  delete transport.home_command_waits;
+  return state;
+}
+
 export function writeHomeState(home, state, options) {
   validateHomeState(state);
-  const transport = { ...state.transport }, extensions = {}, requestExtensions = {};
+  // The names a phone shared must not outlive the hub, whichever path learned that it ended.
+  if ([true, "1"].includes(state.transport?.hub_revoked) || [true, "1"].includes(state.transport?.hub_deleted)) {
+    for (const member of Object.values(state.members ?? {})) { delete member.action_targets; delete member.read_targets; delete member.cards; }
+  }
+  const transport = { ...state.transport }, extensions = {}, holdExtensions = {}, requestExtensions = {}, homeWaits = {};
   for (const field of waitFields) {
     const rows = transport[field];
     if (rows === undefined) continue;
-    const stored = { ...rows }, details = {};
+    const stored = { ...rows }, details = {}, homeDetails = {};
     for (const [key, wait] of Object.entries(rows)) {
       if (wait.kind !== "command") {
         if (wait.state === "awaiting_user") {
@@ -141,33 +208,45 @@ export function writeHomeState(home, state, options) {
         }
         continue;
       }
-      const { awaiting_user_at, outcome, ...legacy } = wait;
-      const extra = { awaiting_user_at, outcome };
+      const { awaiting_user_at, held_until, outcome, action, layout_request, status_request, ...legacy } = wait;
+      const { card, ...compatibleOutcome } = outcome ?? {};
+      const extra = { awaiting_user_at, outcome: card === undefined ? outcome : compatibleOutcome };
+      if (action !== undefined) homeDetails[key] = { action, outcome, layout_request, status_request };
       if (field === "command_wait_deadlines") {
         extra.completed_at = legacy.completed_at;
         delete legacy.completed_at;
+        if (held_until !== undefined && extra.completed_at === undefined) {
+          const { kind, member_id, public_key, command_id, version } = wait;
+          holdExtensions[key] = { kind, member_id, public_key, command_id, version, held_until,
+            ...(state.transport.response_waits?.[key] === undefined && { closed: true }) };
+        }
       }
       if (wait.state === "awaiting_user") {
         extra.state = wait.state;
         legacy.state = "sent";
       }
       legacy.expires_at = wait.opened_at + RESPONSE_WAIT_MS;
-      if (wait.expires_at !== legacy.expires_at) extra.expires_at = wait.expires_at;
+      const compatibleExpiry = held_until === undefined ? wait.expires_at
+        : commandWaitExpiry(awaiting_user_at ?? transport.command_wait_deadlines?.[key]?.awaiting_user_at);
+      if (compatibleExpiry !== legacy.expires_at) extra.expires_at = compatibleExpiry;
       if (Object.values(extra).some(value => value !== undefined)) details[key] = extra;
       stored[key] = legacy;
     }
     transport[field] = stored;
     if (Object.keys(details).length) extensions[field] = details;
+    if (Object.keys(homeDetails).length) homeWaits[field] = homeDetails;
   }
   if (Object.keys(extensions).length) transport.command_wait_extensions = extensions;
+  if (Object.keys(holdExtensions).length) transport.command_hold_extensions = holdExtensions;
   if (Object.keys(requestExtensions).length) transport.request_wait_extensions = requestExtensions;
+  if (Object.keys(homeWaits).length) transport.home_command_waits = homeWaits;
   atomicPrivateWrite(join(home, STATE_FILE), JSON.stringify({ ...state, transport }) + "\n", options);
 }
 
 export function readHomeState(home, { fs = nodeFs } = {}) {
   const bytes = readPrivateFile(join(home, STATE_FILE), { fs, optional: true });
   if (!bytes) throw new LocalStateError(detectLegacyFiles(home, { fs }).length ? "migration_required" : "not_initialized", "thin home state is required");
-  const state = validateHomeState(restoreRequestWaits(restoreCommandWaits(parsePrivateJson(bytes))));
+  const state = validateHomeState(restoreHomeCommandWaits(restoreRequestWaits(restoreCommandHolds(parsePrivateJson(bytes)))));
   if (state.migration) {
     const marker = readPrivateFile(join(home, MIGRATION_FILE), { fs, optional: true });
     if (!marker) throw new LocalStateError("migration_required", "offline migration has not activated");
@@ -209,12 +288,31 @@ function validateCipher(entry, area) {
     || (entry.seq != null && (!Number.isSafeInteger(entry.seq) || entry.seq < 0))) throw corrupt();
   if (entry.response_waits !== undefined && (!Array.isArray(entry.response_waits) || !entry.response_waits.every(validResponseCorrelation)
     || entry.response_waits.some(w => !entry.to?.includes(w.member_id)))) throw corrupt();
+  if (entry.depends_on !== undefined && (area !== "outbox" || !isUuidV7(entry.depends_on)
+    || entry.response_waits?.[0]?.action !== "home")) throw corrupt();
   if (entry.data_sent_at !== undefined && (area !== "outbox" || entry.kind !== "data" || entry.state !== "sent"
     || !Number.isSafeInteger(entry.data_sent_at) || entry.data_sent_at < 0)) throw corrupt();
   if (entry.pairing_id !== undefined && (area !== 'outbox' || entry.type !== 'access_request' || !isPairingId(entry.pairing_id)
     || entry.response_waits?.length !== 1 || entry.response_waits[0].pairing_id !== entry.pairing_id
     || entry.response_waits[0].msg_id !== entry.msg_id)) throw corrupt();
   return entry;
+}
+
+function decodeCipher(bytes, area) {
+  const entry = parsePrivateJson(bytes);
+  if (!object(entry) || entry.home_action === undefined) return validateCipher(entry, area);
+  const { home_action, layout_request, status_request, ...rest } = entry;
+  const { response_waits } = rest;
+  if (area !== "outbox" || !isHomeAction(home_action) || !Array.isArray(response_waits)
+    || response_waits.length !== 1 || response_waits[0]?.kind !== "command" || response_waits[0].action !== undefined) throw corrupt();
+  return validateCipher({ ...rest, response_waits: [{ ...response_waits[0], action: home_action,
+    ...(layout_request !== undefined && { layout_request }), ...(status_request !== undefined && { status_request }) }] }, area);
+}
+
+function encodeCipher(entry, area) {
+  if (area !== "outbox" || entry.response_waits?.length !== 1 || entry.response_waits[0].action === undefined) return JSON.stringify(entry);
+  const { action, layout_request, status_request, ...correlation } = entry.response_waits[0];
+  return JSON.stringify({ ...entry, response_waits: [correlation], home_action: action, layout_request, status_request });
 }
 
 export function cipherEntries(home, area, { fs = nodeFs } = {}) {
@@ -227,7 +325,7 @@ export function cipherEntries(home, area, { fs = nodeFs } = {}) {
     try { bytes = readPrivateFile(join(dir, n), { fs, optional: true }); }
     catch (error) { if (error.code === "ENOENT") return null; throw error; }
     if (!bytes) return null;
-    const entry = validateCipher(parsePrivateJson(bytes), area);
+    const entry = decodeCipher(bytes, area);
     if (`${entry.msg_id}.json` !== n) throw corrupt();
     return entry;
   }).filter(Boolean).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
@@ -248,7 +346,7 @@ export function createCipherFiles(home, area, { fs = nodeFs } = {}) {
         validateCipher(entry, area); privateDirectory(join(home, area), options);
         const path = filename(entry.msg_id), prior = readPrivateFile(path, { fs, optional: true });
         if (prior) {
-          const saved = validateCipher(parsePrivateJson(prior), area);
+          const saved = decodeCipher(prior, area);
           if (pairingGuard && saved.pairing_id === entry.pairing_id && saved.to[0] === entry.to[0]
             && saved.response_waits[0].request_ref === entry.response_waits[0].request_ref
             && saved.response_waits[0].public_key === entry.response_waits[0].public_key) {
@@ -259,7 +357,7 @@ export function createCipherFiles(home, area, { fs = nodeFs } = {}) {
             const cursor = saved.response_waits?.[i]?.inbox_after;
             return { ...w, ...(cursor !== undefined && { inbox_after: w.inbox_after ?? cursor }) };
           }) };
-          if (JSON.stringify(saved) !== JSON.stringify(entry)) throw new LocalStateError("invalid_state", "ciphertext id already exists");
+          if (encodeCipher(saved, area) !== encodeCipher(entry, area)) throw new LocalStateError("invalid_state", "ciphertext id already exists");
           syncPrivateFile(path, options);
           return false;
         }
@@ -268,19 +366,19 @@ export function createCipherFiles(home, area, { fs = nodeFs } = {}) {
           if (cursor === -1) for (const { index } of inboxMetadata(home, options)) cursor = Math.max(cursor, index.blocks.at(-1)?.last ?? -1);
           entry = { ...entry, response_waits: entry.response_waits.map(w => ({ ...w, inbox_after: w.inbox_after ?? cursor })) };
         }
-        atomicPrivateWrite(path, JSON.stringify(entry) + "\n", options); return true;
+        atomicPrivateWrite(path, encodeCipher(entry, area) + "\n", options); return true;
       }, options);
     },
     update(id, patch, { when = () => true } = {}) {
       const allowed = ["attempts", "failures", "next_attempt_at", "retry_after_until", "state", "code", "relay_code", "relay_status", "seq",
-        "sent_at", "lease_owner", "lease_until", ...(area === "held" ? ["legacy_state"] : ["data_sent_at"])];
+        "sent_at", "lease_owner", "lease_until", ...(area === "held" ? ["legacy_state"] : ["data_sent_at", "not_before", "invited", "invite_after"])];
       if (!object(patch) || Object.keys(patch).some(k => !allowed.includes(k))) throw new LocalStateError("invalid_input", "sealed ciphertext is immutable");
       if (Object.hasOwn(patch, "legacy_state") && patch.legacy_state !== "held") throw new LocalStateError("invalid_input", "invalid held transition");
       return withHomeLock(home, () => {
-        const path = filename(id), prior = validateCipher(parsePrivateJson(readPrivateFile(path, options)), area);
+        const path = filename(id), prior = decodeCipher(readPrivateFile(path, options), area);
         if (!when(prior)) return null;
         const entry = validateCipher({ ...prior, ...patch }, area);
-        atomicPrivateWrite(path, JSON.stringify(entry) + "\n", options);
+        atomicPrivateWrite(path, encodeCipher(entry, area) + "\n", options);
         return entry;
       }, options);
     },
@@ -299,7 +397,7 @@ export function forgetThinMember(home, memberId, { yes = false, fs = nodeFs } = 
     for (const { record } of iterateInbox(home, { fs })) if (record.from === memberId) inbox++;
     const counts = { inbox, held: held.filter(belongs).length, outbox: outbox.filter(belongs).length };
     if (!yes) return counts;
-    member.state = "revoked"; member.pair_code = null; member.pair_proof = null;
+    member.state = "revoked"; member.pair_code = null; member.pair_proof = null; delete member.action_targets; delete member.read_targets; delete member.cards;
     maintainResponseWaits(state, Date.now());
     writeHomeState(home, state, { fs });
     rewriteInbox(home, l => l.record.from !== memberId, { fs });

@@ -181,6 +181,16 @@
           "type": "integer",
           "minimum": 1
         },
+        "extended_max_control_envelope_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Control envelope cap the relay and the phone accept from agent 1.0.0 on. max_control_envelope_bytes and the per-message control caps keep the value earlier agents require."
+        },
+        "extended_max_recipients": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Recipient cap the relay accepts from agent 1.0.0 on. max_recipients keeps the value earlier agents require."
+        },
         "max_member_id_length": {
           "type": "integer",
           "minimum": 1

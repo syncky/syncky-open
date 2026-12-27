@@ -1,18 +1,21 @@
+import { commandConfirmNumbers, confirmNumber } from './confirm-number.js';
 import Ajv from "ajv/dist/2020.js";
 import { LocalStateError } from "./config.js";
 import { b64uDecode, formatTimestamp, parseTimestamp, toHex } from "./encoding.js";
 import { randomBytes } from './crypto.js';
 import { uuidv7 } from './ids.js';
 import { cipherEntries, readHomeState, createCipherFiles, updateHomeState } from "./home-state.js";
-import { MAX_CONTROL_ENVELOPE_BYTES, parseRawInner } from "./thin-transport.js";
+import { actionKindOf, LEGACY_CONTROL_ENVELOPE_BYTES, parseRawInner } from "./thin-transport.js";
 import { retryHomeLock } from "./thin-lock.js";
 import { accessRequestFits, normalizeAccessRequest, nonWritableAccessTypes, scopeReleaseProblem, validateAccessScope } from './access-scope.js';
 import { recordScopeRelease } from './scope-release.js';
 import { allowedItems, coveredReads, localAccessReply, recordLocalAnswers } from './local-answers.js';
 import { v1AccessMember, V1_ACCESS_TTL_MS } from './pairing-access.js';
-import { ACCESS_SIZE_HINT, DIAGNOSTICS_TTL_HINT } from './error-guidance.js';
+import { ACCESS_SIZE_HINT, DIAGNOSTICS_TTL_HINT, errorHint } from './error-guidance.js';
 
-import { responseCorrelations } from "./response-waits.js";
+import { responseCorrelations, responseWaitKey } from "./response-waits.js";
+import { hasNonFiniteNumber, homeActionCheck, isHomeAction } from './home-cards.js';
+import { homeSkillSchemas } from './home-skill-document.js';
 
 export { normalizeAccessRequest } from './access-scope.js';
 
@@ -80,21 +83,64 @@ export function createLocalValidator(schemas = []) {
 function sendInner(type, innerText) {
   const { inner } = parseRawInner(innerText);
   if (inner.type !== type) throw new LocalStateError("invalid_input", "send type must match input type");
-  return inner;
+  let feature;
+  try { feature = actionKindOf(inner); }
+  catch (error) {
+    if (error.code === "action_mixed") throw new LocalStateError("schema_invalid", errorHint("schema_invalid", error.code), { detail: error.code });
+    throw new LocalStateError("schema_invalid", "local schema validation failed");
+  }
+  if (feature === "find_phone" && inner.commands.some(command => Object.hasOwn(command, "message"))) {
+    throw new LocalStateError("schema_invalid", "local schema validation failed", { detail: "unexpected_field" });
+  }
+  return { inner, feature };
 }
 
-export function validateSendInput({ type, innerText }, schemas) {
-  createLocalValidator(schemas)(sendInner(type, innerText));
-  return { valid: true };
+function countedSchemas(schemas) {
+  const home = homeSkillSchemas().find(doc => doc.$defs?.command_action_card && doc.$defs?.command_action_home);
+  if (!home) throw new LocalStateError("schema_invalid", "Home command schema is unavailable");
+  return [...schemas.filter(doc => doc.$id !== home.$id), home];
 }
 
-export function createGenericSender({ home, transport, self, now = () => new Date(), fs, schemas = [] }) {
+function validateCountedAction(validate, feature, inner, innerText, config) {
+  if (hasNonFiniteNumber(inner)) throw new LocalStateError("schema_invalid", "local schema validation failed");
+  let check;
+  try { check = homeActionCheck(feature, inner, innerText, config); }
+  catch { throw new LocalStateError("schema_invalid", "local schema validation failed"); }
+  try { validate(check.schemaInner ?? inner); }
+  catch (error) {
+    if (!['too_many_changes', 'bad_sources', 'too_large'].includes(check.problem)) throw error;
+  }
+  if (check.problem) throw new LocalStateError("schema_invalid", "local schema validation failed", { detail: check.problem });
+  return check.warnings;
+}
+
+export function validateSendInput({ type, innerText }, schemas = []) {
+  const { inner, feature } = sendInner(type, innerText);
+  const warnings = isHomeAction(feature) ? validateCountedAction(createLocalValidator(countedSchemas(schemas)), feature, inner, innerText) : [];
+  if (!isHomeAction(feature)) createLocalValidator(schemas)(inner);
+  return { valid: true, ...(warnings.length && { warnings }) };
+}
+
+function ifFreeCommands(inner, feature, target) {
+  if (feature !== "calendar_event") return [];
+  const commands = inner.commands.filter(c => c.if_free === true || c.if_free === "calendar");
+  if (commands.length && target.actions?.includes("calendar_busy") === false) {
+    const detail = target.actions.includes("calendar_read") ? "busy_unsupported" : "read_off";
+    throw new LocalStateError("action_unavailable", errorHint("action_unavailable", detail), { detail });
+  }
+  return commands;
+}
+
+export function createGenericSender({ home, transport, self, now = () => new Date(), fs, schemas = [], homeLinkConfig }) {
   const validateLocal = createLocalValidator(schemas), outbox = createCipherFiles(home, "outbox", { fs });
-  return async ({ type, innerText, to, validate = false }, intent) => {
-    const inner = sendInner(type, innerText);
+  let validateCounted;
+  return async ({ type, innerText, to, validate = false, dependsOn }, intent) => {
+    const { inner, feature } = sendInner(type, innerText);
     normalizeAccessRequest(inner);
     // The phone never answers a release, so a malformed one would vanish without a trace.
-    if (validate || inner.type === "scope_release") validateLocal(inner);
+    let cardWarnings = [];
+    if (isHomeAction(feature)) cardWarnings = validateCountedAction(validateCounted ??= createLocalValidator(countedSchemas(schemas)), feature, inner, innerText, homeLinkConfig);
+    else if (validate || inner.type === "scope_release") validateLocal(inner);
     else validateDiagnosticsRequest(inner);
     if (!validate && inner.type === 'access_request') {
       const names = value => Array.isArray(value) ? value.filter(name => typeof name === 'string') : [];
@@ -114,7 +160,23 @@ export function createGenericSender({ home, transport, self, now = () => new Dat
     const targets = to === undefined ? Object.values(state.members).filter(m => m.role === "device" && m.state === "confirmed" && m.unpair_reason == null) : [state.members[to]];
     if (to === undefined && targets.length !== 1) throw new LocalStateError("ambiguous_target", "select one confirmed phone");
     if (!targets[0] || targets[0].state !== "confirmed" || targets[0].unpair_reason != null || [true, "1"].includes(state.transport.hub_revoked) || [true, "1"].includes(state.transport.hub_deleted)) throw new LocalStateError("target_not_confirmed", "target is not confirmed");
-    const target = targets[0], at = now().getTime();
+    const target = targets[0], at = now().getTime(), findPhone = feature === "find_phone";
+    const checkedEvents = ifFreeCommands(inner, feature, target);
+    let warning;
+    if (feature === "notification" && !target.actions?.includes("question")) {
+      if (inner.commands.some(command => command.type === "question")) {
+        throw new LocalStateError("action_unavailable", errorHint("action_unavailable", "question_off"), { detail: "question_off" });
+      }
+      for (const command of inner.commands) {
+        if (command.type !== "notification" || !Object.hasOwn(command, "expires_at")) continue;
+        delete command.expires_at;
+        warning = "The phone has not reported deadline support. The notification has no deadline.";
+      }
+      if (warning) innerText = JSON.stringify(inner);
+    }
+    if (findPhone && (target.role !== "device" || !target.actions?.includes("find_phone"))) {
+      throw new LocalStateError("action_unavailable", errorHint("action_unavailable"));
+    }
     const covered = !intent && inner.type === 'access_request' ? coveredReads(inner, target, at) : [];
     if (covered.length) {
       await retryHomeLock(() => updateHomeState(home, s => {
@@ -128,20 +190,31 @@ export function createGenericSender({ home, transport, self, now = () => new Dat
     }
     const envelope = await retryHomeLock(() => transport.sealMessage({ hubId: state.identity.hub_id, from: self.memberId, senderPrivateKey: self.privateKey,
       recipients: [{ memberId: target.member_id, publicKey: b64uDecode(target.public_key) }], innerText,
+      ...(feature && { feature }), ...(findPhone && { wake: "urgent" }),
       createdAt: intent?.created_at ?? now().toISOString(), ...(intent && { msgId: intent.msg_id }) }));
     const entry = await retryHomeLock(() => ({ msg_id: envelope.msg_id, kind: envelope.kind, type, to: [target.member_id], lane: transport.lane(envelope), body: transport.serialize(envelope), state: "pending", attempts: 0, next_attempt_at: 0 }));
+    if (dependsOn !== undefined) entry.depends_on = dependsOn;
     if (intent) entry.pairing_id = intent.pairing_id;
     const waits = responseCorrelations(inner, target, now().getTime(), {
-      largeAccess: type === 'access_request' && Buffer.byteLength(entry.body) > MAX_CONTROL_ENVELOPE_BYTES,
+      largeAccess: type === 'access_request' && Buffer.byteLength(entry.body) > LEGACY_CONTROL_ENVELOPE_BYTES,
       pairingId: intent?.pairing_id, msgId: entry.msg_id,
     });
     if (waits.length) entry.response_waits = waits;
+    if (checkedEvents.length) {
+      const checked = responseCorrelations({ ...inner, commands: checkedEvents }, target, at);
+      entry.if_free_waits = Object.fromEntries(checked.map(w => [responseWaitKey(w), true]));
+    }
     const saved = await retryHomeLock(() => outbox.put(entry, { pairingGuard: intent && allowedIntent }));
     if (intent && !saved) return null;
     if (inner.type === "scope_release") await retryHomeLock(() => updateHomeState(home, s => {
       if (s.members[target.member_id]) recordScopeRelease(s.members[target.member_id], inner, entry.msg_id, now().getTime(), cipherEntries(home, "outbox", { fs }));
     }, { fs }));
     return { msg_id: entry.msg_id, kind: entry.kind, type, to: entry.to, state: entry.state,
+      ...(inner.type === 'commands' && waits.length === 1 && waits[0].kind === 'command' && { confirm_number: confirmNumber({
+        hubId: state.identity.hub_id, from: self.memberId, commandId: waits[0].command_id, version: waits[0].version }) }),
+      ...(inner.type === 'commands' && waits.length > 1 && { confirm_numbers: commandConfirmNumbers(waits.filter(w => w.kind === 'command'),
+        { hub_id: state.identity.hub_id, member_id: self.memberId }) }),
+      ...(warning && { warning }), ...(cardWarnings.length && { warnings: cardWarnings }),
       ...(covered.length && { answered_locally: { read: allowedItems(covered), write: [] } }) };
   };
 }

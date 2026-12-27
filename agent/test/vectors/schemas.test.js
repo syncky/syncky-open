@@ -2,6 +2,7 @@ import { describe, it, before } from "node:test";
 import assert from "node:assert/strict";
 
 import { SCHEMA_ID_BASE, loadSchemas } from "../../src/protocol-files.js";
+import { createLocalValidator } from "../../src/send.js";
 import { loadJson, loadVectors } from "../support/protocol-files.js";
 import { createValidator } from "../support/validator.js";
 import { diagnosticsFixture } from "../support/diagnostics.js";
@@ -18,6 +19,8 @@ const FILE_DEFS = {
   "test-vectors/inner-messages.json": ["test-vectors.schema.json", "inner_messages_file"],
   "test-vectors/series-parts.json": ["test-vectors.schema.json", "series_parts_file"],
   "test-vectors/scope-filter.json": ["test-vectors.schema.json", "scope_filter_file"],
+  "test-vectors/card-format.json": ["test-vectors.schema.json", "card_format_file"],
+  "test-vectors/card-links.json": ["test-vectors.schema.json", "card_links_file"],
   "test-vectors/fingerprints.json": ["test-vectors.schema.json", "fingerprints_file"],
   "test-vectors/pair-uris.json": ["test-vectors.schema.json", "pair_uris_file"],
   "test-vectors/pair-links.json": ["test-vectors.schema.json", "pair_links_file"],
@@ -107,6 +110,106 @@ describe("protocol files validate against protocol/schemas", () => {
     }
   });
 
+  it("the notification branch is closed, takes long text and accepts safe whole epoch seconds", () => {
+    const file = "inner-commands.schema.json";
+    const notice = { command_id: "notice", version: 1, op: "action", type: "notification", title: "🟢".repeat(100) };
+    const inner = command => ({ v: 1, type: "commands", commands: [command] });
+    for (const patch of [{}, { body: "" }, { title: "🟢".repeat(500), body: "🟢".repeat(5000), deliver_at: Number.MAX_SAFE_INTEGER }, { deliver_at: -Number.MAX_SAFE_INTEGER }]) {
+      assert.equal(validator.validate(file, "commands", inner({ ...notice, ...patch })).ok, true);
+    }
+    for (const patch of [{ title: undefined }, { title: "" }, { title: 4 }, { body: null },
+      { deliver_at: null }, { deliver_at: "12" }, { deliver_at: 1.5 }, { deliver_at: Number.MAX_SAFE_INTEGER + 1 },
+      { deliver_at: -Number.MAX_SAFE_INTEGER - 1 }, { url: "https://example.invalid" }, { type: "unregistered_kind" }]) {
+      assert.equal(validator.validate(file, "commands", inner({ ...notice, ...patch })).ok, false);
+    }
+  });
+
+  it("notification text requires a non-blank title and permits LF only in the body", () => {
+    const notice = { command_id: "notice", version: 1, op: "action", type: "notification", title: "Ready 🙂", body: "First\nSecond\n" };
+    const accepts = command => validator.validate("inner-commands.schema.json", "command_action_notification", command).ok;
+    assert.equal(accepts(notice), true);
+    for (const title of [" \u00a0\u2003", "Ready\n", "Ready\u001f", "Ready\u009f", "\ud800", "\udfff"]) {
+      assert.equal(accepts({ ...notice, title }), false);
+    }
+    for (const body of ["\r\n", "a\tb", "a\u007fb", "a\u0085b", "a\ud800b", "a\udfffb"]) {
+      assert.equal(accepts({ ...notice, body }), false);
+    }
+  });
+
+  it("reminders and calendar events accept their schedule and remove variants only", () => {
+    const file = "inner-commands.schema.json";
+    const valid = (type, fields) => validator.validate(file, "commands", {
+      v: 1, type: "commands", commands: [{ command_id: "item", version: 1, op: "action", type, ...fields }],
+    }).ok;
+    const title = "Ready 🙂";
+    const date = "2028-02-29";
+
+    for (const fields of [{ title }, { title, due_date: date }, { title, due_at: 0, notes: "First\nSecond" }, { remove: true }]) {
+      assert.equal(valid("reminder", fields), true, JSON.stringify(fields));
+    }
+    for (const fields of [{ title: " " }, { title, due_at: 0, due_date: date }, { title, due_at: 0.5 }, { title, notes: "a\rb" }, { remove: false }]) {
+      assert.equal(valid("reminder", fields), false, JSON.stringify(fields));
+    }
+    for (const fields of [{ title, date }, { title, start_at: 0, end_at: 3600, alert_offset_seconds: 604800 }, { title, date, alert_offset_seconds: 604801 }, { remove: true }]) {
+      assert.equal(valid("calendar_event", fields), true, JSON.stringify(fields));
+    }
+    for (const fields of [{ title, start_at: 0 }, { title, date, start_at: 0, end_at: 3600 },
+      { title, date, alert_offset_seconds: -1 }, { title, date, location: "Office" }, { title, remove: true }]) {
+      assert.equal(valid("calendar_event", fields), false, JSON.stringify(fields));
+    }
+  });
+
+  it("alarms accept a fixed time, a whole-second countdown or an identity-only removal", () => {
+    const accepts = fields => validator.validate("inner-commands.schema.json", "commands", {
+      v: 1, type: "commands", commands: [{ command_id: "alarm", version: 1, op: "action", type: "alarm", ...fields }],
+    }).ok;
+    const label = "🥖".repeat(60);
+    const at = 1791709201;
+    for (const fields of [{ label, at }, { label: `${label}🥖`, at }, { label, duration_seconds: 1 }, { label, duration_seconds: 86401 }, { remove: true }]) {
+      assert.equal(accepts(fields), true, JSON.stringify(fields));
+    }
+    for (const fields of [{ label, at, duration_seconds: 1 }, { label }, { label, at: at + 0.5 }, { label, duration_seconds: 0 },
+      { label: "Ring\n", at }, { remove: true, at }, { remove: false }]) {
+      assert.equal(accepts(fields), false, JSON.stringify(fields));
+    }
+  });
+
+  it("clipboard commands require plain text and allow line feeds", () => {
+    const accepts = fields => validator.validate("inner-commands.schema.json", "commands", {
+      v: 1, type: "commands", commands: [{ command_id: "copy", version: 1, op: "action", type: "clipboard", ...fields }],
+    }).ok;
+    assert.equal(accepts({ text: "First\nSecond 🙂\n" }), true);
+    assert.equal(accepts({ text: "🙂".repeat(1024) + "x".repeat(4097) }), true);
+    for (const fields of [{}, { text: "" }, { text: 123 }, { text: "a\rb" },
+      { text: "a\u0085b" }, { text: "\ud800" }, { text: "Copy this", remove: true }]) {
+      assert.equal(accepts(fields), false);
+    }
+  });
+
+  it("Find phone accepts only the command identity and rejects extra action fields", () => {
+    const accepts = fields => validator.validate("inner-commands.schema.json", "commands", {
+      v: 1, type: "commands", commands: [{ command_id: "ring", version: 1, op: "action", type: "find_phone", ...fields }],
+    }).ok;
+    assert.equal(accepts({}), true);
+    for (const fields of [{ message: "" }, { message: "🔔" }, { message: null }, { message: "🔔".repeat(61) }, { message: "a\nb" },
+      { message: "a\u2028b" }, { message: "\ud800" }, { remove: true }]) assert.equal(accepts(fields), false);
+  });
+
+  it("urgent wake and a Find phone feature label are required together on submission and delivery", () => {
+    const { envelope } = loadVectors("envelopes").cases.find(item => item.name === "commands_water_to_dev1");
+    for (const [def, fields] of [["submitted", {}], ["delivered", { seq: 1 }]]) {
+      const valid = patch => validator.validate("envelope.schema.json", def, { ...envelope, ...fields, ...patch }).ok;
+      assert.equal(valid({ feature: "find_phone", wake: "urgent" }), true);
+      assert.equal(valid({ feature: "notification" }), true);
+      for (const patch of [{ wake: "urgent" }, { feature: "find_phone" }, { feature: "notification", wake: "urgent" },
+        { feature: "find_phone", wake: null }, { feature: "find_phone", wake: "other" },
+        { feature: "find_phone", wake: "urgent", kind: "control" }, { feature: "notification", diagnostics: "archive" },
+        { feature: "find_phone", wake: "urgent", kind: "control", access: "request" }]) {
+        assert.equal(valid(patch), false);
+      }
+    }
+  });
+
   it("published diagnostics schemas bound opaque channel labels", () => {
     for (const channel of ["release", "unknown", "alpha", "beta-2"]) {
       const value = diagnosticsFixture(); value.app.channel = channel;
@@ -115,6 +218,44 @@ describe("protocol files validate against protocol/schemas", () => {
     for (const channel of ["", "Alpha", "alpha--beta", "alpha\n", "a".repeat(33)]) {
       const value = diagnosticsFixture(); value.app.channel = channel;
       assert.equal(validator.validate("inner-diagnostics.schema.json", "diagnostics", value).ok, false);
+    }
+  });
+
+  it("location controls carry command identity only for request replies", () => {
+    const accepts = value => validator.validate("inner-system.schema.json", "system", value).ok;
+    const tracking = { v: 1, type: "location", source: "tracking", latitude: -90, longitude: 180,
+      horizontal_accuracy: 0, timestamp: "2024-02-29T09:40:10.1234Z" };
+    const request = { ...tracking, source: "request", command_id: "loc-1", version: 2 };
+    assert.equal(accepts(tracking), false);
+    assert.equal(accepts(request), true);
+    for (const fields of [{ command_id: undefined }, { version: undefined },
+      { latitude: -91 }, { longitude: 181 }, { horizontal_accuracy: Infinity }, { horizontal_accuracy: -1 },
+      { timestamp: "2026-02-29T09:40:10Z" }, { timestamp: "2026-11-26T08:40:10+01:00" }]) {
+      assert.equal(accepts({ ...request, ...fields }), false);
+    }
+    const command = { command_id: "loc-1", version: 1, op: "action", type: "location_request" };
+    const acceptsCommand = item => validator.validate("inner-commands.schema.json", "commands",
+      { v: 1, type: "commands", commands: [item] }).ok;
+    assert.equal(acceptsCommand(command), true);
+    assert.equal(acceptsCommand({ ...command, longitude: 0 }), false);
+  });
+
+  it("production validation rejects overflowing location accuracy", () => {
+    const validate = createLocalValidator(loadSchemas());
+    const raw = '{"v":1,"type":"location","source":"request","command_id":"loc-1","version":1,"latitude":48,"longitude":16,'
+      + '"horizontal_accuracy":1e999,"timestamp":"2026-11-26T08:10:00Z"}';
+    assert.doesNotThrow(() => validate(JSON.parse(raw.replace("1e999", String(Number.MAX_VALUE)))));
+    assert.throws(() => validate(JSON.parse(raw)), { code: "schema_invalid" });
+  });
+
+  it("clipboard controls require the exact v1 text message", () => {
+    const accepts = value => validator.validate("inner-system.schema.json", "system", value).ok;
+    const clipboard = { v: 1, type: "clipboard", text: "First\nSecond 🙂" };
+    assert.equal(accepts(clipboard), true);
+    assert.equal(accepts({ ...clipboard, text: "x".repeat(4096) }), true);
+    for (const invalid of [{ v: 1, type: "clipboard" }, { ...clipboard, v: 2 }, { ...clipboard, extra: true },
+      ...["", "x".repeat(4097), "with\rreturn", "with\u009fcontrol", "\ud800"].map(text => ({ ...clipboard, text }))]) {
+      assert.equal(accepts(invalid), false);
     }
   });
 
@@ -212,6 +353,7 @@ describe("schemas use no format keyword", () => {
       "inner-sync.schema.json",
       "inner-system.schema.json",
       "messages.schema.json",
+      "read-answer.schema.json",
       "system-event.schema.json",
       "test-vectors.schema.json",
       "types.schema.json",

@@ -99,13 +99,18 @@ async function writePayload(path, content, mode = 0o644) {
   await chmod(path, mode);
 }
 
-async function distributions(outdir, payload, hash, notices) {
-  const skill = await readFile(join(ROOT, "skills/syncky/SKILL.md"), "utf8");
+function portableSkill(skill, name) {
   const header = /^---\n([\s\S]*?)\n---\n/.exec(skill);
   if (!header) throw new Error("skill frontmatter missing");
   const description = /^description: (.+)$/m.exec(header[1])?.[1];
   if (!description) throw new Error("skill description missing");
-  const portable = `---\nname: syncky\ndescription: ${description}\nlicense: Apache-2.0\n---\n${skill.slice(header[0].length)}`;
+  return { description, text: `---\nname: ${name}\ndescription: ${description}\nlicense: Apache-2.0\n---\n${skill.slice(header[0].length)}` };
+}
+
+async function distributions(outdir, payload, hash, notices, homeSkill) {
+  const skill = await readFile(join(ROOT, "skills/syncky/SKILL.md"), "utf8");
+  const { description, text: portable } = portableSkill(skill, "syncky");
+  const { text: portableHome } = portableSkill(homeSkill, "syncky-home");
   const launcher = (await readFile(join(ROOT, "distribution/syncky-agent.sh"), "utf8")).replaceAll("@BUNDLE_SHA256@", hash);
   const icon = await readFile(join(ROOT, "distribution/icon.png"));
   const license = await readFile(join(ROOT, "LICENSE"));
@@ -145,6 +150,7 @@ async function distributions(outdir, payload, hash, notices) {
       ["syncky-agent.mjs.sha256", `${hash}  syncky-agent.mjs\n`],
       ["LICENSE", license], ["NOTICE", notice], ["THIRD-PARTY-NOTICES", `${notices}\n`],
     ]) await writePayload(join(leaf, file), content, mode);
+    await writePayload(join(dirname(leaf), "syncky-home", "SKILL.md"), tree === "clawhub" ? homeSkill : portableHome);
     const writeManifest = async (path, value) => writePayload(join(base, path), `${JSON.stringify(value, null, 2)}\n`);
     if (tree === "claude-code") {
       await writeManifest(".claude-plugin/marketplace.json", { name: "syncky-local", owner: { name: "Syncky" }, plugins: [{ name: "syncky", source: "./plugins/syncky" }] });
@@ -240,6 +246,8 @@ export async function buildAgent({ outdir = join(ROOT, "dist") } = {}) {
   const files = [...reachable].sort();
   const resources = await embeddedResources();
   const bootstrapBase64 = (await readFile(join(ROOT, "skills/syncky/bootstrap.json"))).toString("base64");
+  const homeSkill = await readFile(join(ROOT, "skills/syncky-home/SKILL.md"), "utf8");
+  const homeBootstrapBase64 = (await readFile(join(ROOT, "skills/syncky-home/bootstrap.json"))).toString("base64");
   const scripts = {};
   for (const kind of ["service", "scheduler"]) scripts[kind] = await readFile(join(ROOT, "src", `${kind}.sh`), "utf8");
   const bundlePath = resolve(outdir, "syncky-agent.mjs");
@@ -266,7 +274,7 @@ export async function buildAgent({ outdir = join(ROOT, "dist") } = {}) {
           loader: "js",
         }));
         builder.onLoad({ filter: /[/\\]src[/\\]embedded-skill\.js$/ }, () => ({
-          contents: `export const bootstrapBase64 = ${JSON.stringify(bootstrapBase64)};`,
+          contents: `export const bootstrapBase64 = ${JSON.stringify(bootstrapBase64)}; export const homeSkill = ${JSON.stringify(homeSkill)}; export const homeBootstrapBase64 = ${JSON.stringify(homeBootstrapBase64)};`,
           loader: "js",
         }));
         builder.onLoad({ filter: /[/\\]src[/\\]embedded-scripts\.js$/ }, () => ({
@@ -287,7 +295,7 @@ export async function buildAgent({ outdir = join(ROOT, "dist") } = {}) {
   const hash = createHash("sha256").update(payload).digest("hex");
   await writePayload(bundlePath, payload, 0o755);
   await writePayload(`${bundlePath}.sha256`, `${hash}  syncky-agent.mjs\n`);
-  await distributions(dirname(bundlePath), payload, hash, notices);
+  await distributions(dirname(bundlePath), payload, hash, notices, homeSkill);
   return { bundlePath, hash, metafile: result.metafile };
 }
 

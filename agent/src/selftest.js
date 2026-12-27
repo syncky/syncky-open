@@ -93,6 +93,8 @@ function envelopeCases({ cases }, keys) {
         kind: c.envelope.kind,
         diagnostics: c.envelope.diagnostics,
         access: c.envelope.access,
+        feature: c.envelope.feature,
+        wake: c.envelope.wake,
         msgId: c.envelope.msg_id,
         createdAt: c.envelope.created_at,
         random: (n) => new Uint8Array(draws[n]),

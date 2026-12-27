@@ -23,21 +23,27 @@ Envelope limits count UTF-8 bytes of the complete submitted envelope, including 
 | Traffic | Maximum bytes |
 | --- | ---: |
 | Overall E10 body and data envelope | 262144 |
-| Ordinary control, including diagnostics request/reply, `pair_proof`, `pair_pick`, `confirmed` and `scope_release` | 4096 |
+| Ordinary control, including diagnostics request/reply, `pair_proof`, `pair_pick`, `confirmed` and `scope_release` | 16384 (4096 before agent 1.0.0) |
 | Control with a valid `access: "request"` or `access: "reply"` and no `diagnostics` | 131072 |
 | Diagnostics archive inner UTF-8 JSON | 180000 |
 
 For the exact `access_request`/`request` and `access_reply`/`reply` mappings, `limits.max_access_envelope_bytes` takes precedence over both the ordinary control cap and the per-message `max_envelope_bytes`. Apply the override only after validating the outer kind and marker exclusivity, then enforce it with the authenticated inner kind/type/marker match. The table's schema/protocol versions and the legacy per-message limits stay compatible. A new reader with an older verified table that omits the field uses 131072 for those same validated mappings. A 0.1.x reader keeps its 4096-byte limit. All other rules retain their existing caps.
 
+`limits.max_control_envelope_bytes`, the per-message control `max_envelope_bytes` and `limits.max_recipients` keep 4096 and 7, the values agents before 1.0.0 require when they verify the table. The relay and the phone accept the larger values in `limits.extended_max_control_envelope_bytes` (16384) and `limits.extended_max_recipients` (31) from agent 1.0.0 on.
+
 Sync's 180000-byte `target_inner_bytes` is a sender chunk target. The receiver-wide inner cap is specified only where `max_inner_bytes` is present.
 
-Every named control and all three data types (`sync`, `commands`, `diagnostics`) are listed. The `default` rule permits feature extension without a transport type registry. It does not define feature schemas, permissions, consent, units, command policy or lifecycle handling.
+The optional encrypted `sync.actions` field reports which agent actions the phone currently allows. It uses the existing `sync` mapping and limits. [Sync action availability](README.md#sync-action-availability)
+
+Action commands use the existing `commands` data row with one action kind per batch. The envelope carries a matching `feature` label and, for `find_phone`, `wake: "urgent"`. These fields extend the envelope outside the signed message table. See [envelope order and action labels](README.md#health-access-controls).
+
+Every named control and all five data types (`sync`, `commands`, `diagnostics`, `calendar_events`, `reminders`) are listed. The last two are the phone's answers to read requests; their 180000-byte `target_inner_bytes` is a sender part target. See [reading calendars and reminders](README.md#reading-calendars-and-reminders-clipboard-on-request). The `default` rule permits feature extension without a transport type registry. It does not define feature schemas, permissions, consent, units, command policy or lifecycle handling.
 
 ## Markers, bytes and consumers
 
-For a listed marked type, require exactly its declared marker and kind after authentication. For an unmarked or unlisted type, require no marker. At most one supported marker field may be present. Reject missing required markers, extra, unknown, null, malformed, conflicting and mismatched markers before acting on the inner message. Never strip a marker or fall back to legacy AAD after authentication failure.
+For a listed marked type, require exactly its declared marker and kind after authentication. For an unmarked or unlisted type, require no table marker. At most one table marker field may be present. Action labels and wake hints follow the envelope rules linked above. Reject missing required markers, extra, unknown, null, malformed, conflicting and mismatched markers before acting on the inner message. Never strip a marker or fall back to legacy AAD after authentication failure.
 
-Construct AAD as UTF-8: substitute the hub id, message id and sender into `aad.base`, append the entry for the envelope's kind in `aad.kind_suffixes`, then append each present marker through `aad.marker_template` in `aad.marker_order`. Use those same bytes for both HPKE Auth CEK wrapping and payload AEAD. The unmarked data suffix is empty; control adds `|control`. Marker suffix order is `diagnostics`, then `access`, while canonical envelope JSON places `access` before `diagnostics`. Mutual exclusion permits only one marker suffix on a valid envelope. An exact persisted retry keeps its original sealed bytes.
+Construct AAD as UTF-8: substitute the hub id, message id and sender into `aad.base`, append the entry for the envelope's kind in `aad.kind_suffixes`, then append each present marker through `aad.marker_template` in `aad.marker_order`. Use those same bytes for both HPKE Auth CEK wrapping and payload AEAD. The unmarked data suffix is empty; control adds `|control`. Table marker suffix order is `diagnostics`, then `access`, while canonical envelope JSON places `access` before `diagnostics`. Action data has no table marker and appends `|feature=<label>` before any `|wake=urgent`. An exact persisted retry keeps its original sealed bytes.
 
 The thin transport uses this table for sealing, envelope shape/size checks and authenticated marker/type/kind matching. Receiving still preserves authentic JSON objects with a string `type`, including unknown fields and types, without feature-schema validation. Optional send validation uses available local schemas. The schemas and signed skill describe feature behavior; the table grants no permission to send writes or requests. See the [protocol file inventory](README.md#files) for the other artifacts and consumers.
 

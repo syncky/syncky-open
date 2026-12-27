@@ -1,3 +1,4 @@
+import { confirmNumber } from '../../src/confirm-number.js';
 import assert from "node:assert/strict";
 import Ajv from "ajv/dist/2020.js";
 import { TOOLS } from "../../src/mcp.js";
@@ -10,6 +11,21 @@ import { loadJson, loadSchemas, loadVectors } from "../../src/protocol-files.js"
 import { validateAccessScope, accessEnvelopeSizes } from '../../src/access-scope.js';
 import { createOutbox } from '../../src/outbox.js';
 import { setup, self, now, identity, keys } from "../support/thin-transport.js";
+
+test('only capable phones receive notification deadlines and downgrades warn the sender', async t => {
+  const { home, transport } = setup(t), send = createGenericSender({ home, transport, self, now });
+  for (const capable of [false, true]) {
+    const to = keys.dev1.member_id;
+    updateHomeState(home, state => { state.members[to].actions_seq = 1; state.members[to].actions = capable ? ['notification', 'question'] : ['notification']; });
+    const command = { command_id: 'notice', version: 1, op: 'action', type: 'notification', title: 'Ready', expires_at: 1800000000 };
+    const receipt = await send({ to, type: 'commands', innerText: JSON.stringify({ v: 1, type: 'commands', commands: [command] }) });
+    assert.equal(Boolean(receipt.warning), !capable);
+    const entry = createCipherFiles(home, 'outbox').list().find(row => row.msg_id === receipt.msg_id);
+    const opened = await transport.receive({ envelope: JSON.parse(entry.body), hubId: identity.hub_id,
+      self: { memberId: to, privateKey: b64uDecode(keys.dev1.sk) }, senderKeyOf: () => b64uDecode(keys.agent.pk) });
+    assert.equal(opened.inner.commands[0].expires_at, capable ? command.expires_at : undefined);
+  }
+});
 
 test('access TTL accepts positive bounded durations and rejects malformed timestamps even without schemas', () => {
   for (const validate of [createLocalValidator(), createLocalValidator(loadSchemas())]) {
@@ -120,15 +136,50 @@ test("generic send queues one sealed unknown control and returns only metadata",
 test("local schemas discover type consts in defs; missing schemas pass; refs never fetch", () => {
   const validate = createLocalValidator(loadSchemas());
   validate({ type: "future", v: 999 });
+  validate({ type: "notification", v: 999 });
   validate({ type: "resumed", v: 1 });
   assert.throws(() => validate({ type: "resumed", v: 999 }), { code: "schema_invalid" });
   const hostile = createLocalValidator([{ $id: "https://example.invalid/local", $defs: { future: { properties: { type: { const: "future" } }, $ref: "https://example.invalid/remote" } } }]);
   assert.throws(() => hostile({ type: "future" }), { code: "schema_invalid" });
   hostile({ type: "absent" });
 });
+
+test("reminder and calendar schemas validate commands without registering new message types", () => {
+  const validate = createLocalValidator(loadSchemas());
+  for (const [type, schedule] of [["reminder", { due_date: "2026-12-05" }], ["calendar_event", { date: "2026-12-05" }]]) {
+    assert.doesNotThrow(() => validate({ type, v: 999 }));
+    const command = { command_id: "item", version: 1, op: "action", type, ...schedule };
+    const message = { v: 1, type: "commands", commands: [{ ...command, title: "Ready" }] };
+    assert.doesNotThrow(() => validate(message));
+    assert.throws(() => validate({ ...message, commands: [command] }), { code: "schema_invalid" });
+  }
+});
+
 test("unconfirmed and ambiguous recipients cannot be sent to", async t => {
   const { home, transport } = setup(t, { confirmed: false });
   await assert.rejects(createGenericSender({ home, transport, self, now })({ type: "future", innerText: '{"type":"future"}', to: "m_dev_1" }), { code: "target_not_confirmed" });
+});
+
+test('generic commands send keeps notification fields and returns the usual data receipt', async t => {
+  const { home, transport } = setup(t);
+  const send = createGenericSender({ home, transport, self, now, schemas: loadSchemas() });
+  const raw = '{ "v":1, "type":"commands", "commands":[{"command_id":"notice","version":2,"op":"action","type":"notification","title":"Ready 🟢","body":"","deliver_at":1e0}] }';
+  const receipt = await send({ type: 'commands', innerText: raw, validate: true });
+  const [entry] = createCipherFiles(home, 'outbox').list();
+  const { confirm_number: number, ...usual } = receipt;
+  assert.deepEqual(usual, { msg_id: entry.msg_id, kind: 'data', type: 'commands', to: [keys.dev1.member_id], state: 'pending' });
+  assert.equal(number, confirmNumber({ hubId: identity.hub_id, from: self.memberId, commandId: 'notice', version: 2 }));
+  assert.deepEqual(entry.response_waits.map(w => [w.command_id, w.version]), [['notice', 2]]);
+  const malformed = raw.replace('"body":""', '"body":null');
+  await assert.rejects(send({ type: 'commands', innerText: malformed, validate: true }), { code: 'schema_invalid' });
+  const rawReceipt = await send({ type: 'commands', innerText: malformed });
+  const entries = createCipherFiles(home, 'outbox').list();
+  for (const [msgId, expected] of [[receipt.msg_id, raw], [rawReceipt.msg_id, malformed]]) {
+    const envelope = JSON.parse(entries.find(item => item.msg_id === msgId).body);
+    const opened = await transport.receive({ envelope, hubId: identity.hub_id,
+      self: { memberId: keys.dev1.member_id, privateKey: b64uDecode(keys.dev1.sk) }, senderKeyOf: () => b64uDecode(keys.agent.pk) });
+    assert.equal(opened.innerText, expected);
+  }
 });
 
 

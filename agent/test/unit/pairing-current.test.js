@@ -1,3 +1,4 @@
+import { startLegacyPairing } from '../support/legacy-pairing.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { join } from 'node:path';
@@ -10,7 +11,6 @@ import { saveSecrets } from '../../src/secrets.js';
 import { setup, identity, keys, now } from '../support/thin-transport.js';
 import { buildPairUri, parsePairUri } from '../../src/pair-uri.js';
 import { loadJson } from '../../src/protocol-files.js';
-import { openPairingScope } from '../../src/pairing-scope-blob.js';
 import { createRelayClient } from '../../src/relay-client.js';
 
 for (const status of ['pending', 'expired', 'completed']) test(`current ${status} pairing cannot resolve to a different completed phone`, async t => {
@@ -24,7 +24,7 @@ for (const status of ['pending', 'expired', 'completed']) test(`current ${status
   const relay = { baseUrl: 'https://relay.test', createPairing: async () => ({ pairing_id: second, pairing_token: `pt_${'T'.repeat(43)}`, expires_at: new Date(at + 1000).toISOString() }) };
   const pairing = createPairingService({ home, relay, publicKey: keys.agent.pk, agentName: 'Test', now: clock });
   assert.equal(pairing.currentPairing({ includeCompleted: true }).pairing_id, first);
-  await pairing.startPairing({ v1: true });
+  await startLegacyPairing(home, { runtime: { relay, config: { name: 'Test' } }, v1: true, now: clock });
   assert.equal(pairing.currentPairing({ includeCompleted: true }).pairing_id, second);
   at += 2000;
   assert.equal(pairing.currentPairing({ includeCompleted: true, graceMs: 60000 }).pairing_id, second);
@@ -48,46 +48,27 @@ for (const status of ['pending', 'expired', 'completed']) test(`current ${status
   assert.equal(readHomeState(home).members.m_dev_1.state, 'confirmed');
 });
 
-test('scoped pairing retries identical E2 bytes, encrypts the complete catalog and displays a marked link', async t => {
+test('public pairing retries the same request and keeps the selected catalog scope in the home', async t => {
   const { home } = setup(t), bodies = [];
-  let attempts = 0, serial = 0;
   const relay = createRelayClient({ baseUrl: 'https://relay.example', token: `sk_${identity.hub_id}_${'T'.repeat(40)}`,
     sleep: async () => {}, fetch: async (_url, options) => {
       bodies.push(options.body);
-      if (++attempts === 1) return Response.json({ error: 'internal_error' }, { status: 503 });
-      const scoped = Object.hasOwn(JSON.parse(options.body), 'pairing_scope_blob');
-      const stored = attempts !== 4;
-      return Response.json({ pairing_id: `p_${String(++serial).padStart(22, 'A')}`, pairing_token: `pt_${'T'.repeat(43)}`,
-        expires_at: new Date(now().getTime() + 600000).toISOString(), hub_id: identity.hub_id,
-        ...(scoped && stored && { pairing_scope_stored: true }) }, { status: 201 });
+      if (bodies.length === 1) return Response.json({ error: 'internal_error' }, { status: 503 });
+      return Response.json({ pairing_id: `p_${'B'.repeat(22)}`, public_join: true,
+        expires_at: new Date(now().getTime() + 600000).toISOString(), hub_id: identity.hub_id }, { status: 201 });
     } });
   const service = createPairingService({ home, relay, publicKey: keys.agent.pk, agentName: 'Test', now });
   const { types, characteristics } = loadJson('types.json');
   const catalog = [...types, ...characteristics, { name: 'workout' }];
-  const scope = { read: catalog.map(t => t.name), write: catalog.filter(t => t.write).map(t => t.name) };
-  const first = await service.startPairing({ ...scope, v2: true }), firstParsed = parsePairUri(first.uri).value;
-  const blob = JSON.parse(bodies[0]).pairing_scope_blob;
-  assert.ok(bodies[0] === bodies[1], 'E2 retry changed its body');
-  assert.equal(firstParsed.requestedScope, undefined);
-  assert.equal(firstParsed.scopeOnRelay, true);
-  assert.deepEqual([...new URLSearchParams(new URL(first.uri).hash.slice(1)).keys()], ['v', 'r', 'h', 't', 'k', 'n', 'c', 'a']);
-  const opened = await openPairingScope(blob, firstParsed);
-  assert.ok(opened.read.length === scope.read.length && opened.write.length === scope.write.length, 'scope lost catalog types');
-  assert.ok(JSON.stringify(opened) === JSON.stringify(readPairingFile(home).requested_scope), 'scope did not round trip');
-  assert.ok(service.showPairing().uri === first.uri, 'saved marked link changed');
-  const second = await service.startPairing({ ...scope, v2: true }), secondParsed = parsePairUri(second.uri).value;
-  assert.ok(firstParsed.pairSecret !== secondParsed.pairSecret, 'pairing reused its secret');
-  await assert.rejects(openPairingScope(blob, secondParsed), { code: 'pairing_scope_auth_failed' });
-  await assert.rejects(service.startPairing({ ...scope, v2: true }), {
-    code: 'pairing_scope_relay_unsupported',
-    message: 'This relay does not support encrypted pairing requests. Try again later or contact Syncky support.',
-  });
-  assert.equal(readPairingFile(home).pairing_id, second.pairing_id);
-  assert.ok(!fs.readFileSync(join(home, 'state.json'), 'utf8').includes(blob), 'blob persisted in state');
-  assert.ok(!fs.readFileSync(join(home, 'pairing.json'), 'utf8').includes(blob), 'blob persisted with the link');
-  const bare = await service.startPairing({ v2: true });
-  assert.deepEqual(Object.keys(JSON.parse(bodies.at(-1))), []);
-  assert.equal(parsePairUri(bare.uri).value.scopeOnRelay, undefined);
+  const scope = { read: catalog.map(t => t.name).sort(), write: catalog.filter(t => t.write).map(t => t.name).sort() };
+  const started = await service.startPairing(scope), parsed = parsePairUri(started.uri).value;
+  assert.ok(bodies[0] === bodies[1], 'retry changed the public pairing request');
+  assert.deepEqual(JSON.parse(bodies[0]), { public: true });
+  assert.equal(parsed.requestedScope, undefined);
+  assert.equal(parsed.pairSecret, undefined);
+  assert.deepEqual(readHomeState(home).pairings[started.pairing_id].v1_scope, scope);
+  assert.equal(readPairingFile(home).requested_scope, undefined);
+  assert.ok(service.showPairing().uri === started.uri);
 });
 
 test('saved links that lack the marker for a scoped v2 pairing cannot be redisplayed', async t => {
@@ -95,7 +76,7 @@ test('saved links that lack the marker for a scoped v2 pairing cannot be redispl
   const relay = { baseUrl: 'https://relay.test', createPairing: async () => ({ pairing_id: `p_${'B'.repeat(22)}`,
     pairing_token: `pt_${'T'.repeat(43)}`, expires_at: new Date(now().getTime() + 600000).toISOString() }) };
   const pairing = createPairingService({ home, relay, publicKey: keys.agent.pk, agentName: 'Test', now });
-  const started = await pairing.startPairing({ v2: true }), doc = readPairingFile(home);
+  const started = await startLegacyPairing(home, { runtime: { relay, config: { name: 'Test' } }, now }), doc = readPairingFile(home);
   const scope = { request_ref: 'a'.repeat(32), read: ['steps'], write: [] };
   const inline = buildPairUri({ ...parsePairUri(started.uri).value, requestedScope: scope });
   for (const uri of [inline, started.uri]) {

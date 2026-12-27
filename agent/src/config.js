@@ -16,7 +16,9 @@ export const CONFIG_DEFAULTS = Object.freeze({
   poll_interval_s: 1800,
   heartbeat: "on",
   fast_path: "on",
+  always_on: "on",
   skill_updates: "off",
+  self_update: "off",
 });
 
 export const POLL_INTERVAL_MIN_S = 300;
@@ -36,7 +38,9 @@ export const CONFIG_ENV = Object.freeze({
   poll_interval_s: "SYNCKY_POLL_INTERVAL_S",
   heartbeat: "SYNCKY_HEARTBEAT",
   fast_path: "SYNCKY_FAST_PATH",
+  always_on: "SYNCKY_ALWAYS_ON",
   skill_updates: "SYNCKY_SKILL_UPDATES",
+  self_update: "SYNCKY_SELF_UPDATE",
 });
 
 export const LOCAL_STATE_ERROR_CODES = Object.freeze([
@@ -188,7 +192,7 @@ function coerce(key, value, source) {
     if (!SWITCH_VALUES.has(value)) throw new LocalStateError("invalid_config", `${key} from ${source}: expected "on" or "off"`);
     return SWITCH_VALUES.get(value);
   }
-  if (key === "fast_path" && value !== "on" && value !== "off") {
+  if (["fast_path", "always_on", "self_update"].includes(key) && value !== "on" && value !== "off") {
     throw new LocalStateError("invalid_config", `${key} from ${source}: expected "on" or "off"`);
   }
   if (key === "poll_interval_s") {
@@ -225,7 +229,16 @@ function resolveKey(key, { flags = {}, env = process.env, file = {} } = {}) {
 }
 
 export function resolveConfig(sources = {}) {
-  return Object.fromEntries(Object.keys(CONFIG_DEFAULTS).map(key => [key, resolveKey(key, sources)]));
+  const config = Object.fromEntries(Object.keys(CONFIG_DEFAULTS).map(key => [key, resolveKey(key, sources)]));
+  // A saved refusal must hold against SYNCKY_SELF_UPDATE=on left in a service's saved environment.
+  if (pick(sources.file, "self_update") !== undefined && coerce("self_update", sources.file.self_update, CONFIG_FILE) === "off") config.self_update = "off";
+  return config;
+}
+
+export function saveSelfUpdate(home, value, { fs = nodeFs } = {}) {
+  const doc = { ...loadConfigFile(home, { fs }), self_update: coerce("self_update", value, "config") };
+  writeFileAtomic(join(home, CONFIG_FILE), `${JSON.stringify(doc, null, 2)}\n`, { fs });
+  return doc.self_update;
 }
 
 export function loadConfigFile(home, { fs = nodeFs } = {}) {

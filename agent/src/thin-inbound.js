@@ -11,6 +11,8 @@ import { createThinPairing, validateMemberPairing } from "./thin-pairing.js";
 import { retryHomeLock } from "./thin-lock.js";
 import { recordPairingReply } from './pairing-access.js';
 import { settleScopeRelease } from './scope-release.js';
+import { validActionTargets, validCardsCapability, validReadTargets, validReportedActions } from './action-availability.js';
+import { isUpdateRequest } from './self-update.js';
 import { atomicPrivateWrite, privateDirectory, privateStat, removePrivateFile, syncDirectory, syncPrivateFile, withHomeLock } from "./protected-files.js";
 import metadata from "../package.json" with { type: "json" };
 
@@ -22,6 +24,9 @@ const pairPickReceipt = Object.freeze({ v: 1, type: "pair_pick" });
 export function createThinInbound({ home, transport, self, relay, fs, now = () => new Date(), heldLimits = THIN_HELD_LIMITS, onRecord, version = metadata.version }) {
   const options = { fs }, held = createCipherFiles(home, "held", options), outbox = createCipherFiles(home, "outbox", options), pairing = createThinPairing(home, { fs, now });
   const poison = code => ({ status: "poison", code });
+  function emit(record) {
+    onRecord?.(["question_answer", "home_result"].includes(record.type) ? { ...record, inner: undefined } : record);
+  }
   function check({ signal, deadline = Infinity } = {}) {
     signal?.throwIfAborted();
     if (now().getTime() >= deadline) throw new LocalStateError("timeout", "receive deadline reached");
@@ -113,13 +118,26 @@ export function createThinInbound({ home, transport, self, relay, fs, now = () =
       }
     }
     if (inner.type === "access_reply") recordPairingReply(state, from, public_key, inner);
+    if (record.kind === "control" && member.role === "device" && isUpdateRequest(inner)) member.update_request = { ref: inner.request_ref, state: "requested" };
     completeResponseWaits(state, from, public_key, inner, accepted_at, record);
     if (inner.type === "unpair" && inner.v === 1 && ["user", "reset", "replaced", "delete_relay_data"].includes(inner.reason)) {
-      member.unpair_reason ??= inner.reason; maintainResponseWaits(state, accepted_at);
+      member.unpair_reason ??= inner.reason; delete member.action_targets; delete member.read_targets; delete member.cards; maintainResponseWaits(state, accepted_at);
     }
     if (inner.type === "sync" && inner.scope && typeof inner.scope === "object") {
       const valid = side => side === "all" || side === "none" || (Array.isArray(side) && side.length <= 1000 && side.every(v => typeof v === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(v)));
       if (valid(inner.scope.read) && valid(inner.scope.write)) member.scope = { read: inner.scope.read, write: inner.scope.write, seq };
+    }
+    if (inner.type === "sync" && member.role === "device" && validReportedActions(inner.actions) && seq > (member.actions_seq ?? -1)) {
+      member.actions = inner.actions;
+      if (member.unpair_reason == null && inner.actions.includes("card") && validCardsCapability(inner.cards)) member.cards = inner.cards;
+      else delete member.cards;
+      member.actions_seq = seq;
+      if (member.unpair_reason == null && validActionTargets(inner.action_targets)) member.action_targets = inner.action_targets;
+      else delete member.action_targets;
+      const readTargets = member.unpair_reason == null && validReadTargets(inner.read_targets)
+        ? Object.fromEntries(Object.entries(inner.read_targets).filter(([kind]) => inner.actions.includes(kind))) : {};
+      if (Object.keys(readTargets).length > 0) member.read_targets = readTargets;
+      else delete member.read_targets;
     }
     if (inner.type === "sync" && member.scope_release && !["applied", "failed"].includes(member.scope_release.state)) {
       settleScopeRelease(member, seq, cipherEntries(home, "outbox", options));
@@ -165,7 +183,7 @@ export function createThinInbound({ home, transport, self, relay, fs, now = () =
         try { if (rows.next().done) return 0; } finally { rows.return(); }
         return updateHomeState(home, s => reconcileState(s, emitted, 128), options);
       }, context);
-      for (const record of emitted) onRecord?.(record);
+      for (const record of emitted) emit(record);
       if (count < 128) return;
     }
   }
@@ -205,7 +223,7 @@ export function createThinInbound({ home, transport, self, relay, fs, now = () =
       state.transport.inbox_committed_cursor = Math.max(state.transport.inbox_committed_cursor, accepted.cursor ?? accepted.seq);
       return { status: "stored", type: record.type };
     }, context);
-    for (const accepted of emitted) onRecord?.(accepted);
+    for (const accepted of emitted) emit(accepted);
     return result;
   }
   async function queueConfirmations(context) {
@@ -314,7 +332,7 @@ export function createThinInbound({ home, transport, self, relay, fs, now = () =
 
       await locked(() => {
         const prior = held.list().find(e => e.msg_id === envelope.msg_id), body = transport.serialize(envelope);
-        if (prior && ((prior.body !== body && transport.serialize(JSON.parse(prior.body)) !== body) || prior.seq !== seq || prior.from !== envelope.from)) throw new LocalStateError("invalid_state", "held envelope conflict");
+        if (prior && ((prior.body !== body && transport.serialize(JSON.parse(prior.body)) !== body) || prior.from !== envelope.from)) throw new LocalStateError("invalid_state", "held envelope conflict");
         held.put(prior ?? { msg_id: envelope.msg_id, seq, from: envelope.from, kind: envelope.kind, body, received_at: receivedAt });
         if (prior?.legacy_state === "new") held.update(prior.msg_id, { legacy_state: "held" });
       }, context);

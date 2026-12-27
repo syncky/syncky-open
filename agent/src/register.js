@@ -18,12 +18,15 @@ export function isInitialized(home, { fs = nodeFs } = {}) {
   return AGENT_FILES.some(f => fs.existsSync(join(home, f)));
 }
 
+export const SELF_UPDATE_NOTICE = "Phone-requested updates are saved as on for this agent home. On a supported standard installation, a receiver started with these updates enabled lets a user of a confirmed paired iPhone trigger installation of the latest Syncky agent release on this computer and stop the receiver for restart. This can affect other agent homes using the same installation. Keep it on only if you authorize those phone users to do that. To refuse these requests, run `self-update off` with the same runner and home: the saved off setting holds even where SYNCKY_SELF_UPDATE=on is set. SYNCKY_SELF_UPDATE=off as an environment variable for the receiver also refuses them. Restart the receiver after changing the setting.";
+
 export async function registerAgent({
   home,
   relayUrl,
   name,
   invite,
   urlScheme = null,
+  selfUpdate = "on",
   fetch,
   sleep,
   random,
@@ -65,10 +68,11 @@ export async function registerAgent({
       },
       { fs },
     );
-    saveConfig(home, { relay_url: relay.baseUrl, name, ...(urlScheme !== null && { url_scheme: urlScheme }) }, { fs });
+    saveConfig(home, { relay_url: relay.baseUrl, name, self_update: selfUpdate, ...(urlScheme !== null && { url_scheme: urlScheme }) }, { fs });
 
     createHomeState(home, { hub_id: registered.hub_id, member_id: registered.member_id, public_key: publicKey }, { fs });
     logger?.info("registered", { hub_id: registered.hub_id, member_id: registered.member_id });
-    return { hub_id: registered.hub_id, member_id: registered.member_id, relay: relay.baseUrl, public_key: publicKey };
+    return { hub_id: registered.hub_id, member_id: registered.member_id, relay: relay.baseUrl, public_key: publicKey, self_update: selfUpdate,
+      ...(selfUpdate === "on" && { self_update_notice: SELF_UPDATE_NOTICE }) };
   } finally { lease.release(); }
 }

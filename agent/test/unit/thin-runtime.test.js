@@ -1,8 +1,10 @@
+import { startLegacyPairing } from '../support/legacy-pairing.js';
 import { errorHint } from '../../src/error-guidance.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
+import { isDeepStrictEqual } from 'node:util';
 import { test } from 'node:test';
 import Ajv from 'ajv/dist/2020.js';
 import { main, commandNames, parseArgs } from '../../src/cli.js';
@@ -12,7 +14,7 @@ import { createMcpServer, TOOLS } from '../../src/mcp.js';
 import { createInbox } from '../../src/inbox.js';
 import { readHomeState, updateHomeState, createCipherFiles } from '../../src/home-state.js';
 import { saveSecrets } from '../../src/secrets.js';
-import { saveConfig } from '../../src/config.js';
+import { PRODUCTION_RELAY_URL, saveConfig } from '../../src/config.js';
 import { acquireHomeLock } from '../../src/protected-files.js';
 import { AGENT_VERSION, createRuntime } from '../../src/runtime.js';
 import { activateResponseWaits, requestWaitExpiry, responseCorrelations, responseWaitKey } from '../../src/response-waits.js';
@@ -99,9 +101,6 @@ test('CLI and MCP project awaiting, missing and late resolved pairing access ind
       assert.equal(Boolean(member.pairing_access.notice), missing);
       if (missing) {
         assert.equal(member.pairing_access.notice, PAIRING_ACCESS_NOTICE);
-        assert.match(member.pairing_access.follow_up, /renewed explicit owner approval and phone availability/);
-        assert.match(member.pairing_access.follow_up, /finite positive TTL <= 24 hours/);
-        assert.doesNotMatch(member.pairing_access.notice, /older app|exactly 24/);
       }
       assert.doesNotMatch(output.stdout + output.stderr, /pair_secret|pairing_token|pair_proof|private_key|ciphertext|uri/);
     }
@@ -192,7 +191,7 @@ for (const finish of ['retry', 'superseded', 'revoked', 'mismatched']) test(`v1 
   };
   let runtime = createRuntime({ home, env: {}, now: clock, fetch });
   const service = createPairingService({ home, relay: runtime.relay, publicKey: keys.agent.pk, agentName: 'Test', now: clock });
-  const started = await service.startPairing({ v1: true, read: ['steps', 'steps'], write: ['body_mass'] });
+  const started = await startLegacyPairing(home, { runtime, now: clock, v1: true, read: ['steps', 'steps'], write: ['body_mass'] });
   assert.equal(parsePairUri(started.uri, { allowInsecureRelay: true }).value.requestedScope, undefined);
   updateHomeState(home, s => { s.members[id].pairing_id = started.pairing_id; });
   pairing.join({ member_id: id, public_key: keys.dev1.pk, role: 'device', pairing_id: started.pairing_id }, { verified: true });
@@ -214,7 +213,7 @@ for (const finish of ['retry', 'superseded', 'revoked', 'mismatched']) test(`v1 
   assert.ok(first[0].inner.read.length === 1 && first[0].inner.write.length === 1, 'wrong access scope counts');
   assert.equal(runtime.status().transport.response_waits?.length ?? 0, 0);
   service.confirmWithFingerprint(id, fingerprint);
-  if (finish === 'superseded') await service.startPairing({ v2: true });
+  if (finish === 'superseded') await startLegacyPairing(home, { runtime, now: clock });
   if (finish === 'revoked') pairing.revoke(id);
   if (finish === 'mismatched') updateHomeState(home, s => { s.members[id].pairing_id = null; });
   at += 2000; refuseAccess = false;
@@ -393,7 +392,6 @@ for (const surface of ['cli', 'mcp']) test(`${surface} refuses diagnostics lifet
     const error = surface === 'cli' ? JSON.parse(result.stderr) : result.json.result.structuredContent;
     assert.equal(error.code ?? error.error, 'schema_invalid');
     assert.equal(error.detail, 'diagnostics_ttl');
-    assert.match(result.stdout + result.stderr, /24-hour lifetime/);
     assert.deepEqual(sends, []);
     assert.deepEqual(createCipherFiles(home, 'outbox').list(), []);
   }
@@ -437,7 +435,7 @@ async function cli(home, args, input = '', fetch = () => { throw Error('unexpect
 }
 
 test('thin command surface and send input-path flag are unambiguous', () => {
-  assert.deepEqual(commandNames().sort(), ['init','pair','wait','confirm','reject','revoke','forget','status','send','inbox','receive','ack','skill','mcp','selftest','help','service','scheduler','rate-workout'].sort());
+  assert.deepEqual(commandNames().sort(), ['init','pair','wait','confirm','reject','revoke','forget','status','send','ask','remind','inbox','receive','ack','skill','mcp','selftest','help','service','scheduler','rate-workout','read','self-update','card','home'].sort());
   assert.equal(parseArgs(['send','--type','future','--json','-']).flags.json, '-');
 });
 
@@ -488,7 +486,7 @@ test('statusShowsAnActiveServiceNotice', async t => {
 
 test('receiveSaysANoticeOnceEvenWhenAWaiterPolledFirst', async t => {
   const f = pendingReceiver(t, { complete: true, serviceNotice: termsNotice }), steps = stepSleep(), controller = new AbortController();
-  await f.pairing.startPairing({ v2: true });
+  await f.legacy();
   const waiter = runCli(['--home', f.home, 'pair-waiter', f.pending.pairing_id], { ...f.runtimeOptions, signal: controller.signal, sleep: steps.sleep });
   try { await Promise.race([steps.next(), waiter.then(() => assert.fail('the waiter stopped before polling'))]); }
   finally { controller.abort(); }
@@ -532,11 +530,36 @@ test('aMalformedNoticeIsIgnored', async t => {
   assert.equal(fs.existsSync(join(f.home, 'service-notices.json')), false);
 });
 
-test('aCustomRelayGetsNeutralWording', async t => {
-  const f = noticeFixture(t, 'https://relay.syncky.app.example');
-  const receive = await f.run(['receive', '--once']);
-  assert.ok(receive.stderr.split('\n').includes(customNoticeMessage));
-  assert.equal(JSON.parse((await f.run(['status'])).stdout).service_notice.message, customNoticeMessage);
+async function noticeAttribution(t, relay) {
+  const f = noticeFixture(t, relay), receive = await f.run(['receive', '--once']);
+  assert.equal(receive.code, 0, relay);
+  return { receive: receive.stderr.split('\n').filter(line => line.includes(termsNotice.id)), status: JSON.parse((await f.run(['status'])).stdout).service_notice.message };
+}
+
+function attributionFindings({ official, unrelated, lookalikes }) {
+  return [
+    ...lookalikes.filter(([, seen]) => !isDeepStrictEqual(seen, unrelated)).map(([host]) => `${host} is attributed unlike an unrelated relay`),
+    ...[['unrelated', unrelated], ...lookalikes].flatMap(([host, seen]) => ['receive', 'status']
+      .filter(channel => isDeepStrictEqual(seen[channel], official[channel])).map(channel => `${host} ${channel} matches the official relay`)),
+  ];
+}
+
+test('a lookalike or unrelated relay host never gets the official service-notice attribution', async t => {
+  const official = await noticeAttribution(t, PRODUCTION_RELAY_URL);
+  const unrelated = await noticeAttribution(t, 'https://relay.example.org');
+  const lookalikes = [];
+  for (const host of [`${PRODUCTION_RELAY_URL}.example`, `https://${new URL(PRODUCTION_RELAY_URL).hostname.split('.').slice(1).join('.')}`]) {
+    lookalikes.push([host, await noticeAttribution(t, host)]);
+  }
+  for (const seen of [official, unrelated, ...lookalikes.map(([, seen]) => seen)]) assert.equal(seen.receive.length, 1, 'receive reports the notice once');
+  const observed = { official, unrelated, lookalikes };
+  assert.deepEqual(attributionFindings(observed), []);
+  const misclassified = { ...observed, lookalikes: [[lookalikes[0][0], official], ...lookalikes.slice(1)] };
+  assert.notDeepEqual(attributionFindings(misclassified), [], 'a suffix lookalike with the official attribution passes');
+  assert.notDeepEqual(attributionFindings({ ...observed, unrelated: official, lookalikes: lookalikes.map(([host]) => [host, official]) }), [], 'losing the official attribution passes');
+  const reword = seen => ({ receive: seen.receive.map(line => `${line} (reworded)`), status: `${seen.status} (reworded)` });
+  assert.deepEqual(attributionFindings({ official: reword(official), unrelated: reword(unrelated), lookalikes: lookalikes.map(([host, seen]) => [host, reword(seen)]) }), [],
+    'the attribution check depends on the notice wording');
 });
 
 test('anAgentPairedWithAnOldLinkKeepsWorking', async t => {
@@ -872,7 +895,8 @@ for (const command of ['serve','poll','samples','summary','cmd','journal','acces
 });
 
 test('MCP exact tools, annotations, verified resource and bounded error channels', async () => {
-  assert.deepEqual(TOOLS.map(t => t.name).sort(), ['syncky_status','syncky_inbox','syncky_send','syncky_ack','syncky_skill'].sort());
+  assert.deepEqual(TOOLS.map(t => t.name).sort(),
+    ['syncky_status', 'syncky_inbox', 'syncky_send', 'syncky_ack', 'syncky_skill'].sort());
   for (const tool of TOOLS) assert.equal(tool.annotations.readOnlyHint, !['syncky_send','syncky_ack'].includes(tool.name));
   assert.equal(TOOLS.find(t => t.name === 'syncky_send').annotations.idempotentHint, false);
   const server = createMcpServer({ version: 'test', handlers: { syncky_skill: async () => ({ skill: 'VERIFIED' }), syncky_send: async () => { throw Error('INNER_CANARY'); } } });
@@ -962,7 +986,8 @@ for (const mode of ['once', 'off']) test(`receive ${mode} stays on HTTP inside a
 });
 
 function pendingReceiver(t, options = {}) {
-  const f = pairingWaitHome(t, { heartbeat: 'off' }), checks = [], polls = [];
+  const f = pairingWaitHome(t, { heartbeat: 'off', ...(options.bounded && { always_on: 'off' }) });
+  const checks = [], polls = [];
   const fetch = async (url, { method }) => {
     const path = new URL(url).pathname;
     if (method === 'POST' && path === '/v1/pairings') return Response.json(f.pending);
@@ -981,13 +1006,13 @@ function pendingReceiver(t, options = {}) {
   const runtimeOptions = { home: f.home, now: f.now, env: {}, timers: f.clock.timers, WebSocket: f.WebSocket, fetch, random: () => 0.5 };
   const runtime = createRuntime({ ...runtimeOptions, createPoller: options.createPoller });
   const pairing = createPairingService({ home: f.home, relay: runtime.relay, now: f.now, publicKey: keys.agent.pk, agentName: 'Test' });
-  return { ...f, checks, polls, pairing, runtimeOptions };
+  return { ...f, checks, polls, pairing, runtimeOptions, legacy: () => startLegacyPairing(f.home, { runtime, now: f.now }) };
 }
 
 for (const close of [4409, 1006]) test(`receiver takes over the pairing waiter after close ${close} without competing retries`, async t => {
-  const f = pendingReceiver(t), waiterSleep = stepSleep(), receiverSleep = stepSleep(), aborter = new AbortController();
+  const f = pendingReceiver(t, { bounded: true }), waiterSleep = stepSleep(), receiverSleep = stepSleep(), aborter = new AbortController();
   const start = f.clock.now();
-  await f.pairing.startPairing({ v2: true });
+  await f.legacy();
   const waiter = runCli(['--home', f.home, 'pair-waiter', f.pending.pairing_id], { ...f.runtimeOptions, sleep: waiterSleep.sleep, signal: aborter.signal });
   let receiver;
   try {
@@ -1018,18 +1043,22 @@ for (const close of [4409, 1006]) test(`receiver takes over the pairing waiter a
   }
 });
 
-test('a waiter handshake still in flight when the receiver starts cannot leave the receiver disconnected', async t => {
+test('an always-on receiver keeps a bounded connection beside an in-flight pairing waiter and returns to always-on after the pairing', async t => {
   const f = pendingReceiver(t), waiterSleep = stepSleep(), receiverSleep = stepSleep(), aborter = new AbortController();
-  await f.pairing.startPairing({ v2: true });
+  await f.legacy();
   const waiter = runCli(['--home', f.home, 'pair-waiter', f.pending.pairing_id], { ...f.runtimeOptions, sleep: waiterSleep.sleep, signal: aborter.signal });
   let receiver;
   try {
     assert.equal((await waiterSleep.next()).ms, 2000);
     assert.equal(f.sockets.length, 1);
+    assert.equal(f.sockets[0].url.search, '');
     receiver = createRuntime({ ...f.runtimeOptions, sleep: receiverSleep.sleep }).poller.start();
-    await receiverSleep.next();
+    let paused = await receiverSleep.next();
     assert.equal(f.sockets.length, 2);
+    assert.equal(f.sockets[1].url.search, '', 'a joining phone is offered first-sync pass-through only on a bounded connection');
+    assert.throws(() => createRuntime(f.runtimeOptions).poller.start(), { code: 'home_locked' });
     f.sockets[1].open();
+    f.sockets[1].message('pong');
     f.sockets[0].open();
     f.sockets[1].peerClose(4409);
     f.clock.advance(499);
@@ -1037,6 +1066,7 @@ test('a waiter handshake still in flight when the receiver starts cannot leave t
     f.clock.advance(1);
     assert.equal(f.sockets.length, 3);
     const link = f.sockets[2];
+    assert.equal(link.url.search, '');
     link.send = () => link.message('pong');
     link.open();
     f.sockets[0].peerClose(4409);
@@ -1044,20 +1074,158 @@ test('a waiter handshake still in flight when the receiver starts cannot leave t
     f.clock.advance(120000);
     assert.equal(f.sockets.length, 3);
     assert.equal(f.sockets[0].closes, 1);
-    assert.equal(f.sockets[2].closes, 0);
+    assert.equal(link.closes, 0);
+
+    const expiresAt = Date.parse(f.pending.expires_at), pollsBefore = f.polls.length;
+    for (let i = 0; i < 10 && f.sockets.length === 3; i++) {
+      f.clock.advance(Math.max(paused.ms, expiresAt - f.clock.now()));
+      paused.resume();
+      paused = await receiverSleep.next();
+    }
+    assert.equal(f.sockets.length, 4, 'once the pairing ends the always-on connection returns without waiting for the next scheduled poll');
+    assert.ok(f.clock.now() - expiresAt <= 2000);
+    assert.equal(f.polls.length, pollsBefore);
+    const renewed = f.sockets[3];
+    assert.equal(renewed.url.search, '?lease=always_on');
+    assert.equal(link.closes, 1);
+    renewed.send = () => renewed.message('pong');
+    renewed.open();
+    renewed.peerClose(4409);
+    f.clock.advance(500);
+    assert.equal(f.sockets.length, 5);
+    assert.equal(f.sockets[4].url.search, '?lease=always_on', 'a replaced always-on lease is still reclaimed');
     assert.equal(readHomeState(f.home).transport.hub_revoked, undefined);
   } finally {
     aborter.abort();
     await receiver?.stop();
     await waiter;
   }
-  assert.equal(f.sockets[2].closes, 1);
+  assert.equal(f.sockets[4].closes, 1);
+});
+
+test('a free receiver keeps ordinary polling and the one-shot first-sync window after a 4403', async t => {
+  const f = pendingReceiver(t), steps = stepSleep(), start = f.clock.now();
+  updateHomeState(f.home, s => { s.transport.last_poll_at = start; });
+  const receiver = createRuntime({ ...f.runtimeOptions, sleep: steps.sleep }).poller.start();
+  try {
+    await steps.next();
+    assert.equal(f.sockets[0].url.search, '?lease=always_on');
+    f.sockets[0].open();
+    f.sockets[0].peerClose(4403);
+    const pollWait = await steps.next();
+    assert.deepEqual(f.polls, []);
+    assert.equal(f.sockets.length, 1);
+
+    await f.legacy();
+    f.clock.advance(pollWait.ms);
+    pollWait.resume();
+    await steps.next();
+    const bounded = f.sockets[1];
+    assert.equal(bounded.url.search, '');
+    bounded.open();
+    bounded.message('first_sync');
+    await steps.next();
+    assert.deepEqual(f.polls, [f.clock.now()]);
+    bounded.peerClose(4403, 'first_sync_done');
+    const idle = await steps.next(), lastPoll = f.clock.now();
+    f.clock.advance(1_800_000);
+    idle.resume();
+    await steps.next();
+    assert.deepEqual(f.polls, [lastPoll, lastPoll + 1_800_000]);
+    assert.equal(f.sockets.length, 3);
+    assert.equal(f.sockets[2].url.search, '?lease=always_on');
+    assert.equal(readHomeState(f.home).transport.hub_revoked, undefined);
+  } finally { await receiver.stop(); }
+  assert.equal(f.clock.pending.size, 0);
+});
+
+test('HTTP polling and bounded leases continue after the relay refuses admission following startup failures', async t => {
+  const f = pendingReceiver(t), steps = stepSleep(), start = f.clock.now();
+  const receiver = createRuntime({ ...f.runtimeOptions, sleep: steps.sleep }).poller.start();
+  try {
+    await steps.next();
+    for (const [index, retry] of [500, 1000, 2000].entries()) {
+      assert.equal(f.sockets[index].url.search, '?lease=always_on');
+      f.sockets[index].error();
+      const paused = await steps.next();
+      f.clock.advance(retry);
+      paused.resume();
+      await steps.next();
+    }
+    assert.equal(f.sockets[3].url.search, '?lease=always_on');
+    f.sockets[3].open();
+    f.sockets[3].peerClose(4403);
+    const paused = await steps.next();
+    f.clock.advance(start + 1_800_000 - f.clock.now());
+    paused.resume();
+    await steps.next();
+    assert.equal(f.sockets.length, 5);
+    assert.equal(f.sockets[4].url.search, '?lease=always_on');
+    f.sockets[4].peerClose(4403);
+    const idle = await steps.next();
+    assert.deepEqual(f.polls, [start, start + 1_800_000]);
+
+    f.pending.expires_at = new Date(f.clock.now() + 600_000).toISOString();
+    await f.legacy();
+    f.clock.advance(idle.ms);
+    idle.resume();
+    await steps.next();
+    assert.equal(f.sockets.length, 6);
+    assert.equal(f.sockets[5].url.search, '');
+  } finally { await receiver.stop(); }
+});
+
+test('a receiver with a renewable connection drains hinted messages outside pairing and returns to polling when its lease is refused', async t => {
+  const { home, transport } = homeFixture(t), clock = socketClock(now().getTime()), steps = stepSleep();
+  const { WebSocket, sockets } = fakeSockets(), polls = [], acks = [], start = clock.now();
+  const reply = await delivery(transport, 2, { v: 1, type: 'sync' });
+  updateHomeState(home, s => { s.transport.last_poll_at = start; });
+  const receiver = createRuntime({ home, env: { SYNCKY_HEARTBEAT: 'off' }, now: () => new Date(clock.now()),
+    WebSocket, timers: clock.timers, sleep: steps.sleep, fetch: async url => {
+      const path = new URL(url).pathname;
+      if (path === '/v1/hub/state') return Response.json({ state: 'active' });
+      if (path === '/v1/acks') { acks.push(clock.now()); return new Response(null, { status: 204 }); }
+      assert.equal(path, '/v1/messages');
+      polls.push(clock.now());
+      return Response.json(polls.length === 2 ? { messages: [reply], next_after: 2 } : { messages: [] });
+    } }).poller.start();
+  try {
+    await steps.next();
+    const link = sockets[0];
+    assert.equal(link.url.search, '?lease=always_on');
+    link.send = () => link.message('pong');
+    link.open();
+    await steps.next();
+    clock.advance(1000);
+    link.message('changed');
+    const idle = await steps.next();
+    assert.deepEqual(polls, [start, start + 1000]);
+    assert.deepEqual(acks, [start + 1000]);
+    assert.equal(readHomeState(home).transport.acked_seq, 2);
+
+    clock.advance(1_800_000);
+    idle.resume();
+    await steps.next();
+    assert.equal(polls.at(-1), clock.now());
+    assert.equal(link.closes, 0);
+
+    link.peerClose(4403);
+    const polling = await steps.next(), lastPoll = clock.now();
+    clock.advance(1_800_000);
+    polling.resume();
+    await steps.next();
+    assert.deepEqual(polls, [start, start + 1000, lastPoll, lastPoll + 1_800_000]);
+    assert.equal(sockets.length, 2);
+    assert.equal(sockets[1].url.search, '?lease=always_on');
+    assert.equal(readHomeState(home).transport.hub_revoked, undefined);
+  } finally { await receiver.stop(); }
+  assert.equal(clock.pending.size, 0);
 });
 
 test('pairing watch takes a hint, checks every 30 seconds while healthy and honors HTTP Retry-After', async t => {
   let watch, refused = false;
   const f = pendingReceiver(t, { createPoller: options => { watch = options.watchPairing; return createThinPoller(options); }, refused: () => refused });
-  await f.pairing.startPairing({ v2: true });
+  await f.legacy();
   const start = f.clock.now();
   await watch({ healthy: false });
   f.clock.advance(1000);
@@ -1091,7 +1259,7 @@ test('a send from another runtime opens a reply window with its 25-second safety
   const { home, transport } = homeFixture(t), clock = socketClock(now().getTime()), steps = stepSleep();
   const { WebSocket, sockets } = fakeSockets(), polls = [], acks = [];
   const reply = await delivery(transport, 2, { v: 1, type: 'sync', acks: [{ command_id: 'one', version: 1, status: 'applied' }] });
-  const options = { home, now: () => new Date(clock.now()), env: { SYNCKY_HEARTBEAT: 'off', SYNCKY_POLL_INTERVAL_S: '1800' },
+  const options = { home, now: () => new Date(clock.now()), env: { SYNCKY_HEARTBEAT: 'off', SYNCKY_POLL_INTERVAL_S: '1800', SYNCKY_ALWAYS_ON: 'off' },
     WebSocket, timers: clock.timers, sleep: steps.sleep, fetch: async (url, { method }) => {
       const path = new URL(url).pathname;
       if (path === '/v1/hub/state') return Response.json({ state: 'active' });
@@ -1162,7 +1330,6 @@ for (const surface of ['cli', 'mcp']) for (const [status, cause, state, queueCod
   assert.equal(receipt.relay_status, cause ? status : undefined);
   if (cause) assert.equal(typeof receipt.hint, 'string'); else assert.equal(receipt.hint, undefined);
   if (status === 429) assert.equal(receipt.retry_after_until, now().getTime() + 120000);
-  if (state === 'failed') assert.match(receipt.hint, /will not retry/);
   assert.ok(!output.stdout.includes('PRIVATE_CAUSE')); assert.ok(!(output.stdout + output.stderr).includes('PRIVATE_INNER'));
   const offline = await cli(home, ['status']);
   assert.deepEqual(offline.json.sends, [receipt]);

@@ -1,5 +1,6 @@
 import { afterEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { waterCard } from "../src/actions.mjs";
 import { DemoSession, HUB_STATE_MS, MAX_SAMPLES, PICK_WAIT_MS, POLL_MS } from "../src/session.mjs";
 import { RELAY, stubRelay, until } from "./support/stub-relay.mjs";
 
@@ -454,16 +455,21 @@ describe("DemoSession pairing", () => {
     await session.end();
   });
 
-  it("shows that the pairing link expired and pairs with a new one", async () => {
+  it("keeps an expired pairing alive across a 429 and pairs on the next press", async () => {
     const { relay, session } = await started({ failOn: { [`GET /v1/pairings/p_${"B".repeat(22)}`]: [json(200, { status: "expired" })] } });
     await until(() => session.state.phase === "expired", "expiry");
     assert.equal(session.state.pairing, null);
     const expired = relay.lastUri;
+    relay.failOn["POST /v1/pairings"] = [json(429, { error: "rate_limited" }, { "Retry-After": "17" })];
+    await session.pairAgain();
+    assert.equal(session.state.phase, "expired");
+    assert.match(session.state.error, /17 s/);
+    assert.equal(relay.agentGone, false);
     const again = session.pairAgain();
     session.pairAgain();
     await until(() => session.state.phase === "confirmed", "confirmation with the new link");
     assert.notEqual(relay.lastUri, expired);
-    assert.equal(relay.calls.filter((c) => c.path === "/v1/pairings").length, 2);
+    assert.equal(relay.calls.filter((c) => c.path === "/v1/pairings").length, 3);
     await session.end();
     await again;
   });
@@ -591,19 +597,17 @@ describe("DemoSession data and writes", () => {
     await session.end();
   });
 
-  it("sends the water and mindful writes to the phone and shows applied and rejected acks", async () => {
+  it("sends two quick water writes to the phone and shows applied and rejected acks", async () => {
     const { relay, session } = await confirmed();
-    await session.write("water");
-    await session.write("mindful");
-    const [water, mindful] = relay.phoneMessages.slice(1).map((m) => m.inner.commands[0]);
+    await Promise.all([session.write("water"), session.write("water")]);
+    const [water, second] = relay.phoneMessages.slice(1).map((m) => m.inner.commands[0]).sort((a, b) => a.command_id.localeCompare(b.command_id));
     assert.deepEqual({ ...water, start: undefined, end: undefined }, { command_id: "c_1", version: 1, op: "write", type: "dietary_water", value: 0.25, unit: "L", start: undefined, end: undefined });
     assert.equal(water.start, water.end);
-    assert.deepEqual({ ...mindful, start: undefined, end: undefined }, { command_id: "c_2", version: 1, op: "write", type: "mindful_session", value: "not_applicable", start: undefined, end: undefined });
-    assert.equal(Date.parse(mindful.end) - Date.parse(mindful.start), 600_000);
+    assert.deepEqual(second, { ...water, command_id: "c_2", start: second.start, end: second.start });
     assert.deepEqual(session.state.commands.map((c) => c.state), ["sent", "sent"]);
     await relay.phoneSends(sync({ acks: [{ command_id: "c_1", version: 1, status: "applied" }, { command_id: "c_2", version: 1, status: "rejected", reason: "type_not_in_scope" }] }));
     await until(() => session.state.commands[0].state === "applied", "acks");
-    assert.deepEqual(session.state.commands.map(({ state, reason }) => ({ state, reason })), [{ state: "applied", reason: undefined }, { state: "rejected", reason: "type_not_in_scope" }]);
+    assert.deepEqual(session.state.commands.filter((c) => !c.feature).map(({ state, reason }) => ({ state, reason })), [{ state: "applied", reason: undefined }, { state: "rejected", reason: "type_not_in_scope" }]);
     await session.end();
   });
 
@@ -1009,4 +1013,417 @@ describe("DemoSession Retry-After deadlines", () => {
     await session.end();
     await running;
   });
+});
+
+describe("Demo actions", () => {
+  async function receive(relay, inner) {
+    await relay.phoneSends(inner);
+    const seq = relay.queue.at(-1).seq;
+    await until(() => relay.acked >= seq, "phone reply");
+  }
+
+  const ack = (relay, command, status = "applied", detail) => receive(relay, sync({
+    acks: [{ command_id: command.command_id, version: 1, status, ...(detail && { reason: "invalid", detail }) }],
+  }));
+
+  const result = (relay, command, reason, version = 1) => receive(relay, {
+    v: 1, type: "home_result", command_id: command.command_id, version,
+    ...(reason ? { failed: { index: 1, reason } } : { decided: "auto", results: [{ position: 1 }] }),
+  });
+
+  const snapshot = (relay, command, widgets, truncated = false) => receive(relay, {
+    v: 1, type: "home_result", command_id: command.command_id, version: 1, decided: "auto", results: [],
+    home: widgets && {
+      revision: "a".repeat(22), showing: null, layouts: [], schedule: { on: false, default: null, rules: [] },
+      tiles: widgets.map((widget) => ({ widget, size: "compact" })), ...(truncated && { truncated }),
+    },
+  });
+
+  async function checkHome(relay, index = 1) {
+    const command = await sent(relay, index, "home");
+    assert.deepEqual(command.changes, [{ op: "status" }]);
+    return command;
+  }
+
+  async function sent(relay, index, feature) {
+    await until(() => relay.phoneMessages[index], "command delivery");
+    const { inner, kind, feature: tag } = relay.phoneMessages[index];
+    assert.equal(kind, "data");
+    assert.equal(tag, feature);
+    assert.equal(inner.v, 1);
+    assert.equal(inner.type, "commands");
+    assert.equal(inner.commands.length, 1);
+    const [command] = inner.commands;
+    assert.equal(command.version, 1);
+    assert.match(command.command_id, /^[A-Za-z0-9_.:-]{1,64}$/);
+    assert.equal(command.op, feature ? "action" : "write");
+    assert.equal(command.type, feature ?? "dietary_water");
+    if (feature === "card") {
+      const { card } = command;
+      assert.equal(card.schema, 1);
+      assert.ok(card.title && card.summary && Number.isSafeInteger(card.revision));
+      assert.ok(Number.isFinite(Date.parse(card.generated_at)));
+    }
+    return command;
+  }
+
+  it("confirms first and keeps polling through a 503 until the identical version envelope arrives", async () => {
+    const { relay, session } = await started();
+    await until(() => session.state.phase === "joined", "join");
+    const fetch = session.fetchFn;
+    const posts = [];
+    session.fetchFn = (url, init) => {
+      if (init.method === "POST" && url.endsWith("/v1/messages")) {
+        posts.push(init.body);
+        if (posts.length === 2) return json(503, { error: "unavailable" })();
+      }
+      return fetch(url, init);
+    };
+    await until(() => relay.agentInfo.length, "agent info");
+    assert.equal(session.state.phase, "confirmed");
+    assert.equal(relay.phoneMessages[0].inner.type, "confirmed");
+    assert.equal(posts.length, 3);
+    assert.equal(posts[1], posts[2]);
+    assert.deepEqual(relay.agentInfo, [{ kind: "control", inner: { v: 1, type: "agent_info", version: "1.0.0" } }]);
+    await receive(relay, sync({}));
+    assert.equal(posts.length, 3);
+  });
+
+  it("replaces a summary for the same interval, ignores malformed changes and removes only the zeroed row", async () => {
+    const { relay, session } = await confirmed();
+    const start = new Date(0).toISOString().replace(".000", "");
+    const end = new Date(900_000).toISOString().replace(".000", "");
+    const steps = { type: "steps", unit: "count", stat: "sum", start, end, value: 4 };
+    const energy = { ...steps, type: "active_energy", unit: "kcal" };
+    await receive(relay, sync({ summaries: [steps, energy] }));
+    await receive(relay, sync({ summaries: [{ ...steps, value: 6 }, { ...steps, value: "bad" }, null, { ...steps, end: "bad" }] }));
+    assert.deepEqual(session.state.samples.map(({ key, ...row }) => row), [{ ...steps, value: 6 }, energy]);
+    await receive(relay, sync({ summaries: [{ ...steps, value: 0 }, { ...steps, type: "distance", value: 0 }] }));
+    assert.deepEqual(session.state.samples.map((row) => row.type), [energy.type]);
+  });
+
+  it("rounds progress above the goal without capping the total", () => {
+    const [total, progress] = waterCard(Array(9).fill(0)).compact;
+    assert.equal(Number(total.value), 2250);
+    assert.equal(progress.items[0].value, 113);
+  });
+
+  it("counts only applied glasses once, places water first and starts a fresh total and placement after re-pairing", async () => {
+    const { relay, session } = await confirmed();
+    await session.write("water");
+    const write = await sent(relay, 1);
+    await ack(relay, write, "awaiting_user");
+    assert.equal(session.state.commands[0].state, "awaiting_user");
+    await session.write("water");
+    await ack(relay, await sent(relay, 2), "rejected", "declined");
+    await ack(relay, write);
+    await ack(relay, write);
+    const first = await sent(relay, 3, "card");
+    assert.equal(first.card.id, "water");
+    assert.equal(first.card.compact.length, 3);
+    assert.ok(first.card.expanded.length > first.card.compact.length);
+    const { label, ...goal } = first.card.compact[1].items[0];
+    assert.equal(typeof label, "string");
+    assert.deepEqual(goal, { value: 13, max: 100, unit: "%" });
+    assert.equal(Number(first.card.compact[0].value), 250);
+    await ack(relay, first);
+    const home = await sent(relay, 4, "home");
+    assert.deepEqual(home.changes, [{ op: "add", widget: "card:water", first: true, size: "expanded" }]);
+    await result(relay, home, "already_on_home");
+    await ack(relay, home, "rejected", "refused");
+    await session.write("water");
+    await ack(relay, await sent(relay, 5));
+    const next = await sent(relay, 6, "card");
+    assert.equal(next.card.expanded[1].items[0].value, 25);
+    assert.ok(next.card.revision > first.card.revision);
+    await ack(relay, next);
+    assert.equal(session.state.commands.length, 6);
+    relay.joined = false;
+    relay.queue.push({ seq: ++relay.seq, kind: "system", event: "member_revoked", body: { member_id: "m_dev_1" } });
+    await until(() => session.state.phase === "phone_left", "departure");
+    session.pairAgain();
+    await until(() => session.state.phase === "confirmed", "next phone");
+    await session.write("water");
+    const fresh = await sent(relay, 8);
+    assert.notEqual(fresh.command_id, write.command_id);
+    await ack(relay, fresh);
+    const reset = await sent(relay, 9, "card");
+    assert.equal(reset.card.compact[1].items[0].value, 13);
+    await ack(relay, reset);
+    assert.deepEqual((await sent(relay, 10, "home")).changes, home.changes);
+  });
+
+  it("counts two quick glasses even when the phone applies them in reverse order and asks for placement only once", async () => {
+    const { relay, session } = await confirmed();
+    await Promise.all([session.write("water"), session.write("water")]);
+    const writes = session.state.commands.slice().reverse();
+    await receive(relay, sync({ acks: writes.map(({ id }) => ({ command_id: id, status: "applied" })) }));
+    const cards = await Promise.all([sent(relay, 3, "card"), sent(relay, 4, "card")]);
+    assert.ok(cards[1].card.revision > cards[0].card.revision);
+    assert.deepEqual(cards.map((c) => c.card.compact[1].items[0].value), [13, 25]);
+    await ack(relay, cards[1]);
+    await ack(relay, cards[0]);
+    const home = await sent(relay, 5, "home");
+    await ack(relay, home, "rejected", "action_off");
+    assert.equal(session.state.commands.length, 5);
+    assert.equal(session.state.commands.at(-1).detail, "action_off");
+    assert.ok(session.state.commands.slice(0, -1).every((c) => c.state === "applied"));
+  });
+
+  const waitsToRetry = (session, button) => session.state.commands.some((c) => c.button === button && c.state === "queued" && c.retryAt);
+
+  it("retries throttled follow-ups with the current total and no duplicate writes or placements", async () => {
+    let now = Date.now();
+    const { relay, session } = await confirmed({}, { now: () => now });
+    await session.write("water");
+    relay.failOn["POST /v1/messages"] = [json(429, { error: "rate_limited" }, { "Retry-After": "12" })];
+    await ack(relay, await sent(relay, 1));
+    await until(() => waitsToRetry(session, "water"), "queued retry");
+    now += 11_999;
+    await session.write("water");
+    await ack(relay, await sent(relay, 2));
+    assert.equal(session.state.commands.length, 3);
+    now++;
+    const card = await sent(relay, 3, "card");
+    assert.equal(card.card.compact[1].items[0].value, 25);
+    relay.failOn["POST /v1/messages"] = [json(429, { error: "rate_limited" }, { "Retry-After": "3" })];
+    await ack(relay, card);
+    await until(() => waitsToRetry(session, "water"), "placement retry");
+    await session.write("home");
+    now += 3000;
+    const placement = await sent(relay, 4, "home");
+    assert.equal(placement.changes[0].widget, "card:water");
+    await ack(relay, placement);
+    const check = await checkHome(relay, 5);
+    relay.failOn["POST /v1/messages"] = [json(429, { error: "rate_limited" }, { "Retry-After": "2" })];
+    await snapshot(relay, check, ["steps"]);
+    await until(() => waitsToRetry(session, "home"), "Sleep retry");
+    now += 2000;
+    assert.equal((await sent(relay, 6, "home")).changes[0].widget, "sleep");
+    assert.equal(session.state.commands.length, 6);
+  });
+
+  it("waits for the earlier Home decision and sends repeated Steps presses only once", async () => {
+    const { relay, session } = await confirmed();
+    await session.write("demo");
+    await ack(relay, await sent(relay, 1, "card"));
+    const placement = await sent(relay, 2, "home");
+    await session.write("home");
+    await ack(relay, placement, "awaiting_user");
+    await session.write("home");
+    assert.deepEqual(session.state.commands.filter((c) => c.button === "home").map((c) => c.state), ["queued"]);
+    assert.equal(relay.phoneMessages.length, 3);
+    await ack(relay, placement, "rejected", "declined");
+    const check = await checkHome(relay, 3);
+    await session.write("home");
+    await snapshot(relay, check, []);
+    const steps = await sent(relay, 4, "home");
+    await session.write("home");
+    await ack(relay, steps);
+    assert.equal(steps.changes[0].widget, "steps");
+    assert.equal(session.state.commands.length, 4);
+  });
+
+  it("retries disabled features on valid changes, forgets removed placements and respects declines", async () => {
+    const { relay, session } = await confirmed();
+    const report = (...actions) => receive(relay, sync({ actions }));
+    const placed = () => session.state.commands.filter((c) => c.widget && c.state === "applied" && !c.removed).map((c) => c.widget);
+    await report();
+    await session.write("water");
+    await ack(relay, await sent(relay, 1));
+    await ack(relay, await sent(relay, 2, "card"), "rejected", "action_off");
+    await report("card");
+    await ack(relay, await sent(relay, 3, "card"));
+    await ack(relay, await sent(relay, 4, "home"), "rejected", "action_off");
+    await report("card", "home");
+    await ack(relay, await sent(relay, 5, "home"));
+    await session.write("demo");
+    await ack(relay, await sent(relay, 6, "card"));
+    await ack(relay, await sent(relay, 7, "home"));
+    await report("home", "home");
+    assert.deepEqual(placed(), ["card:water", "card:demo"]);
+    await report("home");
+    assert.deepEqual(placed(), []);
+    await report("card");
+    await session.write("demo");
+    await ack(relay, await sent(relay, 8, "card"));
+    await ack(relay, await sent(relay, 9, "home"), "rejected", "action_off");
+    await report("card", "home");
+    await ack(relay, await sent(relay, 10, "home"), "rejected", "declined_by_user");
+    await report("card");
+    await report("card", "home");
+    assert.equal(session.state.commands.length, 10);
+  });
+
+  it("removes a deleted glass permanently and refreshes the card without a last entry", async () => {
+    const { relay, session } = await confirmed();
+    await session.write("water");
+    const write = await sent(relay, 1);
+    await ack(relay, write);
+    const first = await sent(relay, 2, "card");
+    await ack(relay, write, "deleted_by_user");
+    const { card } = await sent(relay, 3, "card");
+    assert.ok(card.revision > first.card.revision);
+    assert.equal(card.compact[1].items[0].value, 0);
+    assert.equal(card.compact.length, 2);
+    await ack(relay, write);
+    assert.equal(session.state.commands[0].state, "deleted_by_user");
+    assert.equal(session.state.commands.length, 3);
+  });
+
+  for (const feature of ["card", "home"]) for (const dated of [false, true]) {
+    it(`keeps water logged when the relay refuses ${feature} ${dated ? "until opening" : "without a date"}`, async () => {
+      const { relay, session } = await confirmed();
+      await session.write("water");
+      const write = await sent(relay, 1);
+      if (feature === "home") await ack(relay, write);
+      const target = feature === "home" ? await sent(relay, 2, "card") : write;
+      const date = "2027-01-04T00:00:00Z";
+      relay.failOn["POST /v1/messages"] = [json(403, { error: "feature_off", details: { feature, ...(dated && { not_before: date }) } })];
+      await ack(relay, target);
+      await until(() => session.state.commands.at(-1).state === "not_sent", "relay refusal");
+      const last = session.state.commands.at(-1);
+      assert.equal(last.feature, feature);
+      assert.equal(last.reason, "feature_off");
+      assert.equal(last.opens, dated ? Date.parse(date) : undefined);
+      assert.ok(session.state.commands.slice(0, -1).every((c) => c.state === "applied"));
+      await session.write("water");
+      assert.equal(session.state.commands.at(-1).state, "sent");
+    });
+  }
+
+  for (const ackFirst of [true, false]) {
+    it(`adds only Sleep when Steps is present (ack first: ${ackFirst})`, async () => {
+      const { relay, session } = await confirmed();
+      await session.write("home");
+      const check = await checkHome(relay);
+      if (ackFirst) await ack(relay, check);
+      await snapshot(relay, check, ["steps"]);
+      const sleep = await sent(relay, 2, "home");
+      assert.deepEqual(sleep.changes, [{ op: "add", widget: "sleep", size: "expanded" }]);
+      await ack(relay, sleep);
+      if (!ackFirst) await ack(relay, check);
+      await snapshot(relay, check, ["steps"]);
+      assert.equal(session.state.commands.length, 2);
+    });
+  }
+
+  it("skips placement when both widgets are present", async () => {
+    const { relay, session } = await confirmed();
+    await session.write("home");
+    const check = await checkHome(relay);
+    await snapshot(relay, check, ["sleep", "steps"]);
+    await ack(relay, check);
+    assert.deepEqual(session.state.commands.map((c) => c.state), ["both_present"]);
+  });
+
+  it("releases the queue on ack alone and ignores a snapshot after a manual fallback", async () => {
+    const { relay, session } = await confirmed();
+    await session.write("home");
+    const check = await checkHome(relay);
+    await session.write("demo");
+    await ack(relay, await sent(relay, 2, "card"));
+    assert.equal(session.state.commands.at(-1).state, "queued");
+    await ack(relay, check);
+    const placement = await sent(relay, 3, "home");
+    assert.equal(session.state.commands[0].state, "waiting_snapshot");
+    await session.write("home");
+    await ack(relay, placement);
+    const steps = await sent(relay, 4, "home");
+    assert.equal(steps.changes[0].widget, "steps");
+    await ack(relay, steps);
+    await snapshot(relay, check, ["steps"]);
+    assert.equal(session.state.commands.length, 4);
+  });
+
+  for (const refusal of ["paused", "action_off", "cards_off", "plan_required", "feature_off"]) {
+    it(`handles a status refusal with ${refusal}`, async () => {
+      const { relay, session } = await confirmed();
+      await session.write("home");
+      const check = await checkHome(relay);
+      await ack(relay, check, "rejected", refusal);
+      assert.equal(session.state.commands[0].detail, refusal);
+      if (refusal === "paused") {
+        assert.equal((await sent(relay, 2, "home")).changes[0].widget, "steps");
+      } else {
+        assert.equal(session.state.commands.length, 1);
+      }
+    });
+  }
+
+  for (const date of [undefined, "2027-01-04T00:00:00Z"]) {
+    it(`stops on a disabled Home check ${date ? "with" : "without"} an opening date`, async () => {
+      const { relay, session } = await confirmed();
+      relay.failOn["POST /v1/messages"] = [json(403, { error: "feature_off", details: { feature: "home", not_before: date } })];
+      await session.write("home");
+      assert.equal(session.state.commands.length, 1);
+      const [check] = session.state.commands;
+      assert.equal(check.state, "not_sent");
+      assert.equal(check.reason, "feature_off");
+      assert.equal(check.opens, date && Date.parse(date));
+    });
+  }
+
+  it("retries a throttled check once before adding Steps", async () => {
+    let now = Date.now();
+    const { relay, session } = await confirmed({}, { now: () => now });
+    relay.failOn["POST /v1/messages"] = [json(429, { error: "rate_limited" }, { "Retry-After": "2" })];
+    await session.write("home");
+    await session.write("home");
+    assert.equal(session.state.commands[0].retryAt, now + 2000);
+    now += 2000;
+    await snapshot(relay, await checkHome(relay), []);
+    assert.equal((await sent(relay, 2, "home")).changes[0].widget, "steps");
+    assert.equal(session.state.commands.length, 2);
+  });
+
+  it("falls back to Steps without a snapshot", async () => {
+    const { relay, session } = await confirmed();
+    await session.write("home");
+    await snapshot(relay, await checkHome(relay));
+    assert.equal((await sent(relay, 2, "home")).changes[0].widget, "steps");
+  });
+
+  it("tries Sleep once after a refused Steps ack and matching result, even if a late approval prompt arrives", async () => {
+    const { relay, session } = await confirmed();
+    await session.write("home");
+    await snapshot(relay, await checkHome(relay), ["sleep"], true);
+    const steps = await sent(relay, 2, "home");
+    assert.deepEqual(steps.changes, [{ op: "add", widget: "steps", size: "expanded" }]);
+    await ack(relay, steps, "rejected", "refused");
+    await result(relay, steps, "already_on_home", 2);
+    assert.equal(session.state.commands.length, 2);
+    await result(relay, steps, "already_on_home");
+    const sleep = await sent(relay, 3, "home");
+    assert.deepEqual(sleep.changes, [{ op: "add", widget: "sleep", size: "expanded" }]);
+    await result(relay, sleep, "already_on_home");
+    await ack(relay, sleep, "awaiting_user");
+    await ack(relay, sleep, "rejected", "refused");
+    assert.equal(session.state.commands.length, 3);
+    assert.equal(session.state.commands[2].detail, "already_on_home");
+  });
+
+  for (const ackFirst of [true, false]) {
+    it(`places a single compact emoji widget and changes the emoji (ack first: ${ackFirst})`, async () => {
+      const { relay, session } = await confirmed();
+      await session.write("demo");
+      const first = await sent(relay, 1, "card");
+      assert.equal(first.card.id, "demo");
+      for (const size of ["compact", "expanded"]) assert.deepEqual(first.card[size], [{ t: "value", value: first.card.summary }]);
+      await ack(relay, first);
+      const home = await sent(relay, 2, "home");
+      assert.deepEqual(home.changes, [{ op: "add", widget: "card:demo", first: true, size: "compact" }]);
+      if (ackFirst) await ack(relay, home);
+      await result(relay, home);
+      if (!ackFirst) await ack(relay, home);
+      await ack(relay, home, "awaiting_user");
+      assert.equal(session.state.commands[1].state, "applied");
+      await session.write("demo");
+      const next = await sent(relay, 3, "card");
+      assert.notEqual(next.card.summary, first.card.summary);
+      assert.ok(next.card.revision > first.card.revision);
+      await ack(relay, next);
+      assert.equal(session.state.commands.length, 3);
+    });
+  }
 });

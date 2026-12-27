@@ -6,7 +6,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "@syncky/agent@0.5.1",
+        "@syncky/agent@1.0.0",
         "mcp"
       ]
     }

@@ -130,9 +130,46 @@ button.end {
 }
 
 .buttons {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
   gap: 12px;
+}
+
+.buttons > div {
+  padding: 16px;
+  background: var(--surface);
+  border-radius: 16px;
+  overflow-wrap: anywhere;
+}
+
+.buttons button {
+  width: 100%;
+  min-height: 56px;
+  font-size: 1.125rem;
+}
+
+.buttons p {
+  margin: 8px 0 0;
+}
+
+.buttons [aria-live] {
+  color: var(--muted);
+}
+
+@media (min-width: 42rem) {
+  .buttons > div {
+    display: grid;
+    grid-template-columns: 16rem 1fr;
+    column-gap: 20px;
+    align-items: center;
+  }
+
+  .buttons button {
+    grid-row: 1 / span 3;
+  }
+
+  .buttons p {
+    margin: 0;
+  }
 }
 
 .table {

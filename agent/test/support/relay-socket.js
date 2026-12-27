@@ -34,17 +34,21 @@ export function fakeSockets() {
   class WebSocket extends EventTarget {
     sent = [];
     closes = 0;
+    readyState = 0;
     constructor(url) {
       super();
       this.url = url;
       sockets.push(this);
     }
     send(data) { this.sent.push(data); }
-    close() { this.closes++; }
-    open() { this.dispatchEvent(new Event('open')); }
+    close() { this.readyState = 3; this.closes++; }
+    open() { this.readyState = 1; this.dispatchEvent(new Event('open')); }
     message(data) { this.dispatchEvent(new MessageEvent('message', { data })); }
     error() { this.dispatchEvent(new Event('error')); }
-    peerClose(code, reason = '') { this.dispatchEvent(Object.assign(new Event('close'), { code, reason })); }
+    peerClose(code, reason = '') {
+      this.readyState = 3;
+      this.dispatchEvent(Object.assign(new Event('close'), { code, reason }));
+    }
   }
   return { WebSocket, sockets, connect: () => new WebSocket() };
 }

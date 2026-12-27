@@ -124,7 +124,8 @@ describe("carried distributions", () => {
       const expectedLeaf = ["SKILL.md", "syncky-agent", "syncky-agent.mjs", "syncky-agent.mjs.sha256", "LICENSE", "NOTICE", "THIRD-PARTY-NOTICES"];
       assert.deepEqual(files(leaf), expectedLeaf.sort());
       const manifests = tree === "claude-code" ? [".claude-plugin/marketplace.json", "plugins/syncky/.claude-plugin/plugin.json", "plugins/syncky/.claude-plugin/icon.png", "plugins/syncky/.mcp.json"] : tree === "codex" ? [".agents/plugins/marketplace.json", "plugins/syncky/.codex-plugin/plugin.json", "plugins/syncky/assets/icon.png"] : [];
-      assert.deepEqual(files(treeRoot), [...expectedLeaf.map((f) => `${relativeLeaf}/${f}`), ...manifests].sort());
+      const homeSkill = join(dirname(relativeLeaf), "syncky-home", "SKILL.md");
+      assert.deepEqual(files(treeRoot), [...expectedLeaf.map((f) => `${relativeLeaf}/${f}`), homeSkill, ...manifests].sort());
       for (const path of files(treeRoot)) {
         const expected = readFileSync(join(dist, tree, path));
         assert.ok(readFileSync(join(treeRoot, path)).equals(expected), "archive bytes differ from tree");
@@ -189,7 +190,9 @@ describe("carried distributions", () => {
     const server = json(join(pluginRoot, '.mcp.json')).mcpServers.syncky;
     const input = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\n';
     const run = await child(process.execPath, server.args.map(arg => arg.replaceAll('${CLAUDE_PLUGIN_ROOT}', pluginRoot)), {}, input);
-    assert.equal(run.code, 0); assert.deepEqual(JSON.parse(run.stdout).result.tools.map(t => t.name), ['syncky_status','syncky_inbox','syncky_send','syncky_ack','syncky_skill']);
+    assert.equal(run.code, 0);
+    assert.deepEqual(JSON.parse(run.stdout).result.tools.map(t => t.name),
+      ['syncky_status', 'syncky_inbox', 'syncky_send', 'syncky_ack', 'syncky_skill']);
   });
 
   it("starts the extracted MCPB using its stdio manifest with only the Node runtime", async () => {
@@ -211,7 +214,8 @@ describe("carried distributions", () => {
     const replies = run.stdout.trim().split("\n").map((line) => JSON.parse(line));
     assert.deepEqual(replies.map((reply) => [reply.jsonrpc, reply.id]), [["2.0", 1], ["2.0", 2]]);
     assert.equal(replies[0].result.serverInfo.version, json(join(AGENT, "package.json")).version);
-    assert.deepEqual(replies[1].result.tools.map((tool) => tool.name).sort(), ["syncky_status", "syncky_inbox", "syncky_send", "syncky_ack", "syncky_skill"].sort());
+    assert.deepEqual(replies[1].result.tools.map((tool) => tool.name).sort(),
+      ["syncky_status", "syncky_inbox", "syncky_send", "syncky_ack", "syncky_skill"].sort());
     assert.ok(!existsSync(join(root, "mcpb home")), "MCP initialization created local state");
   });
 

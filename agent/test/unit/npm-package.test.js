@@ -190,7 +190,8 @@ describe("public npm package", () => {
       const replies = run.stdout.trim().split("\n").map((line) => JSON.parse(line));
       assert.deepEqual(replies.map((reply) => [reply.jsonrpc, reply.id]), [["2.0", 1], ["2.0", 2], ["2.0", 3], ["2.0", 4]]);
       assert.equal(replies[0].result.serverInfo.version, packed.version);
-      assert.deepEqual(replies[1].result.tools.map((tool) => tool.name).sort(), ["syncky_status", "syncky_inbox", "syncky_send", "syncky_ack", "syncky_skill"].sort());
+      assert.deepEqual(replies[1].result.tools.map((tool) => tool.name).sort(),
+        ["syncky_status", "syncky_inbox", "syncky_send", "syncky_ack", "syncky_skill"].sort());
       assert.equal(replies[2].result.isError, false);
       assert.equal(replies[2].result.content[0].type, "text");
       assert.deepEqual(replies[3].result.structuredContent.records[0].inner, archive);

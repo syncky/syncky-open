@@ -1,3 +1,4 @@
+import { startLegacyPairing } from '../support/legacy-pairing.js';
 import { pairingId, requestedScope, scopedRequest, resolvedReply } from "../support/pairing-scope.js";
 import { waitFor } from "../support/helpers.js";
 import assert from "node:assert/strict";
@@ -100,9 +101,17 @@ test('subscription and hints wake the single cursor owner after ACK, including h
     await steps.next();
     assert.deepEqual(calls, ['ack:5', 'get:5', 'ack:6', 'get:6', 'get:6']);
     assert.equal(readHomeState(home).transport.acked_seq, 6);
+    const hintedAt = clock.now();
     sockets[0].message('changed');
-    await steps.next();
+    let paused = await steps.next();
+    assert.equal(calls.length, 5, 'a second hint within the gap waits');
+    for (let i = 0; i < 10 && calls.length === 5; i++) {
+      clock.advance(paused.ms);
+      paused.resume();
+      paused = await steps.next();
+    }
     assert.deepEqual(calls, ['ack:5', 'get:5', 'ack:6', 'get:6', 'get:6', 'get:6']);
+    assert.ok(clock.now() - hintedAt >= 3000 && clock.now() - hintedAt <= 4000);
   } finally {
     acked.resolve();
     firstPage.resolve({ messages: [] });
@@ -146,6 +155,322 @@ for (const retryAfterS of [4, undefined]) test(`a refused early poll respects ${
     edge.resume();
     await steps.next();
     assert.deepEqual(polls, [at, at + retryMs]);
+  } finally { await loop.stop(); }
+});
+
+test('Pro catches up before the next scheduled poll after three failed startup connections', async t => {
+  const fixture = setup(t), row = await delivery(fixture.transport, 1), polls = [];
+  const relay = {
+    async getMessages() {
+      polls.push(clock.now());
+      return { messages: [row], next_after: 1 };
+    },
+    async ack() {},
+  };
+  const { home, clock, steps, sockets, poller } = receiverFixture(t, relay, fixture, { alwaysOn: true });
+  const start = clock.now();
+  updateHomeState(home, s => { s.transport.last_poll_at = start; });
+  const loop = poller.start();
+  try {
+    await steps.next();
+    for (const [index, retry] of [500, 1000, 2000].entries()) {
+      sockets[index].error();
+      const paused = await steps.next();
+      clock.advance(retry - 1);
+      assert.equal(sockets.length, index + 1);
+      clock.advance(1);
+      paused.resume();
+      await steps.next();
+    }
+    assert.deepEqual(polls, []);
+    assert.equal(sockets.length, 4);
+    const recovered = sockets[3];
+    recovered.open();
+    assert.deepEqual(recovered.sent, ['ping']);
+    recovered.message('pong');
+    await steps.next();
+    assert.deepEqual(polls, [start + 3500]);
+    assert.equal(readHomeState(home).transport.acked_seq, 1);
+  } finally { await loop.stop(); }
+  assert.equal(clock.pending.size, 0);
+});
+
+test('Pro catches up at Retry-After when a second reconnect has no opening allowance or new hint', async t => {
+  const fixture = setup(t), row = await delivery(fixture.transport, 1), polls = [];
+  const relay = {
+    async getMessages() {
+      polls.push(clock.now());
+      if (polls.length === 3) throw { status: 429, retryAfterS: 4 };
+      return polls.length === 4 ? { messages: [row], next_after: 1 } : { messages: [] };
+    },
+    async ack() {},
+  };
+  const { home, clock, steps, sockets, poller } = receiverFixture(t, relay, fixture, { alwaysOn: true });
+  const start = clock.now();
+  updateHomeState(home, s => { s.transport.last_poll_at = start; });
+  const loop = poller.start();
+  try {
+    await steps.next();
+    sockets[0].open();
+    sockets[0].message('pong');
+    await steps.next();
+    for (let index = 0; index < 2; index++) {
+      sockets[index].peerClose(1006);
+      const paused = await steps.next();
+      clock.advance(500);
+      paused.resume();
+      await steps.next();
+      sockets[index + 1].open();
+      sockets[index + 1].message('pong');
+      if (index === 0) await steps.next();
+    }
+    const blocked = await steps.next();
+    assert.deepEqual(polls, [start, start + 500, start + 1000]);
+    clock.advance(3999);
+    blocked.resume();
+    const edge = await steps.next();
+    assert.equal(polls.length, 3);
+    assert.equal(edge.ms, 1);
+    clock.advance(1);
+    edge.resume();
+    await steps.next();
+    assert.deepEqual(polls, [start, start + 500, start + 1000, start + 5000]);
+    assert.equal(readHomeState(home).transport.acked_seq, 1);
+  } finally { await loop.stop(); }
+});
+
+test('a fresh Pro hint delivers after a transient fetch failure without waiting for the next poll', async t => {
+  const fixture = setup(t), row = await delivery(fixture.transport, 1), polls = [];
+  const relay = {
+    async getMessages() {
+      polls.push(clock.now());
+      if (polls.length === 1) throw { status: 503 };
+      return { messages: [row], next_after: 1 };
+    },
+    async ack() {},
+  };
+  const { home, clock, steps, sockets, poller } = receiverFixture(t, relay, fixture, { alwaysOn: true });
+  const at = clock.now();
+  updateHomeState(home, s => { s.transport.last_poll_at = at; });
+  const loop = poller.start();
+  try {
+    await steps.next();
+    const link = sockets[0];
+    link.open();
+    link.message('pong');
+    await steps.next();
+    assert.deepEqual(polls, [at]);
+
+    link.message('changed');
+    const blocked = await steps.next();
+    clock.advance(999);
+    blocked.resume();
+    const edge = await steps.next();
+    assert.deepEqual(polls, [at]);
+    clock.advance(1);
+    edge.resume();
+    await steps.next();
+    assert.deepEqual(polls, [at, at + 1000]);
+    assert.equal(link.closes, 0);
+    assert.equal(readHomeState(home).transport.acked_seq, 1);
+  } finally { await loop.stop(); }
+});
+
+test('Pro catch-up resumes a rate-limited second page at Retry-After without another hint', async t => {
+  const fixture = setup(t), rows = await Promise.all([1, 2].map(seq => delivery(fixture.transport, seq)));
+  const calls = [];
+  let refused = false;
+  const relay = {
+    async getMessages({ after }) {
+      calls.push(['get', after, clock.now()]);
+      if (after === 0) return { messages: [rows[0]], next_after: 1, has_more: true };
+      if (!refused) { refused = true; throw { status: 429, retryAfterS: 18 }; }
+      return { messages: [rows[1]], next_after: 2 };
+    },
+    async ack(seq) { calls.push(['ack', seq]); },
+  };
+  const { home, clock, steps, sockets, poller } = receiverFixture(t, relay, fixture, { alwaysOn: true });
+  const at = clock.now();
+  updateHomeState(home, s => { s.transport.last_poll_at = at; });
+  const loop = poller.start();
+  try {
+    await steps.next();
+    sockets[0].open();
+    sockets[0].message('pong');
+    const blocked = await steps.next();
+    const firstPage = [['get', 0, at], ['ack', 1], ['get', 1, at]];
+    assert.deepEqual(calls, firstPage);
+
+    clock.advance(17_999);
+    blocked.resume();
+    const edge = await steps.next();
+    assert.deepEqual(calls, firstPage);
+    clock.advance(1);
+    edge.resume();
+    await steps.next();
+    assert.deepEqual(calls, [...firstPage, ['get', 1, at + 18_000], ['ack', 2]]);
+    assert.equal(readHomeState(home).transport.acked_seq, 2);
+  } finally { await loop.stop(); }
+});
+
+for (const allowed of [true, false]) test(allowed
+  ? 'after the owner turns the renewable connection back on, the next poll that reports it reconnects at once, one try per poll'
+  : 'without the poll report a refused renewable connection waits for its ten-minute recheck', async t => {
+  const polls = [];
+  const relay = { async getMessages() {
+    polls.push(clock.now());
+    return polls.length > 1 && allowed ? { messages: [], renewable_connection: true } : { messages: [] };
+  } };
+  const { home, clock, steps, sockets, poller } = receiverFixture(t, relay, setup(t), { alwaysOn: true, intervalS: 300 });
+  const start = clock.now();
+  updateHomeState(home, s => { s.transport.last_poll_at = start; });
+  async function untilPoll(count) {
+    let paused = await steps.next();
+    while (polls.length < count) {
+      clock.advance(paused.ms); paused.resume(); paused = await steps.next();
+    }
+    return paused;
+  }
+  const loop = poller.start();
+  try {
+    await steps.next();
+    sockets[0].open();
+    sockets[0].message('pong');
+    await steps.next();
+    assert.deepEqual(polls, [start]);
+    sockets[0].peerClose(4403, 'polling');
+    let paused = await untilPoll(2);
+    assert.equal(polls[1], start + 300_000);
+    if (!allowed) {
+      assert.equal(sockets.length, 1, 'a phone that keeps the connection off must not get a new always-on socket each poll');
+      clock.advance(paused.ms); paused.resume();
+      paused = await untilPoll(3);
+      assert.equal(polls[2], start + 600_000);
+      assert.equal(sockets.length, 2);
+      return;
+    }
+    assert.equal(sockets.length, 2, 'the agent must reconnect at the poll that reports the grant, not after 10–60 min');
+    sockets[1].open();
+    assert.deepEqual(sockets[1].sent, ['ping']);
+    sockets[1].peerClose(4403, 'polling');
+    clock.advance(paused.ms); paused.resume();
+    paused = await steps.next();
+    assert.equal(sockets.length, 2, 'a refused retry waits for the next poll');
+    clock.advance(paused.ms); paused.resume();
+    await untilPoll(3);
+    assert.equal(sockets.length, 3);
+  } finally { await loop.stop(); }
+});
+
+test('a phone that joins while the renewable connection waits for a late relay refusal gets the pass-through connection at once', async t => {
+  const relay = { async getMessages() { return { messages: [] }; }, async ack() {} };
+  const homeFixture = setup(t), kinds = [];
+  const clock = socketClock(now().getTime()), steps = stepSleep(), { sockets, connect } = fakeSockets();
+  const poller = createThinPoller({ home: homeFixture.home, transport: homeFixture.transport, self, relay,
+    now: () => new Date(clock.now()), intervalS: 1800, sleep: steps.sleep, timers: clock.timers, alwaysOn: true,
+    pairingSocket: options => {
+      kinds.push(options.alwaysOn ? 'renewable' : 'bounded');
+      return createRelaySocket({ ...options, connect, now: clock.now, timers: clock.timers, random: () => 0.5 });
+    },
+  });
+  updateHomeState(homeFixture.home, s => { s.transport.last_poll_at = clock.now(); });
+  const loop = poller.start();
+  try {
+    let paused = await steps.next();
+    assert.deepEqual(kinds, ['renewable']);
+    sockets[0].open();
+    const waited = clock.now() + 10_000;
+    while (clock.now() < waited) {
+      clock.advance(Math.min(paused.ms, waited - clock.now()));
+      paused.resume();
+      paused = await steps.next();
+    }
+    assert.deepEqual(kinds, ['renewable'], 'without a pairing window the receiver keeps waiting for the renewable answer');
+
+    const joinedAt = clock.now();
+    await poller.startFastPoll(keys.dev1.member_id, joinedAt + 900_000);
+    clock.advance(paused.ms);
+    paused.resume();
+    await steps.next();
+    assert.deepEqual(kinds, ['renewable', 'bounded'], 'the new phone must not wait for the 15-second handshake timeout');
+    assert.ok(clock.now() - joinedAt <= 1000);
+    assert.equal(sockets[0].closes, 1);
+    const live = sockets[1];
+    live.open();
+    live.message('first_sync');
+    live.message('pass_offer');
+    assert.ok(live.sent.includes('pass_ready'));
+  } finally { await loop.stop(); }
+});
+
+test('a phone in its first sync moves a healthy renewable connection to the bounded pass-through one and keeps it there', async t => {
+  const relay = { async getMessages() { return { messages: [], renewable_connection: true }; }, async ack() {} };
+  const homeFixture = setup(t), kinds = [];
+  const clock = socketClock(now().getTime()), steps = stepSleep(), { sockets, connect } = fakeSockets();
+  const poller = createThinPoller({ home: homeFixture.home, transport: homeFixture.transport, self, relay,
+    now: () => new Date(clock.now()), intervalS: 1800, sleep: steps.sleep, timers: clock.timers, alwaysOn: true,
+    pairingSocket: options => {
+      kinds.push(options.alwaysOn ? 'renewable' : 'bounded');
+      return createRelaySocket({ ...options, connect, now: clock.now, timers: clock.timers, random: () => 0.5 });
+    },
+  });
+  updateHomeState(homeFixture.home, s => { s.transport.last_poll_at = clock.now(); });
+  const loop = poller.start();
+  try {
+    let paused = await steps.next();
+    sockets[0].open();
+    sockets[0].message('pong');
+    paused = await steps.next();
+    assert.deepEqual(kinds, ['renewable']);
+
+    await poller.startFastPoll(keys.dev1.member_id, clock.now() + 900_000);
+    clock.advance(paused.ms);
+    paused.resume();
+    paused = await steps.next();
+    assert.deepEqual(kinds, ['renewable', 'bounded'], 'pass-through is offered only on a bounded connection');
+    assert.equal(sockets[0].closes, 1);
+    const live = sockets[1];
+    live.open();
+    live.message('pong');
+    live.message('first_sync');
+    live.message('pass_offer');
+    assert.ok(live.sent.includes('pass_ready'));
+
+    const until = clock.now() + 120_000;
+    while (clock.now() < until) {
+      clock.advance(Math.min(paused.ms, until - clock.now()));
+      paused.resume();
+      paused = await steps.next();
+    }
+    assert.deepEqual(kinds, ['renewable', 'bounded'], 'a poll that allows the renewable connection must not end the first sync\'s pass-through');
+  } finally { await loop.stop(); }
+});
+
+test('a burst of queue hints polls at most once every three seconds', async t => {
+  const polls = [];
+  const relay = { async getMessages() { polls.push(clock.now()); return { messages: [] }; }, async ack() {} };
+  const { home, clock, steps, sockets, poller } = receiverFixture(t, relay, setup(t), { alwaysOn: true });
+  updateHomeState(home, s => { s.transport.last_poll_at = clock.now(); });
+  const loop = poller.start();
+  try {
+    await steps.next();
+    const link = sockets[0];
+    link.open();
+    link.message('pong');
+    let paused = await steps.next();
+    const settled = polls.length;
+
+    const start = clock.now(), until = start + 9000;
+    while (clock.now() < until) {
+      link.message('changed');
+      clock.advance(Math.min(paused.ms, 250, until - clock.now()));
+      paused.resume();
+      paused = await steps.next();
+    }
+    const hinted = polls.slice(settled);
+    assert.ok(hinted[0] - start <= 250, 'the first hint of a burst polls at once');
+    assert.ok(hinted.length >= 3 && hinted.length <= 4, `polls ${hinted.map(at => at - start)}`);
+    for (let i = 1; i < hinted.length; i++) assert.ok(hinted[i] - hinted[i - 1] >= 3000);
   } finally { await loop.stop(); }
 });
 
@@ -557,6 +882,90 @@ test('a retry skipped on a transient state read resumes at the next refresh with
     assert.deepEqual(polls, [at]);
   } finally { await loop.stop(); }
   assert.ok(sockets.every(link => link.closes === 1));
+  assert.equal(clock.pending.size, 0);
+});
+
+test('a bounded receiver recovers a dropped first-sync connection while join polling is still active', async t => {
+  const fixture = setup(t), row = await delivery(fixture.transport, 1);
+  let queued = false;
+  const relay = {
+    async getMessages() { return queued ? { messages: [row], next_after: 1 } : { messages: [] }; },
+    async ack() {},
+  };
+  const { home, clock, steps, sockets, poller } = receiverFixture(t, relay, fixture);
+  const start = clock.now();
+  updateHomeState(home, s => { s.transport.last_poll_at = start; });
+  await poller.startFastPoll(keys.dev1.member_id, start + 62_000);
+  const loop = poller.start();
+  try {
+    await steps.next();
+    sockets[0].open();
+    sockets[0].message('first_sync');
+    await steps.next();
+    sockets[0].peerClose(1006);
+    const paused = await steps.next();
+    clock.advance(500);
+    paused.resume();
+    await steps.next();
+    assert.equal(sockets.length, 2);
+    const recovered = sockets[1];
+    recovered.open();
+    recovered.message('first_sync');
+    await steps.next();
+
+    clock.advance(2000);
+    queued = true;
+    recovered.message('changed');
+    await steps.next();
+    assert.equal(recovered.closes, 0);
+    assert.equal(readHomeState(home).transport.acked_seq, 1);
+  } finally { await loop.stop(); }
+  assert.equal(clock.pending.size, 0);
+});
+
+test('a bounded receiver reconnects after join grace while the phone is still in first sync', async t => {
+  const fixture = setup(t), row = await delivery(fixture.transport, 1);
+  let queued = false;
+  const relay = {
+    async getMessages() { return queued ? { messages: [row], next_after: 1 } : { messages: [] }; },
+    async ack() {},
+  };
+  const { home, clock, steps, sockets, poller } = receiverFixture(t, relay, fixture);
+  const grace = clock.now() + 900_000;
+  await poller.startFastPoll(keys.dev1.member_id, grace);
+  updateHomeState(home, s => { s.transport.last_poll_at = clock.now(); });
+  const loop = poller.start();
+  try {
+    await steps.next();
+    const link = sockets[0];
+    link.open();
+    link.message('first_sync');
+    link.send = () => link.message('pong');
+    await steps.next();
+
+    clock.advance(grace - clock.now() + 60_000);
+    assert.equal(link.closes, 0);
+    link.peerClose(1006);
+    const paused = await steps.next();
+    clock.advance(500);
+    paused.resume();
+    await steps.next();
+    assert.equal(sockets.length, 2);
+
+    queued = true;
+    sockets[1].open();
+    sockets[1].message('first_sync');
+    assert.deepEqual(sockets[1].sent, ['ping']);
+    await steps.next();
+    assert.equal(readHomeState(home).transport.acked_seq, 1);
+
+    sockets[1].peerClose(4403, 'first_sync_done');
+    const polling = await steps.next();
+    clock.advance(60_000);
+    polling.resume();
+    await steps.next();
+    assert.equal(sockets.length, 2);
+  } finally { await loop.stop(); }
   assert.equal(clock.pending.size, 0);
 });
 
@@ -1562,7 +1971,7 @@ test('scoped one-shot receive holds before proof and learns scope only from an e
     ack: async seq => { acked = seq; },
   };
   const service = () => createPairingService({ home, relay, publicKey: identity.public_key, agentName: 'Lab', now: clock });
-  await service().startPairing({ v2: true, read: ['steps'], write: ['body_mass'] });
+  await startLegacyPairing(home, { runtime: { relay, config: { name: 'Lab' } }, now: clock, read: ['steps'], write: ['body_mass'] });
   const credentials = readPairingFile(home), request = credentials.requested_scope;
   rows = [{ seq: 1, kind: 'system', event: 'member_joined', body: member },
     await delivery(transport, 2, { ...resolvedReply(), request_ref: request.request_ref })];

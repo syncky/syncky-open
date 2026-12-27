@@ -11,11 +11,13 @@
         "kind": { "type": "string", "const": "system" },
         "diagnostics": false,
         "access": false,
+        "feature": false,
+        "wake": false,
         "seq": { "$ref": "#/$defs/seq" },
         "msg_id": { "$ref": "#/$defs/uuidv7" },
         "from": { "type": "string", "const": "relay" },
         "created_at": { "$ref": "#/$defs/timestamp" },
-        "event": { "type": "string", "enum": ["member_joined", "member_revoked", "message_expired", "hub_suspended", "hub_resumed", "hub_deleting"] },
+        "event": { "type": "string", "enum": ["member_joined", "member_revoked", "message_expired", "hub_suspended", "hub_resumed", "hub_deleting", "home_invited"] },
         "body": { "type": "object" }
       },
       "oneOf": [
@@ -59,6 +61,13 @@
           "properties": {
             "event": { "type": "string", "const": "hub_deleting" },
             "body": { "$ref": "#/$defs/hub_deleting_body" }
+          }
+        },
+        {
+          "type": "object",
+          "properties": {
+            "event": { "type": "string", "const": "home_invited" },
+            "body": { "$ref": "#/$defs/home_invited_body" }
           }
         }
       ]
@@ -112,6 +121,14 @@
       "required": ["at"],
       "properties": {
         "at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+    "home_invited_body": {
+      "type": "object",
+      "required": ["agent_id", "invite_id"],
+      "properties": {
+        "agent_id": { "type": "string", "pattern": "^m_agent_[1-9][0-9]{0,5}$" },
+        "invite_id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" }
       }
     },
     "uuidv7": {

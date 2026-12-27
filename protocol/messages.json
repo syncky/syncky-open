@@ -31,6 +31,28 @@
       "kind": "control",
       "max_envelope_bytes": 4096
     },
+    "agent_update": {
+      "kind": "control",
+      "max_envelope_bytes": 4096
+    },
+    "agent_update_reply": {
+      "kind": "control",
+      "max_envelope_bytes": 4096
+    },
+    "calendar_busy": {
+      "kind": "data",
+      "max_envelope_bytes": 262144,
+      "target_inner_bytes": 180000
+    },
+    "calendar_events": {
+      "kind": "data",
+      "max_envelope_bytes": 262144,
+      "target_inner_bytes": 180000
+    },
+    "clipboard": {
+      "kind": "control",
+      "max_envelope_bytes": 4096
+    },
     "commands": {
       "kind": "data",
       "max_envelope_bytes": 262144
@@ -64,6 +86,14 @@
       },
       "max_envelope_bytes": 4096
     },
+    "home_result": {
+      "kind": "data",
+      "max_envelope_bytes": 262144
+    },
+    "location": {
+      "kind": "control",
+      "max_envelope_bytes": 4096
+    },
     "pair_pick": {
       "kind": "control",
       "max_envelope_bytes": 4096
@@ -75,6 +105,15 @@
     "paused": {
       "kind": "control",
       "max_envelope_bytes": 4096
+    },
+    "question_answer": {
+      "kind": "control",
+      "max_envelope_bytes": 4096
+    },
+    "reminders": {
+      "kind": "data",
+      "max_envelope_bytes": 262144,
+      "target_inner_bytes": 180000
     },
     "request_status": {
       "kind": "control",
@@ -120,8 +159,10 @@
   "limits": {
     "max_envelope_bytes": 262144,
     "max_control_envelope_bytes": 4096,
+    "extended_max_control_envelope_bytes": 16384,
     "max_access_envelope_bytes": 131072,
     "max_recipients": 7,
+    "extended_max_recipients": 31,
     "max_member_id_length": 64,
     "max_markers": 1,
     "cek_bytes": 32,

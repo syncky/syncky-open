@@ -14,8 +14,16 @@ export function relayOrigin(value) {
   return url.origin;
 }
 
-export async function buildDemo({ relay = "https://relay.syncky.app", out = join(HERE, "dist") } = {}) {
+export function homeOpensAt(value) {
+  if (value === undefined) return null;
+  const at = Date.parse(value);
+  if (!Number.isFinite(at)) throw new Error("--home-opens must be a date and time, for example 2030-01-01T00:00:00Z");
+  return at;
+}
+
+export async function buildDemo({ relay = "https://relay.syncky.app", homeOpens, out = join(HERE, "dist") } = {}) {
   const origin = relayOrigin(relay);
+  const opensAt = homeOpensAt(homeOpens);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   await build({
@@ -28,16 +36,17 @@ export async function buildDemo({ relay = "https://relay.syncky.app", out = join
     minify: true,
     legalComments: "eof",
     logLevel: "warning",
-    define: { __SYNCKY_RELAY__: JSON.stringify(origin) },
+    define: { __SYNCKY_RELAY__: JSON.stringify(origin), __SYNCKY_HOME_OPENS__: JSON.stringify(opensAt) },
   });
   for (const file of STATIC_FILES) copyFileSync(join(HERE, file), join(out, file));
   return { out, files: ["demo.js", ...STATIC_FILES], relay: origin, size: readFileSync(join(out, "demo.js")).length };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const { values } = parseArgs({ options: { relay: { type: "string" }, out: { type: "string" } }, strict: true });
+  const { values } = parseArgs({ options: { relay: { type: "string" }, "home-opens": { type: "string" }, out: { type: "string" } }, strict: true });
   try {
-    const result = await buildDemo(values);
+    const { "home-opens": homeOpens, ...options } = values;
+    const result = await buildDemo({ ...options, homeOpens });
     console.log(`browser demo: ${result.files.join(", ")} in ${result.out} (relay ${result.relay}, demo.js ${result.size} bytes)`);
   } catch (err) {
     console.error(err.message);

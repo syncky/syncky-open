@@ -2,7 +2,7 @@ import { isB64u, utf8, utf8Decode } from "./encoding.js";
 import { isHubId, isPairingId, isPairingToken } from "./ids.js";
 import { isUrlScheme, pairingSite, schemeSite } from "./url-scheme.js";
 import { validateAccessScope } from './access-scope.js';
-import { MAX_CONTROL_ENVELOPE_BYTES } from './thin-transport.js';
+import { LEGACY_CONTROL_ENVELOPE_BYTES } from './thin-transport.js';
 import { parseShortPairUri } from "./pair-link.js";
 
 export const PAIR_URI_ERROR_CODES = Object.freeze(["invalid_uri", "unsupported_version", "insecure_relay"]);
@@ -145,7 +145,7 @@ function parseLongPairUri(uri, { allowInsecureRelay = false } = {}) {
       try { scope[side] = JSON.parse(params.get(side)); } catch { return invalid(side); }
       if (!Array.isArray(scope[side]) || scope[side].some((v, i, a) => typeof v !== 'string' || (i > 0 && a[i - 1] >= v))) return invalid(side);
     }
-    const result = validateAccessScope(scope, { maxBytes: MAX_CONTROL_ENVELOPE_BYTES });
+    const result = validateAccessScope(scope, { maxBytes: LEGACY_CONTROL_ENVELOPE_BYTES });
     if (!result.ok) return invalid(result.param);
     requestedScope = result.value;
   }
@@ -221,7 +221,7 @@ export function buildPairUri({ relayBase, hubId, pairingToken, pairingId, agentP
   if (scopeOnRelay) uri += "&a=1";
   if (insecure) uri += "&s=http";
   if (requestedScope !== undefined) {
-    const result = validateAccessScope(requestedScope, { normalize: true, maxBytes: MAX_CONTROL_ENVELOPE_BYTES });
+    const result = validateAccessScope(requestedScope, { normalize: true, maxBytes: LEGACY_CONTROL_ENVELOPE_BYTES });
     if (!result.ok) throw new TypeError(`invalid pairing scope (${result.param})`);
     for (const key of SCOPE_KEYS) uri += `&${key}=${percentEncode(key === 'request_ref' ? result.value[key] : JSON.stringify(result.value[key]))}`;
   }

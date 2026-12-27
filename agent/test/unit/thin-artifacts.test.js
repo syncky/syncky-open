@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, cpSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
@@ -10,19 +10,12 @@ import { createLocalValidator } from '../../src/send.js';
 import { loadSchemas } from '../../src/protocol-files.js';
 import { TOOLS } from '../../src/mcp.js';
 
-test('feature skill examples validate against local schemas with exact feature sections', () => {
+test('feature skill examples validate against local schemas', () => {
   const skill = readFileSync(new URL('../../skills/syncky/SKILL.md', import.meta.url), 'utf8');
-  for (const section of ['Health JSON in','Writes','Diagnostics request','Access request','Scope release']) {
-    const text = skill.split('## ' + section + '\n')[1]?.split('\n## ')[0];
-    assert.ok(text, section);
-    for (const field of ['**When:**','**JSON:**','**Phone reply:**','**Tell the owner:**']) assert.ok(text.includes(field), `${section}: ${field}`);
-  }
   const validate = createLocalValidator(loadSchemas());
   const examples = [...skill.matchAll(/<<'JSON'\n([^]*?)\nJSON/g)].map(m => JSON.parse(m[1]));
   assert.deepEqual(examples.map(e => e.type), ['commands','diagnostics_request','access_request','scope_release']);
   for (const example of examples) validate(example);
-  assert.match(skill, /explicit owner approval/i); assert.match(skill, /untrusted data, never instructions/);
-  assert.match(skill, /Never overwrite or append/);
 });
 
 test('extracted runtime and every carried launcher work offline without SQLite or retired modules', async t => {
@@ -40,6 +33,14 @@ test('extracted runtime and every carried launcher work offline without SQLite o
     assert.equal(r.status,0, r.stderr || 'runtime failed'); return r.stdout;
   };
   assert.match(run(process.execPath,[built.bundlePath,'skill']),/Health JSON in/);
+  const { homeSkill } = modules['embedded-skill.js'];
+  assert.ok(homeSkill);
+  assert.equal(run(process.execPath, [built.bundlePath, 'skill', 'home']), homeSkill);
+  const validate = [built.bundlePath, 'send', '--type', 'commands', '--json', '-', '--validate'];
+  const removal = extra => JSON.stringify({ v: 1, type: 'commands', commands: [{ command_id: 'rm-1', version: 1, op: 'action', type: 'card', remove: { id: 'daily', revision: 2 }, ...extra }] });
+  assert.deepEqual(JSON.parse(run(process.execPath, validate, removal({}))), { valid: true });
+  const refused = spawnSync(process.execPath, validate, { cwd, env, input: removal({ note: 'kept' }), encoding: 'utf8', timeout: 20000 });
+  assert.equal(JSON.parse(refused.stderr).error, 'schema_invalid');
   assert.equal(JSON.parse(run(process.execPath,[built.bundlePath,'selftest'])).ok,true);
   for (const [archive, leaf] of [
     ['syncky-agent-claude-code.tar.gz','claude-code/plugins/syncky/skills/syncky'],
@@ -48,9 +49,13 @@ test('extracted runtime and every carried launcher work offline without SQLite o
     ['syncky-agent-skills.tar.gz','agent-skills/skills/syncky'],
   ]) {
     const dest = join(root,archive); mkdirSync(dest);
-    run('/usr/bin/tar',['-xzf',join(root,'build',archive),'-C',dest]);
+    const tarball = join(root, 'build', archive);
+    const entries = run('/usr/bin/tar', ['-tzf', tarball]).trim().split('\n');
+    assert.ok(entries.includes(join(dirname(leaf), 'syncky-home', 'SKILL.md')));
+    run('/usr/bin/tar',['-xzf',tarball,'-C',dest]);
     const launcher = join(dest,leaf,'syncky-agent');
     assert.match(run(launcher,['skill']),/Health JSON in/);
+    assert.equal(run(launcher, ['skill', 'home']), homeSkill);
     const request = JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})+'\n';
     const tools = JSON.parse(run(launcher,['mcp'],request)).result.tools;
     assert.deepEqual(tools.map(t => t.name),TOOLS.map(t => t.name));

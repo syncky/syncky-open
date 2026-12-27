@@ -18,7 +18,6 @@ import { retryHomeLock } from './thin-lock.js';
 import { accessRequestFits, isStoredRequestedScope, validateAccessScope } from './access-scope.js';
 import { cancelPairingAccess, maintainPairingAccess, PAIRING_REPLY_MS, v1AccessMember, validV1Scope } from './pairing-access.js';
 import { cleanupHermesQrCopies, cleanupPairingQr, createHostQrImage, createPairingQrFiles, pairingQr, qrPng as encodeQrPng } from './pair-qr.js';
-import { sealPairingScope } from './pairing-scope-blob.js';
 import { errorHint, PAIRING_SIZE_HINT } from './error-guidance.js';
 
 export const PAIRING_FILE = 'pairing.json';
@@ -116,53 +115,37 @@ export function createPairingService({ home, relay, publicKey, agentName, urlSch
     }, options);
   }
   return {
-    async startPairing({ v1 = false, v2 = false, read, write, qrPng, qrSvg, defaultPng, hermesRoot } = {}) {
-      if (v1 && v2) throw new LocalStateError('invalid_input', 'choose one pairing version');
-      const isPublic = !v1 && !v2;
+    async startPairing({ read, write, qrPng, qrSvg, defaultPng, hermesRoot } = {}) {
       const { identity, latestId, pendingId } = await retryHomeLock(() => {
         const state = readHomeState(home, options);
         return { identity: state.identity, latestId: Object.keys(state.pairings).at(-1),
-          pendingId: isPublic ? pendingPairingId() : undefined };
+          pendingId: pendingPairingId() };
       });
       if (urlScheme != null) validateUrlScheme(urlScheme, relay.baseUrl);
       if (!isPairUriName(agentName)) throw new LocalStateError('invalid_config', 'agent name cannot fit pairing URI');
       if (publicKey !== identity.public_key) throw new LocalStateError('key_mismatch', 'home identity and pairing key disagree');
-      const pairSecret = v2 ? b64uEncode(randomBytes(PAIR_SECRET_BYTES)) : undefined;
       let requestedScope;
       if (read !== undefined || write !== undefined) {
         const scope = { request_ref: Buffer.from(randomBytes(16)).toString('hex'), read: read ?? [], write: write ?? [] };
         const result = validateAccessScope(scope, { normalize: true });
         if (!result.ok) throw new LocalStateError('invalid_input', result.detail === 'too_large' ? PAIRING_SIZE_HINT : `invalid requested scope: ${result.detail}`, { detail: result.detail, ...(result.detail === 'not_writable' && { types: result.types }) });
         requestedScope = result.value;
-        if (!v2 && !accessRequestFits(requestedScope, { v: 1, type: 'access_request', ...requestedScope,
+        if (!accessRequestFits(requestedScope, { v: 1, type: 'access_request', ...requestedScope,
           created_at: '9999-12-30T23:59:59.999Z', expires_at: '9999-12-31T23:59:59.999Z' })) {
           throw new LocalStateError('invalid_input', PAIRING_SIZE_HINT, { detail: 'too_large' });
         }
       }
-      let blob;
-      if (requestedScope && v2) {
-        try { blob = await sealPairingScope(requestedScope, { pairSecret, hubId: identity.hub_id, agentPublicKey: identity.public_key }); }
-        catch (error) {
-          if (error.detail !== 'too_large') throw error;
-          throw new LocalStateError('invalid_input', PAIRING_SIZE_HINT, { detail: 'too_large' });
-        }
-      }
-      const result = isPublic ? await relay.createPairing(undefined, { public: true }) : await relay.createPairing(blob);
-      if (isPublic && result?.public_join !== true) throw new LocalStateError('pairing_public_unsupported', errorHint('pairing_public_unsupported'));
-      const hubId = result?.hub_id ?? identity.hub_id;
-      if (!isHubId(hubId) || hubId !== identity.hub_id || !isPairingId(result?.pairing_id)
-        || (!isPublic && !isPairingToken(result.pairing_token)) || !isTimestamp(result.expires_at)) throw new RelayError({ status: 200, code: 'invalid_response', message: 'malformed pairing response' });
-      if (blob && result.pairing_scope_stored !== true) throw new LocalStateError('pairing_scope_relay_unsupported', errorHint('pairing_scope_relay_unsupported'));
+      const result = await relay.createPairing(undefined, { public: true });
+      if (result?.public_join !== true) throw new LocalStateError('pairing_public_unsupported', errorHint('pairing_public_unsupported'));
+      const hubId = result.hub_id ?? identity.hub_id;
+      if (!isHubId(hubId) || hubId !== identity.hub_id || !isPairingId(result.pairing_id)
+        || !isTimestamp(result.expires_at)) throw new RelayError({ status: 200, code: 'invalid_response', message: 'malformed pairing response' });
       const assertSameIdentity = currentIdentity => {
         if (JSON.stringify(currentIdentity) !== JSON.stringify(identity)) throw new LocalStateError('key_mismatch', 'home identity changed during pairing');
       };
-      // Let receiver writes finish during the legacy post-response read before taking the state lock.
-      if (!isPublic) assertSameIdentity((await retryHomeLock(() => readHomeState(home, options))).identity);
-      registerSecret(pairSecret); registerSecret(result.pairing_token);
-      const joinKey = isPublic ? { pairingId: result.pairing_id } : { pairingToken: result.pairing_token };
-      const uri = buildPairUri({ relayBase: relay.baseUrl, hubId, ...joinKey, agentPublicKey: publicKey, agentName,
-        pairSecret, ...(blob !== undefined && { scopeOnRelay: true }), urlScheme: urlScheme == null ? null : validateUrlScheme(urlScheme) });
-      const site = isPublic ? shortLinkSite(relay.baseUrl) : null;
+      const uri = buildPairUri({ relayBase: relay.baseUrl, hubId, pairingId: result.pairing_id, agentPublicKey: publicKey, agentName,
+        urlScheme: urlScheme == null ? null : validateUrlScheme(urlScheme) });
+      const site = shortLinkSite(relay.baseUrl);
       let shortUri;
       if (site && isShortName(agentName) && new URL(uri).hostname === site) {
         const salt = b64uEncode(randomBytes(16));
@@ -172,36 +155,30 @@ export function createPairingService({ home, relay, publicKey, agentName, urlSch
           registerSecret(shortUri);
         }
       }
-      const answer = isPublic ? publicPairCode(hubId, result.pairing_id, publicKey).choices[randomInt(3)] : undefined;
-      const v1Scope = !v2 && requestedScope ? { read: requestedScope.read, write: requestedScope.write } : undefined;
-      const doc = { pairing_id: result.pairing_id, ...(!isPublic && { pairing_token: result.pairing_token }), expires_at: result.expires_at, uri,
-        ...(shortUri && { short_uri: shortUri }), ...(pairSecret && { pair_secret: pairSecret }),
-        ...(v1Scope && { v1_scope: v1Scope }), ...(v2 && requestedScope && { requested_scope: requestedScope }) };
+      const answer = publicPairCode(hubId, result.pairing_id, publicKey).choices[randomInt(3)];
+      const v1Scope = requestedScope ? { read: requestedScope.read, write: requestedScope.write } : undefined;
+      const doc = { pairing_id: result.pairing_id, expires_at: result.expires_at, uri, ...(shortUri && { short_uri: shortUri }),
+        ...(v1Scope && { v1_scope: v1Scope }) };
       const images = await retryHomeLock(() => withHomeLock(home, () => {
         const current = readHomeState(home, options);
         assertSameIdentity(current.identity);
-        if (isPublic) {
-          const currentId = pendingPairingId();
-          if (Object.keys(current.pairings).at(-1) !== latestId || (currentId !== undefined && currentId !== pendingId)
-            || Object.hasOwn(current.pairings, doc.pairing_id) || Date.parse(doc.expires_at) <= now().getTime()) {
-            throw new LocalStateError('pairing_expired', 'pairing expired or was replaced before it could be shown');
-          }
+        const currentId = pendingPairingId();
+        if (Object.keys(current.pairings).at(-1) !== latestId || (currentId !== undefined && currentId !== pendingId)
+          || Object.hasOwn(current.pairings, doc.pairing_id) || Date.parse(doc.expires_at) <= now().getTime()) {
+          throw new LocalStateError('pairing_expired', 'pairing expired or was replaced before it could be shown');
         }
         for (const row of Object.values(current.pairings)) {
           if (row.version !== 3 || !v1AccessMember(current, row)) cancelPairingAccess(row);
           if (row.version === 3 && current.members[row.member_id]?.state !== 'confirmed') delete row.pick_answer;
         }
-        current.pairings[doc.pairing_id] = { pairing_id: doc.pairing_id, status: 'pending', expires_at: doc.expires_at, version: isPublic ? 3 : v1 ? 1 : 2,
-          ...(isPublic && { pick_answer: answer }),
-          ...(v1Scope && { v1_scope: v1Scope }), ...(doc.requested_scope && { requested_scope: requestedScope, access: { state: 'awaiting', deadline_at: doc.expires_at } }) };
+        current.pairings[doc.pairing_id] = { pairing_id: doc.pairing_id, status: 'pending', expires_at: doc.expires_at, version: 3, pick_answer: answer,
+          ...(v1Scope && { v1_scope: v1Scope }) };
         maintainResponseWaits(current, now().getTime());
-        const writePairing = () => atomicPrivateWrite(join(home, PAIRING_FILE), JSON.stringify(doc) + '\n', options);
-        if (!isPublic) writePairing();
         writeHomeState(home, current, options);
-        if (isPublic) writePairing();
+        atomicPrivateWrite(join(home, PAIRING_FILE), JSON.stringify(doc) + '\n', options);
         cleanupPairingQr(home, doc.pairing_id, options);
         cleanupHermesQrCopies(hermesRoot, Object.keys(current.pairings).filter(id => id !== doc.pairing_id), options);
-        return pairingImages(doc, shortUri ?? uri, { qrPng, qrSvg, defaultPng }, isPublic);
+        return pairingImages(doc, shortUri ?? uri, { qrPng, qrSvg, defaultPng }, true);
       }, options));
       return view(doc, images, answer);
     },

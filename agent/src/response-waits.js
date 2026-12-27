@@ -1,13 +1,19 @@
+import { CONFIRM_NUMBERS_NOTICE, confirmNumber } from './confirm-number.js';
 import Ajv from 'ajv/dist/2020.js';
 import { isB64u, isTimestamp } from './encoding.js';
 import { isMemberId, isPairingId, isUuidV7 } from './ids.js';
 import { isRequestRef } from './access-scope.js';
 import { loadJson } from './protocol-files.js';
 import { errorHint, LARGE_ACCESS_EXPIRED_NOTICE, V1_ACCESS_EXPIRED_NOTICE } from './error-guidance.js';
+import { isHomeAction, isHomeLayoutOperation, validCardDiagnostics, validHomeResult } from './home-cards.js';
 
 export const RESPONSE_WAIT_MS = 900000;
-const AWAITING_USER_MS = 86400000 + 600000;
-export const requestWaitExpiry = (original, phone) => Math.min(original, phone) + 600000;
+const PHONE_REPLY_GRACE_MS = 600000;
+const AWAITING_USER_MS = 86400000 + PHONE_REPLY_GRACE_MS;
+const MAX_COMMAND_HOLD_MS = 31 * 86400000;
+export const commandWaitExpiry = (awaitingUserAt, heldUntil) =>
+  heldUntil === undefined ? awaitingUserAt + AWAITING_USER_MS : heldUntil + PHONE_REPLY_GRACE_MS;
+export const requestWaitExpiry = (original, phone) => Math.min(original, phone) + PHONE_REPLY_GRACE_MS;
 const requestKind = { access_request: 'access', diagnostics_request: 'diagnostics' };
 const ACCESS_OUTCOME_RETENTION_MS = 7 * 86400000;
 const keepsAccessOutcome = w => w.kind === 'access' && (w.large_access || w.pairing_id);
@@ -23,7 +29,11 @@ export function validResponseCorrelation(w) {
   if (!object(w) || !['access', 'diagnostics', 'command'].includes(w.kind) || !isMemberId(w.member_id) || !w.member_id.startsWith('m_dev_')
     || !isB64u(w.public_key, { length: 32 }) || !time(w.opened_at) || (w.inbox_after !== undefined && (!Number.isSafeInteger(w.inbox_after) || w.inbox_after < -1))) return false;
   if (w.kind === 'command') return commandId(w.command_id) && version(w.version) && w.expires_at === null
-    && Object.keys(w).every(k => ['kind', 'member_id', 'public_key', 'opened_at', 'expires_at', 'inbox_after', 'command_id', 'version'].includes(k));
+    && (w.action === undefined || isHomeAction(w.action))
+    && (w.status_request === undefined || w.action === 'home' && w.status_request === true)
+    && (w.layout_request === undefined || w.action === 'home' && w.layout_request === true)
+    && Object.keys(w).every(k => ['kind', 'member_id', 'public_key', 'opened_at', 'expires_at', 'inbox_after',
+      'command_id', 'version', 'action', 'layout_request', 'status_request'].includes(k));
   return isRequestRef(w.request_ref) && time(w.expires_at) && (w.kind !== 'access' || (names(w.read) && names(w.write)
     && (w.large_access === undefined || w.large_access === true) && (w.pairing_id === undefined || isPairingId(w.pairing_id))
     && (w.msg_id === undefined || isUuidV7(w.msg_id))))
@@ -39,11 +49,13 @@ export function validResponseWaits(waits) {
       && isRequestRef(w.request_ref) && ((w.member_id === null && w.public_key === null) || (isMemberId(w.member_id) && isB64u(w.public_key, { length: 32 })))
       && w.state !== 'awaiting_user'
       && Object.keys(w).every(k => ['kind', 'pairing_id', 'request_ref', 'member_id', 'public_key', 'state', 'opened_at', 'expires_at'].includes(k));
-    const { awaiting_user_at, original_expires_at, phone_expires_at, state, completed_at, merged_into, outcome, ...correlation } = w;
+    const { awaiting_user_at, original_expires_at, phone_expires_at, state, completed_at, merged_into, outcome, held_until, ...correlation } = w;
     const requestHeld = w.kind !== 'command' && state === 'awaiting_user';
     if (requestHeld
       ? !time(awaiting_user_at) || !time(original_expires_at) || !time(phone_expires_at) || w.expires_at !== requestWaitExpiry(original_expires_at, phone_expires_at)
       : awaiting_user_at !== undefined || original_expires_at !== undefined || phone_expires_at !== undefined) return false;
+    if (held_until !== undefined && (w.kind !== 'command' || state !== 'awaiting_user'
+      || !Number.isSafeInteger(held_until) || w.expires_at !== commandWaitExpiry(undefined, held_until))) return false;
     return (merged_into === undefined || (w.kind === 'access' && isRequestRef(merged_into) && merged_into !== w.request_ref))
       && key === responseWaitKey(w) && validResponseCorrelation({ ...correlation, expires_at: w.kind === 'command' ? null : w.expires_at })
       && validCommandOutcome(w);
@@ -53,9 +65,11 @@ export function validResponseWaits(waits) {
 export function validCommandWaitDeadlines(deadlines) {
   return deadlines === undefined || (object(deadlines) && Object.entries(deadlines).every(([key, w]) => {
     if (!object(w) || w.kind !== 'command' || key !== responseWaitKey(w)) return false;
-    const { awaiting_user_at, completed_at, outcome, ...correlation } = w;
-    return (awaiting_user_at === undefined || time(awaiting_user_at)) && (completed_at === undefined || time(completed_at))
-      && time(w.expires_at) && w.expires_at === (awaiting_user_at === undefined ? w.opened_at + RESPONSE_WAIT_MS : awaiting_user_at + AWAITING_USER_MS)
+    const { awaiting_user_at, completed_at, outcome, held_until, ...correlation } = w;
+    if ((awaiting_user_at !== undefined && !time(awaiting_user_at)) || (completed_at !== undefined && !time(completed_at))
+      || (held_until !== undefined && (awaiting_user_at === undefined || !Number.isSafeInteger(held_until)))
+      || !Number.isSafeInteger(w.expires_at)) return false;
+    return w.expires_at === (awaiting_user_at === undefined ? w.opened_at + RESPONSE_WAIT_MS : commandWaitExpiry(awaiting_user_at, held_until))
       && validResponseCorrelation({ ...correlation, expires_at: null }) && validCommandOutcome(w);
   }));
 }
@@ -64,7 +78,14 @@ export function responseCorrelations(inner, member, at, { largeAccess, pairingId
   const base = { member_id: member.member_id, public_key: member.public_key, opened_at: at };
   if (inner.v !== 1) return [];
   if (inner.type === 'commands' && Array.isArray(inner.commands)) return [...new Map(inner.commands.filter(c => commandId(c?.command_id) && version(c?.version))
-    .map(c => { const w = { ...base, kind: 'command', command_id: c.command_id, version: c.version, expires_at: null }; return [responseWaitKey(w), w]; })).values()];
+    .map(c => {
+      const action = c.op === 'action' && isHomeAction(c.type) ? c.type : undefined;
+      const layoutRequest = action === 'home' && Array.isArray(c.changes) && c.changes.some(change => isHomeLayoutOperation(change?.op));
+      const statusRequest = layoutRequest && c.changes.length === 1 && c.changes[0]?.op === 'status';
+      const wait = { ...base, kind: 'command', command_id: c.command_id, version: c.version, expires_at: null,
+        ...(action && { action }), ...(layoutRequest && { layout_request: true }), ...(statusRequest && { status_request: true }) };
+      return [responseWaitKey(wait), wait];
+    })).values()];
   if (!['access_request', 'diagnostics_request'].includes(inner.type) || !isRequestRef(inner.request_ref) || !isTimestamp(inner.expires_at) || !isTimestamp(inner.created_at)) return [];
   const w = { ...base, kind: inner.type === 'access_request' ? 'access' : 'diagnostics', request_ref: inner.request_ref, expires_at: Date.parse(inner.expires_at),
     ...(inner.type === 'access_request' && { read: inner.read, write: inner.write,
@@ -88,7 +109,12 @@ export function maintainResponseWaits(state, at) {
   for (const [key, w] of Object.entries(state.transport.command_wait_deadlines ?? {})) {
     const m = state.members[w.member_id];
     if (hubGone || !m || m.public_key !== w.public_key || m.state !== 'confirmed' || m.unpair_reason) delete state.transport.command_wait_deadlines[key];
-    else if (w.outcome && !waits[key]) delete w.outcome;
+    else if (w.outcome && !waits[key] && !isHomeAction(w.action)) delete w.outcome;
+  }
+  const checked = state.transport.if_free_waits;
+  if (checked) {
+    for (const key of Object.keys(checked)) if (!waits[key]) delete checked[key];
+    if (!Object.keys(checked).length) delete state.transport.if_free_waits;
   }
   for (const row of Object.values(state.pairings)) {
     if (hubGone || row.access?.state !== 'awaiting' || Date.parse(row.access.deadline_at) <= at) continue;
@@ -112,6 +138,7 @@ export function activateResponseWaits(state, entries, at) {
       if (seen.has(key)) continue;
       seen.add(key);
       let opened_at = sentAt, expires_at = correlation.expires_at ?? sentAt + RESPONSE_WAIT_MS, waitState = 'sent';
+      let held_until;
       if (correlation.kind === 'command') {
         const deadlines = state.transport.command_wait_deadlines ??= {}, prior = state.transport.response_waits?.[key];
         if (!deadlines[key]) {
@@ -132,13 +159,18 @@ export function activateResponseWaits(state, entries, at) {
           if (!prior) activated.push(correlation);
         }
         const deadline = deadlines[key];
+        if (correlation.action && deadline.action === undefined && deadline.opened_at === sentAt && deadline.inbox_after === correlation.inbox_after) {
+          deadline.action = correlation.action;
+          if (prior) prior.action = correlation.action;
+        }
         if (deadline.completed_at !== undefined) continue;
-        ({ opened_at, expires_at } = deadline);
+        ({ opened_at, expires_at, held_until } = deadline);
         if (deadline.awaiting_user_at !== undefined) waitState = 'awaiting_user';
       }
       state.transport.response_waits ??= {};
       if ((expires_at > at || retainsExpiredWait({ ...correlation, expires_at }, at)) && !state.transport.response_waits[key]) {
-        state.transport.response_waits[key] = { ...correlation, state: waitState, opened_at, expires_at };
+        state.transport.response_waits[key] = { ...correlation, state: waitState, opened_at, expires_at, ...(held_until !== undefined && { held_until }) };
+        if (entry.if_free_waits?.[key]) (state.transport.if_free_waits ??= {})[key] = true;
         if (correlation.kind !== 'command') activated.push(correlation);
       }
     }
@@ -162,10 +194,13 @@ function valid(type, inner) {
   return validators[type]?.(inner) ?? false;
 }
 
-function validCommandOutcome({ kind, command_id, version, completed_at, outcome }) {
-  return outcome === undefined || (kind === 'command' && completed_at !== undefined && object(outcome)
-    && outcome.status !== 'awaiting_user' && Object.keys(outcome).every(k => ['status', 'reason', 'detail'].includes(k))
-    && valid('ack', { command_id, version, ...outcome }));
+function validCommandOutcome({ kind, action, command_id, version, completed_at, outcome }) {
+  if (outcome === undefined) return true;
+  if (kind !== 'command' || completed_at === undefined || !object(outcome)
+      || outcome.status === 'awaiting_user' || Object.keys(outcome).some(k => !['status', 'reason', 'detail', 'card'].includes(k))) return false;
+  const { card, ...ack } = outcome;
+  return valid('ack', { command_id, version, ...ack })
+    && (card === undefined || (action === 'card' && validCardDiagnostics(card, ack.status)));
 }
 
 const sameCommand = (a, b) => a.command_id === b.command_id && a.member_id === b.member_id && a.public_key === b.public_key;
@@ -173,23 +208,88 @@ const beforeSend = (w, record) => record && ((record.public_key !== undefined &&
   || (w.inbox_after !== undefined ? (record.cursor ?? record.seq) <= w.inbox_after
     : (record.accepted_at ?? Date.parse(record.received_at)) < w.opened_at));
 
+export function commandResult(transport, member, command, inbox) {
+  const { command_id, version } = command;
+  const key = responseWaitKey({ kind: 'command', command_id, version, member_id: member.member_id, public_key: member.public_key });
+  const deadline = transport.command_wait_deadlines?.[key];
+  const wait = transport.response_waits?.[key] ?? deadline;
+  if (isHomeAction(command.type)) return countedActionResult(wait, member, command, inbox, deadline?.awaiting_user_at !== undefined);
+  if (!wait?.outcome) return;
+  if (wait.outcome.status !== 'applied') {
+    return { state: wait.outcome.detail === 'expired' ? 'expired' : 'refused', outcome: wait.outcome };
+  }
+  if (command.type === 'reminder') return { state: 'applied', outcome: wait.outcome };
+  let afterSeq = wait.inbox_after ?? -1;
+  for (;;) {
+    const page = inbox.readPage({ member: member.member_id, type: 'question_answer', afterSeq, limit: 1000 }, { snapshot: true });
+    for (const record of page.records) {
+      const answer = record.inner;
+      if (beforeSend(wait, record) || answer.command_id !== command_id || answer.version !== version) continue;
+      if (answer.option ? command.options?.[answer.option.index - 1] !== answer.option.label : !command.text_reply) continue;
+      return { state: 'answered', answer, outcome: wait.outcome };
+    }
+    if (!page.has_more || page.next_after_seq <= afterSeq) return;
+    afterSeq = page.next_after_seq;
+  }
+}
+
+function countedActionResult(wait, member, command, inbox, wasAwaiting) {
+  if (wait?.action !== command.type) return;
+  if (!wait.outcome) return wait.state === 'awaiting_user' ? { state: 'waiting' } : undefined;
+  const { outcome } = wait;
+  if (command.type === 'card') {
+    const state = outcome.status !== 'applied' ? 'refused' : outcome.card?.clipped?.length ? 'clipped'
+      : outcome.card?.partial ? 'partial' : 'ok';
+    const { clipped, warnings, partial, slow_down } = outcome.card ?? {};
+    return { state, outcome, ...(clipped && { clipped }), ...(warnings && { warnings }), ...(partial && { partial }), ...(slow_down && { slow_down }) };
+  }
+  const finalDetail = ['declined', 'expired', 'conflict', 'withdrawn', 'replaced', 'closed'].includes(outcome.detail);
+  const state = outcome.status === 'applied' ? 'result_pending' : finalDetail ? outcome.detail : 'refused';
+  if (outcome.status !== 'applied' && !['refused', 'conflict'].includes(outcome.detail)) {
+    return { state, outcome,
+      ...(outcome.detail === 'unknown_change' && wait.layout_request && { layout_request: true }),
+      ...(outcome.detail === 'paused' && wait.status_request && { status_request: true }) };
+  }
+  let afterSeq = wait.inbox_after ?? -1;
+  for (;;) {
+    const page = inbox.readPage({ member: member.member_id, type: 'home_result', afterSeq, limit: 1000 }, { snapshot: true });
+    for (const record of page.records) {
+      const result = record.inner;
+      if (record.kind !== 'data' || record.from !== member.member_id || record.public_key !== member.public_key
+          || beforeSend(wait, record) || result?.command_id !== command.command_id || result.version !== command.version
+          || !validHomeResult(result)) continue;
+      if (outcome.status === 'applied' && result.decided) {
+        return { state: result.decided === 'user' ? 'allowed' : 'applied', outcome, result };
+      }
+      if (outcome.status === 'rejected' && result.failed && (outcome.detail === 'conflict') === (result.revision !== undefined)) {
+        return { state, outcome, result, ...(wasAwaiting && { was_awaiting_user: true }) };
+      }
+    }
+    if (!page.has_more || page.next_after_seq <= afterSeq) return { state, outcome };
+    afterSeq = page.next_after_seq;
+  }
+}
+
 function completeCommandWaits(state, memberId, publicKey, acks, at, record) {
   const latest = new Map();
   for (const ack of acks) {
-    if (!version(ack?.version) || !valid('ack', ack)) continue;
-    const previous = latest.get(ack.command_id);
-    if (!previous || ack.version > previous.version || (ack.version === previous.version && ack.status !== 'awaiting_user')) {
-      latest.set(ack.command_id, ack);
+    if (!object(ack) || !version(ack.version)) continue;
+    const { held_until, card, ...rest } = ack;
+    if (!valid('ack', rest)) continue;
+    const previous = latest.get(rest.command_id)?.ack;
+    if (!previous || rest.version > previous.version || (rest.version === previous.version && rest.status !== 'awaiting_user')) {
+      latest.set(rest.command_id, { ack: rest, heldUntil: held_until,
+        card: validCardDiagnostics(card, rest.status) ? card : undefined });
     }
   }
   if (!latest.size) return;
   const waits = state.transport.response_waits ?? {}, deadlines = state.transport.command_wait_deadlines ?? {};
   for (const [key, w] of Object.entries({ ...deadlines, ...waits })) {
     if (w.kind !== 'command' || w.member_id !== memberId || w.public_key !== publicKey || beforeSend(w, record)) continue;
-    const ack = latest.get(w.command_id);
+    const { ack, heldUntil, card } = latest.get(w.command_id) ?? {};
     if (!ack || ack.version < w.version) continue;
     if (ack.version === w.version && (w.completed_at !== undefined || deadlines[key]?.completed_at !== undefined)) continue;
-    const { state: waitState, completed_at, outcome, awaiting_user_at, ...correlation } = w;
+    const { state: waitState, completed_at, outcome, awaiting_user_at, held_until, ...correlation } = w;
     const deadline = deadlines[key] ??= { ...correlation, expires_at: w.opened_at + RESPONSE_WAIT_MS };
     state.transport.command_wait_deadlines = deadlines;
     if (ack.version > w.version) {
@@ -200,20 +300,26 @@ function completeCommandWaits(state, memberId, publicKey, acks, at, record) {
       const originalExpiry = w.opened_at + RESPONSE_WAIT_MS;
       const wasAwaiting = deadline.awaiting_user_at !== undefined || waitState === 'awaiting_user';
       const expires_at = wasAwaiting ? Math.max(originalExpiry, at + RESPONSE_WAIT_MS) : originalExpiry;
-      if (expires_at > at) {
+      if (expires_at > at || isHomeAction(w.action)) {
         const { status, reason, detail } = ack;
-        deadline.outcome = { status, ...(reason !== undefined && { reason }), ...(detail !== undefined && { detail }) };
-        Object.assign(waits[key] ??= correlation, { state: 'sent', expires_at, completed_at: at, outcome: deadline.outcome });
+        deadline.outcome = { status, ...(reason !== undefined && { reason }), ...(detail !== undefined && { detail }),
+          ...(w.action === 'card' && card && { card }) };
+      }
+      if (expires_at > at) {
+        const wait = waits[key] ??= correlation;
+        delete wait.held_until;
+        Object.assign(wait, { state: 'sent', expires_at, completed_at: at, outcome: deadline.outcome });
         state.transport.response_waits = waits;
       }
     } else {
       deadline.awaiting_user_at ??= record?.accepted_at ?? at;
-      deadline.expires_at = deadline.awaiting_user_at + AWAITING_USER_MS;
+      if (isTimestamp(heldUntil)) deadline.held_until = Math.min(Date.parse(heldUntil), deadline.awaiting_user_at + MAX_COMMAND_HOLD_MS);
+      deadline.expires_at = commandWaitExpiry(deadline.awaiting_user_at, deadline.held_until);
       if (deadline.expires_at > at) {
         const { awaiting_user_at, ...held } = deadline;
         waits[key] = { ...held, state: 'awaiting_user' };
         state.transport.response_waits = waits;
-      }
+      } else delete waits[key];
     }
   }
 }
@@ -311,10 +417,17 @@ export function responseWaitUntil(state) {
   return until;
 }
 
-export function responseWaitView(w, at) {
-  const view = Object.fromEntries(['kind', 'member_id', 'msg_id', 'state', 'opened_at', 'expires_at', 'completed_at', 'command_id', 'version', 'outcome']
+export function responseWaitView(w, at, ifFree = false, identity) {
+  const view = Object.fromEntries(['kind', 'member_id', 'msg_id', 'state', 'opened_at', 'expires_at', 'held_until', 'completed_at', 'command_id', 'version', 'outcome']
     .filter(k => w[k] !== undefined).map(k => [k, w[k]]));
-  if (w.outcome?.detail === 'unsupported_on_device') view.notice = errorHint(w.outcome.reason, w.outcome.detail);
+  if (w.kind === 'command' && identity?.hub_id && identity.member_id) {
+    view.confirm_number = confirmNumber({ hubId: identity.hub_id, from: identity.member_id, commandId: w.command_id, version: w.version });
+    if (view.state === 'awaiting_user') view.notice = CONFIRM_NUMBERS_NOTICE;
+  }
+  if (['unsupported_on_device', 'declined', 'bad_expires_at', 'expired', 'slot_taken', 'read_off'].includes(w.outcome?.detail)) view.notice = errorHint(w.outcome.reason, w.outcome.detail);
+  if (ifFree && w.outcome?.reason === 'invalid' && w.outcome.detail === 'unexpected_field') {
+    view.notice = errorHint('action_unavailable', 'busy_unsupported');
+  }
   if (keepsAccessOutcome(w) && unanswered(w) && w.expires_at <= at) {
     view.state = 'no_reply';
     view.notice = w.large_access ? LARGE_ACCESS_EXPIRED_NOTICE : V1_ACCESS_EXPIRED_NOTICE;

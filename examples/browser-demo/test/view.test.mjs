@@ -1,8 +1,12 @@
 import { describe, it } from "node:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { build } from "esbuild";
+import { buildDemo } from "../build.mjs";
 import { qrPath } from "../src/qr.mjs";
 import { pairView } from "../src/view.mjs";
 
@@ -37,7 +41,7 @@ describe("pair block", () => {
       bundle: true,
       write: false,
       format: "iife",
-      define: { __SYNCKY_RELAY__: '"https://relay.example"' },
+      define: { __SYNCKY_RELAY__: '"https://relay.example"', __SYNCKY_HOME_OPENS__: "null" },
       plugins: [{ name: "session-fixture", setup(builder) {
         builder.onLoad({ filter: /[/\\]session\.mjs$/ }, () => ({
           contents: "export const DemoSession = globalThis.DemoSession; export const WRITES = {};",
@@ -110,4 +114,45 @@ describe("pair block", () => {
       });
     });
   }
+});
+
+describe("note under the Home buttons", () => {
+  const opens = Date.parse("2030-01-02T00:00:00Z");
+  const homeOpens = new Date(opens).toISOString();
+  const ids = ["home-opens", "demo-opens"];
+
+  async function page(t, options, at) {
+    const out = mkdtempSync(join(tmpdir(), "syncky-demo-note-"));
+    t.after(() => rmSync(out, { recursive: true, force: true }));
+    await buildDemo({ ...options, out });
+    const elements = new Map();
+    const get = (id) => {
+      if (!elements.has(id)) elements.set(id, { replaceChildren() {}, addEventListener() {} });
+      return elements.get(id);
+    };
+    runInNewContext(readFileSync(join(out, "demo.js"), "utf8").replace(/export\s*\{[^}]*\};?/g, ""), {
+      document: { getElementById: get },
+      isSecureContext: true,
+      crypto: { subtle: {}, getRandomValues() {} },
+      TextEncoder, TextDecoder, URL,
+      Date: class extends Date { static now() { return at; } },
+      addEventListener() {},
+    });
+    return get;
+  }
+
+  it("shows the UTC date until the opening and disappears at that moment", async (t) => {
+    const before = await page(t, { homeOpens }, opens - 1);
+    const after = await page(t, { homeOpens }, opens);
+    for (const id of ids) {
+      assert.equal(before(id).hidden, false, id);
+      assert.equal(before(`${id}-date`).textContent, new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UTC" }).format(opens));
+      assert.equal(after(id).hidden, true, id);
+    }
+  });
+
+  it("stays hidden in a build without an opening date", async (t) => {
+    const get = await page(t, {}, opens - 1);
+    for (const id of ids) assert.equal(get(id).hidden, true, id);
+  });
 });

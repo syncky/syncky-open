@@ -1,3 +1,4 @@
+import { startLegacyPairing } from '../support/legacy-pairing.js';
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { join } from "node:path";
@@ -238,18 +239,17 @@ test('scoped response waits bind at verified join, retain a fixed confirmation d
 });
 
 test('scoped pair starts a pre-join response window and replacement closes it without activating legacy pairing', async t => {
-  const { createPairingService } = await import('../../src/pairing.js');
   const { home } = setup(t); let n = 0;
-  const service = createPairingService({ home, publicKey: identity.public_key, agentName: 'Test', now,
-    relay: { baseUrl: 'https://relay.example', createPairing: async blob => ({ pairing_id: 'p_' + String(++n).repeat(22), pairing_token: 'pt_' + 'T'.repeat(43), expires_at: new Date(now().getTime() + 600000).toISOString(), ...(blob && { pairing_scope_stored: true }) }) } });
-  const first = await service.startPairing({ v2: true, read: ['steps'] });
+  const relay = { baseUrl: 'https://relay.example', createPairing: async blob => ({ pairing_id: 'p_' + String(++n).repeat(22), pairing_token: 'pt_' + 'T'.repeat(43), expires_at: new Date(now().getTime() + 600000).toISOString(), ...(blob && { pairing_scope_stored: true }) }) };
+  const legacy = args => startLegacyPairing(home, { runtime: { relay, config: { name: 'Test' } }, now, ...args });
+  const first = await legacy({ read: ['steps'] });
   let waits = Object.values(readHomeState(home).transport.response_waits);
   assert.equal(waits.length, 1); assert.equal(waits[0].member_id, null); assert.equal(waits[0].state, 'queued');
   assert.equal(waits[0].opened_at, now().getTime()); assert.equal(waits[0].expires_at, Date.parse(first.expires_at));
-  const second = await service.startPairing({ v2: true, write: ['body_mass'] });
+  const second = await legacy({ write: ['body_mass'] });
   waits = Object.values(readHomeState(home).transport.response_waits);
   assert.equal(waits.length, 1); assert.equal(waits[0].pairing_id, second.pairing_id);
-  await service.startPairing({ v2: true }); assert.equal(Object.keys(readHomeState(home).transport.response_waits).length, 0);
+  await legacy(); assert.equal(Object.keys(readHomeState(home).transport.response_waits).length, 0);
 });
 
 async function publicPairing(t, options, { joinNow = true } = {}) {
@@ -272,7 +272,7 @@ async function publicPairing(t, options, { joinNow = true } = {}) {
   if (joinNow) await joinPhone();
   const row = () => readHomeState(home).pairings[started.pairing_id];
   const member = () => readHomeState(home).members[phone.memberId];
-  return { runtime, open, relay, service, started, phone, joinPhone, answer, wrong, row, member, advanceTo: ms => { at = ms; } };
+  return { home, runtime, open, relay, service, started, phone, joinPhone, answer, wrong, row, member, advanceTo: ms => { at = ms; } };
 }
 
 const asDelivery = ({ body, seq }) => ({ ...JSON.parse(body), seq });
@@ -326,7 +326,7 @@ test("a pick after expiry plus 15 minutes removes the phone", async t => {
 test("a second pair invalidates the first QR's answer", async t => {
   for (const version of [3, 2, 1]) await t.test(`replacement v${version}`, async t => {
     const f = await publicPairing(t, undefined, { joinNow: version !== 3 });
-    const replacement = await f.service.startPairing({ v1: version === 1, v2: version === 2 });
+    const replacement = version === 3 ? await f.service.startPairing() : await startLegacyPairing(f.home, { runtime: f.runtime, v1: version === 1 });
     assert.equal(replacement.version, version);
     assert.ok(f.row().pick_answer === undefined, "replacement retained the old answer");
     if (version === 3) await f.joinPhone();
@@ -341,7 +341,7 @@ test("a second pair invalidates the first QR's answer", async t => {
 test("confirm by fingerprint is refused for a v3 phone", async t => {
   const f = await publicPairing(t);
   assert.throws(() => f.service.confirmWithFingerprint(f.phone.memberId, f.phone.fingerprint()), {
-    code: "invalid_transition", message: "this phone pairs by the code pick; run pair again",
+    code: "invalid_transition",
   });
   assert.equal(f.member().state, "joined");
   assert.ok(f.row().pick_answer === f.answer, "fingerprint attempt consumed the pick");

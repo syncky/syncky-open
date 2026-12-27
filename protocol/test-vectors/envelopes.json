@@ -1155,6 +1155,77 @@
         "nonce": "cLTMbIXVisdsyS08",
         "ciphertext": "HrJkoedNPLjwkSBGgQFIvOJBuMbJnsqCyb0ttt-p3lunBA-tyTrugdoW-MhpIzPT7EY56xYLBvBE8fAbu7p-eaJNBnZbaF9JDw3ZS_kU2eVE4G6z_sIbbssW9bGlz4ZlgPZJxYKQpCi_E1EOc-9TtV2yW5takPoVPJHB2dKDQYVS2Weh9hxMoyX0NTw4fOBf-Hgloby3vgVybWTY1N2TgudBSLZ8rfRmiHduPQdgBrPcRY3W2payDlhAWTaG_cXf5yvsgnxmMSrQ9O-wvXYnWbFBgXEIrnuk-9ZDiyhFhS_WiFNbUPdCP7my3rEg5JwuAA11reRI7U3-y9RcTW5WuEiN6arEfDTtFQDpMXNsVXN9Qzj9ULcAuEJekKY"
       }
+    },
+    {
+      "name": "labelled_notification",
+      "hub_id": "hub_AAAAAAAAAAAAAAAAAAAAAA",
+      "sender": "agent",
+      "recipients": [
+        {
+          "key": "dev1",
+          "member_id": "m_dev_1",
+          "ikm_e": "fclg1N5k-cLh4_I7TyEnLyj0kMwMeLQhW5mJYm4EVfM",
+          "sk_e": "YQj3FjPEw7E8B7wrGyQvLrgK_WoZHMgk9BfTfgSAaYM",
+          "pk_e": "FdaM00fo4aUtiPfJPQ2Ca7Ar5fIx8RE1L16qSONBnxQ"
+        }
+      ],
+      "cek": "xl4Ed1w9vmL9owQTSQ3wV3LqRdhSGhVOEZDGvzyaOy0",
+      "nonce": "mvix3MaCuSUcT7VM",
+      "plaintext": "{\"v\":1,\"type\":\"commands\",\"commands\":[{\"command_id\":\"notice\",\"version\":1,\"op\":\"action\",\"type\":\"notification\",\"title\":\"Example\"}]}",
+      "aad": "syncky-v1|hub_AAAAAAAAAAAAAAAAAAAAAA|01a129fa-50e8-74ca-96c6-db97488e3ecf|m_agent_1|feature=notification",
+      "envelope": {
+        "v": 1,
+        "msg_id": "01a129fa-50e8-74ca-96c6-db97488e3ecf",
+        "kind": "data",
+        "feature": "notification",
+        "from": "m_agent_1",
+        "created_at": "2026-10-11T08:00:33Z",
+        "recipients": [
+          {
+            "member_id": "m_dev_1",
+            "enc": "FdaM00fo4aUtiPfJPQ2Ca7Ar5fIx8RE1L16qSONBnxQ",
+            "wrapped_key": "wVCzpYjcCnMmaLUTnnDFE35HZxTnaRvOQPYthVtR8t132GitiSkrqz-ghlfSPMDX"
+          }
+        ],
+        "nonce": "mvix3MaCuSUcT7VM",
+        "ciphertext": "Kl_1GFMaBAYY6OFXkBFf2znI0CS2UetM6dM96UHUXcyCPGRTp7FTqlejhS7-7A_KPSgcf-30HmuS8wHUON9l_-pcOpIz4uprvRQ-XqCY4CcDQNXP9u_YZCqaZx2xiw3K7rRwsiNxguLDzga1eQe7M-bhynevBuF_AJW4vyy5nbBIHsjhG8XOR-kTTLw9rsTM"
+      }
+    },
+    {
+      "name": "labelled_urgent_find_phone",
+      "hub_id": "hub_AAAAAAAAAAAAAAAAAAAAAA",
+      "sender": "agent",
+      "recipients": [
+        {
+          "key": "dev1",
+          "member_id": "m_dev_1",
+          "ikm_e": "u36xJBLC4gfm4ADZ6WeijL0F_JdEUbjPWWQ51jDLJNU",
+          "sk_e": "PKyjlMCZH3mrZqDtc4XU2IPUK1XEfu022WB0FmuWtvE",
+          "pk_e": "NpgWhHhOJ9gUuX9BZPaXXppYdn3CjeF22n6HGyDntzk"
+        }
+      ],
+      "cek": "yp89sFH16VUzRkEd56Oe_Hw43DnmcjnYCK6lBlYzFhc",
+      "nonce": "Bp5AexFIYTEql-8A",
+      "plaintext": "{\"v\":1,\"type\":\"commands\",\"commands\":[{\"command_id\":\"ring\",\"version\":1,\"op\":\"action\",\"type\":\"find_phone\"}]}",
+      "aad": "syncky-v1|hub_AAAAAAAAAAAAAAAAAAAAAA|01a129fa-54d0-7500-a0e1-284daed9f6d7|m_agent_1|feature=find_phone|wake=urgent",
+      "envelope": {
+        "v": 1,
+        "msg_id": "01a129fa-54d0-7500-a0e1-284daed9f6d7",
+        "kind": "data",
+        "feature": "find_phone",
+        "wake": "urgent",
+        "from": "m_agent_1",
+        "created_at": "2026-10-11T08:00:34Z",
+        "recipients": [
+          {
+            "member_id": "m_dev_1",
+            "enc": "NpgWhHhOJ9gUuX9BZPaXXppYdn3CjeF22n6HGyDntzk",
+            "wrapped_key": "Wn5Qvl_ybAzzlEM4G1WvCDc9FiJnfnoDL-erSX9ihG6tsABQhRioUJ4Ac3dxm6r2"
+          }
+        ],
+        "nonce": "Bp5AexFIYTEql-8A",
+        "ciphertext": "zSxVMrSA4sy20Mv06H00em-XqbejYlKXBzF-2qprP-Trv9u0SYEoB2ZYv3dDdOM7zUJa223NFcAjAX9-w2S1nnTC5kfEfPqdtC1v3rqC1grTCc-bIA9X6-L_uQ8D61Db1ENiRHj3fTxShEjFOErLiTyBLTUm83DX9V0"
+      }
     }
   ]
 }

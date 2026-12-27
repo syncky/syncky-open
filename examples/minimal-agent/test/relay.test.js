@@ -846,6 +846,14 @@ describe("poll (E11, E12)", () => {
     assert.deepEqual(ackRequests(relay.requests), [7]);
   });
 
+  it("status gives the number the phone shows for a held command", async (t) => {
+    const phone = JSON.parse(readFileSync(new URL("../../../agent/test/fixtures/confirm-number.json", import.meta.url), "utf8")).cases.find((c) => c.command_id === "water-2026-12-15" && c.version === 2);
+    const s = await seeded(t, "http://127.0.0.1:9", { commands: { [phone.command_id]: { to: "m_dev_1", version: phone.version, msg_id: uuidv7(), state: "sent", awaiting_user: true } } });
+    saveState(s.home, { ...loadState(s.home), hub_id: phone.hub_id, member_id: phone.from });
+    const status = await run(["status"], { home: s.home });
+    assert.match(status.stdout, new RegExp(`command ${phone.command_id} v2 dietary_water to m_dev_1: sent \\(awaiting_user\\) confirm_number ${phone.confirm_number}\n`), "the owner's phone shows a different number");
+  });
+
   it("awaiting_user keeps sent and applied follows", async (t) => {
     const pages = [];
     const relay = await pagedRelay(t, pages);

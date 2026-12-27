@@ -12,6 +12,8 @@
         { "$ref": "#/$defs/unpaired" },
         { "$ref": "#/$defs/resync_request" },
         { "$ref": "#/$defs/agent_info" },
+        { "$ref": "#/$defs/agent_update" },
+        { "$ref": "#/$defs/agent_update_reply" },
         { "$ref": "#/$defs/pair_proof" },
         { "$ref": "#/$defs/pair_pick" },
         { "$ref": "#/$defs/diagnostics_request" },
@@ -19,6 +21,9 @@
         { "$ref": "#/$defs/access_request" },
         { "$ref": "#/$defs/access_reply" },
         { "$ref": "#/$defs/scope_release" },
+        { "$ref": "#/$defs/question_answer" },
+        { "$ref": "#/$defs/clipboard" },
+        { "$ref": "#/$defs/location" },
         { "$ref": "#/$defs/request_status" },
         { "$ref": "#/$defs/unknown" }
       ]
@@ -96,6 +101,29 @@
         "v": { "type": "integer", "const": 1 },
         "type": { "type": "string", "const": "agent_info" },
         "version": { "type": "string", "pattern": "^[0-9A-Za-z.+_-]{1,64}$" }
+      }
+    },
+    "agent_update": {
+      "description": "phone to agent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "type", "request_ref"],
+      "properties": {
+        "v": { "type": "integer", "const": 1 },
+        "type": { "type": "string", "const": "agent_update" },
+        "request_ref": { "type": "string", "pattern": "^[0-9a-f]{32}$" }
+      }
+    },
+    "agent_update_reply": {
+      "description": "agent to phone",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "type", "request_ref", "status"],
+      "properties": {
+        "v": { "type": "integer", "const": 1 },
+        "type": { "type": "string", "const": "agent_update_reply" },
+        "request_ref": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+        "status": { "type": "string", "enum": ["started", "current", "manual", "failed"] }
       }
     },
     "scope_release": {
@@ -662,6 +690,77 @@
         }
       ]
     },
+    "question_answer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "type", "command_id", "version", "answered_at"],
+      "properties": {
+        "v": { "const": 1 },
+        "type": { "const": "question_answer" },
+        "command_id": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,64}(?!\\s|\\S)" },
+        "version": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "answered_at": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        "option": {
+          "type": "object", "additionalProperties": false, "required": ["index", "label"],
+          "properties": {
+            "index": { "type": "integer", "minimum": 1 },
+            "label": { "type": "string", "minLength": 1 }
+          }
+        },
+        "text": { "type": "string", "minLength": 1, "maxLength": 4096, "description": "At most 4096 UTF-8 bytes." },
+        "text_truncated": { "const": true }
+      },
+      "oneOf": [
+        { "type": "object", "properties": { "option": {} }, "required": ["option"] },
+        { "type": "object", "properties": { "text": {} }, "required": ["text"] }
+      ],
+      "dependentRequired": { "text_truncated": ["text"] }
+    },
+    "clipboard": {
+      "description": "Phone to agent: owner-approved plain text of 1–4096 UTF-8 bytes. Line feeds are allowed. Implementations check the UTF-8 byte limit separately from maxLength. The answer to a clipboard_read command carries source request with that command's identity.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "type", "text"],
+      "properties": {
+        "v": { "type": "integer", "const": 1 },
+        "type": { "type": "string", "const": "clipboard" },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^[^\\u0000-\\u0009\\u000b-\\u001f\\u007f-\\u009f\\ud800-\\udfff]*(?!\\s|\\S)"
+        },
+        "source": { "type": "string", "const": "request" },
+        "command_id": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,64}(?!\\s|\\S)" },
+        "version": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+      },
+      "dependentRequired": {
+        "source": ["command_id", "version"], "command_id": ["source", "version"], "version": ["source", "command_id"]
+      },
+      "if": { "type": "object", "properties": { "source": true }, "required": ["source"] },
+      "then": { "type": "object", "properties": { "text": { "type": "string" } } }
+    },
+    "location": {
+      "description": "Phone to agent. A request reply must carry command identity; an unrequested significant_change must not. Accuracy is in meters.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "type", "source", "latitude", "longitude", "horizontal_accuracy", "timestamp"],
+      "dependentRequired": { "command_id": ["version"], "version": ["command_id"] },
+      "properties": {
+        "v": { "type": "integer", "const": 1 },
+        "type": { "type": "string", "const": "location" },
+        "source": { "type": "string", "enum": ["request", "significant_change"] },
+        "latitude": { "type": "number", "minimum": -90, "maximum": 90 },
+        "longitude": { "type": "number", "minimum": -180, "maximum": 180 },
+        "horizontal_accuracy": { "type": "number", "minimum": 0, "maximum": 1.7976931348623157e308 },
+        "timestamp": {
+            "type": "string",
+            "pattern": "^(?:[0-9]{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)-(?:0[1-9]|[12][0-9]|30)|02-(?:0[1-9]|1[0-9]|2[0-8]))|(?:[0-9]{2}(?:0[48]|[2468][048]|[13579][26])|(?:0[048]|[2468][048]|[13579][26])00)-02-29)T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,9})?Z(?!\\s|\\S)"
+          },
+        "command_id": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,64}(?!\\s|\\S)" },
+        "version": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+      }
+    },
     "request_status": {
       "description": "Phone to agent in an unmarked control envelope. Receivers ignore status values they do not recognize.",
       "type": "object",
@@ -686,7 +785,7 @@
         "type": {
           "type": "string",
           "pattern": "^[a-z_]{1,32}$",
-          "not": { "type": "string", "enum": ["unpair", "paused", "resumed", "confirmed", "unpaired", "resync_request", "agent_info", "pair_proof", "pair_pick", "sync", "commands", "diagnostics", "diagnostics_request", "diagnostics_reply", "access_request", "access_reply", "scope_release", "request_status"] }
+          "not": { "type": "string", "enum": ["unpair", "paused", "resumed", "confirmed", "unpaired", "resync_request", "agent_info", "agent_update", "agent_update_reply", "pair_proof", "pair_pick", "sync", "commands", "diagnostics", "diagnostics_request", "diagnostics_reply", "access_request", "access_reply", "scope_release", "question_answer", "clipboard", "location", "request_status"] }
         }
       }
     },

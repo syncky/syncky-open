@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import Ajv from 'ajv/dist/2020.js';
@@ -7,9 +7,13 @@ import { activateResponseWaits, completeResponseWaits, hasResponseWait, latestFa
 import { createCipherFiles, newHomeState, readHomeState, updateHomeState, validateHomeState } from '../../src/home-state.js';
 import { formatTimestamp } from '../../src/encoding.js';
 import { createInbox } from '../../src/inbox.js';
+import { createOutbox } from '../../src/outbox.js';
 import { localStatus } from '../../src/runtime.js';
+import { createGenericSender } from '../../src/send.js';
+import { createThinInbound } from '../../src/thin-inbound.js';
 import { validateHomeState as validateHomeState033 } from '../fixtures/agent-0.3.3/home-state.js';
-import { setup, identity, keys, now, messageId } from '../support/thin-transport.js';
+import { diskFailure } from '../support/thin-home.js';
+import { setup, delivery, identity, keys, self, now, messageId } from '../support/thin-transport.js';
 
 const correlation = () => ({ kind: 'command', member_id: 'm_dev_1', public_key: keys.dev1.pk, command_id: 'one', version: 1,
   opened_at: now().getTime(), expires_at: null, inbox_after: 10 });
@@ -108,6 +112,101 @@ test('status shows awaiting_user then applied outcome for the command', t => {
   assert.deepEqual(status(appliedAt + RESPONSE_WAIT_MS), []);
 });
 
+test("an action hold waits until the phone's deadline", async t => {
+  const minute = 60_000, day = 24 * 60 * minute;
+  const open = (test, openedAt = now().getTime()) => {
+    const { home, transport } = setup(test);
+    const wait = { ...correlation(), opened_at: openedAt, inbox_after: 0 };
+    const key = responseWaitKey(wait);
+    updateHomeState(home, s => activateResponseWaits(s, [{ state: 'sent', sent_at: formatTimestamp(openedAt), response_waits: [wait] }], openedAt));
+    const inbound = (at, fs) => createThinInbound({ home, transport, self, now: () => new Date(at), fs });
+    const message = (seq, inner) => delivery(transport, seq, inner);
+    const receive = async (seq, at, status, fields) => {
+      const inner = acknowledgement(status);
+      Object.assign(inner.acks[0], fields);
+      assert.equal((await inbound(at).receive(await message(seq, inner))).status, 'stored');
+    };
+    return {
+      receive, inbound, home, message,
+      wait: at => localStatus(home, { status: () => ({}) }, at).transport.response_waits.find(w => w.command_id === wait.command_id),
+      deadline: () => readHomeState(home).transport.command_wait_deadlines[key],
+    };
+  };
+
+  await t.test('a three-day alarm survives hour 25 and a later interim without a deadline', async t => {
+    const { receive, wait, deadline, home } = open(t);
+    const start = now().getTime(), heldUntil = start + 3 * day, expiresAt = heldUntil + 10 * minute;
+    await receive(1, start + 1000, 'awaiting_user', { held_until: formatTimestamp(heldUntil) });
+    const after25Hours = start + 25 * 60 * minute;
+    await receive(2, after25Hours, 'awaiting_user');
+    assert.equal(wait(after25Hours).state, 'awaiting_user');
+    assert.equal(wait(after25Hours).held_until, heldUntil);
+    assert.equal(wait(expiresAt - 1).expires_at, expiresAt);
+    assert.equal(wait(expiresAt), undefined);
+    updateHomeState(home, s => maintainResponseWaits(s, expiresAt));
+    const finalAt = expiresAt + 1000;
+    await receive(3, finalAt, 'applied', { held_until: formatTimestamp(heldUntil) });
+    assert.equal(deadline().completed_at, finalAt);
+    assert.deepEqual(wait(finalAt).outcome, { status: 'applied' });
+    assert.equal(hasResponseWait(readHomeState(home), finalAt), false);
+  });
+
+  for (const [label, interim, final] of [['missing', {}, 'bad'], ['malformed', { held_until: 'bad' }, 17]]) {
+    await t.test(`a ${label} interim deadline uses the legacy wait and a stray final deadline is ignored`, async t => {
+      const { receive, wait, deadline } = open(t);
+      const admittedAt = now().getTime() + 1000, expiresAt = admittedAt + day + 10 * minute;
+      await receive(1, admittedAt, 'awaiting_user', interim);
+      assert.equal(wait(expiresAt - 1).state, 'awaiting_user');
+      assert.equal(wait(expiresAt - 1).held_until, undefined);
+      assert.equal(wait(expiresAt - 1).expires_at, expiresAt);
+      assert.equal(wait(expiresAt), undefined);
+      await receive(2, expiresAt, 'applied', { held_until: final });
+      assert.equal(deadline().completed_at, expiresAt);
+      assert.deepEqual(wait(expiresAt).outcome, { status: 'applied' });
+    });
+  }
+
+  await t.test('a late interim is already expired and inbox recovery still applies its final', async t => {
+    const { receive, inbound, wait, deadline, message, home } = open(t, Date.parse('2026-11-05T10:00:00Z'));
+    const heldUntil = Date.parse('2026-11-05T10:15:00Z'), admittedAt = Date.parse('2026-11-05T11:00:00Z');
+    await receive(1, admittedAt, 'awaiting_user', { held_until: formatTimestamp(heldUntil) });
+    assert.equal(deadline().held_until, heldUntil);
+    assert.equal(deadline().expires_at, heldUntil + 10 * minute);
+    assert.equal(wait(admittedAt), undefined);
+    const finalAt = admittedAt + 1000;
+    const fs = diskFailure('renameSync', 1, /\.state\.json\./);
+    const final = acknowledgement();
+    final.acks.unshift(null);
+    await assert.rejects(inbound(finalAt, fs).receive(await message(2, final)), { code: 'ENOSPC' });
+    assert.equal(deadline().completed_at, undefined);
+    await inbound(finalAt + 1000).reconcile();
+    assert.equal(deadline().completed_at, finalAt);
+    assert.deepEqual(wait(finalAt + 1000).outcome, { status: 'applied' });
+    assert.equal(hasResponseWait(readHomeState(home), finalAt + 1000), false);
+  });
+
+  await t.test('an expired hold stays removed on the next read and a late final still completes it', async t => {
+    const { receive, wait, deadline, home } = open(t);
+    const heldUntil = now().getTime() + 15 * minute, expiresAt = heldUntil + 10 * minute;
+    await receive(1, now().getTime() + 1000, 'awaiting_user', { held_until: formatTimestamp(heldUntil) });
+    assert.equal(updateHomeState(home, s => maintainResponseWaits(s, expiresAt)), true);
+    assert.deepEqual(readHomeState(home).transport.response_waits, {});
+    assert.equal(updateHomeState(home, s => maintainResponseWaits(s, expiresAt + minute)), false);
+    assert.equal(deadline().held_until, heldUntil);
+    await receive(2, expiresAt + 2 * minute, 'applied');
+    assert.equal(deadline().completed_at, expiresAt + 2 * minute);
+    assert.deepEqual(wait(expiresAt + 2 * minute).outcome, { status: 'applied' });
+  });
+
+  await t.test('a far-future deadline is capped at 31 days after admission', async t => {
+    const { receive, wait } = open(t);
+    const admittedAt = now().getTime() + 1000;
+    await receive(1, admittedAt, 'awaiting_user', { held_until: formatTimestamp(admittedAt + 60 * day) });
+    assert.equal(wait(admittedAt).held_until, admittedAt + 31 * day);
+    assert.equal(wait(admittedAt).expires_at, admittedAt + 31 * day + 10 * minute);
+  });
+});
+
 test('rejected outcome carries reason and detail codes', t => {
   const { home } = setup(t), sentAt = now().getTime(), rejectedAt = sentAt + 1000;
   const status = at => localStatus(home, { status: () => ({}) }, at).transport.response_waits;
@@ -193,11 +292,9 @@ test('newer version closes the older wait', () => {
 });
 
 test('a 0.3.3 ack schema leaves the wait open on awaiting_user and completes on applied', () => {
-  const fixture = new URL('../../../e2e/test/fixtures/agent-0.3.3/inner-sync.schema.json', import.meta.url);
+  const fixture = new URL('../fixtures/agent-0.3.3/inner-sync.schema.json', import.meta.url);
   const ajv = new Ajv({ strict: false, validateFormats: false });
-  const released = existsSync(fixture) ? JSON.parse(readFileSync(fixture, 'utf8')) : {
-    $defs: { ack: { type: 'object', required: ['status'], properties: { status: { enum: ['applied', 'rejected', 'deleted_by_user'] } } } },
-  };
+  const released = JSON.parse(readFileSync(fixture, 'utf8'));
   const validReleasedAck = ajv.compile({ ...released, $ref: '#/$defs/ack' });
   const s = state(), at = now().getTime(), key = responseWaitKey(correlation());
   const receive = (status, receivedAt) => {
@@ -244,6 +341,34 @@ test('restoring a sent receipt preserves its original time boundary and any reco
     assert.equal(queue.put(entry), true); assert.equal(queue.put(entry), false);
     assert.deepEqual(queue.list().find(e => e.msg_id === entry.msg_id).response_waits, [w]);
   }
+});
+
+test('received notification acks close only the matching command versions and remain in the inbox', async t => {
+  const { home, transport } = setup(t);
+  const send = createGenericSender({ home, transport, self, now });
+  for (const [command_id, version] of [['notice', 1], ['notice', 2], ['notice', 3], ['other', 1]]) {
+    const innerText = JSON.stringify({ v: 1, type: 'commands', commands: [
+      { command_id, version, op: 'action', type: 'notification', title: 'Ready' },
+    ] });
+    await send({ type: 'commands', innerText });
+  }
+  let seq = 0;
+  const outbox = createOutbox({ home, now, relay: { postMessage: async () => ({ seq: ++seq }) } });
+  await outbox.flush();
+  assert.deepEqual(outbox.receipts().map(receipt => receipt.state), ['sent', 'sent', 'sent', 'sent']);
+  const waits = () => Object.values(readHomeState(home).transport.response_waits).filter(w => w.completed_at === undefined)
+    .map(w => [w.command_id, w.version]).sort();
+  assert.deepEqual(waits(), [['notice', 3], ['other', 1]]);
+
+  const inbound = createThinInbound({ home, transport, self, now });
+  const applied = { command_id: 'notice', version: 2, status: 'applied' };
+  const rejected = { command_id: 'notice', version: 3, status: 'rejected', reason: 'type_not_allowed', detail: 'action_off' };
+  for (const [ack, remaining] of [[applied, [['notice', 3], ['other', 1]]], [rejected, [['other', 1]]]]) {
+    const message = await delivery(transport, ++seq, { v: 1, type: 'sync', acks: [ack] });
+    assert.equal((await inbound.receive(message)).status, 'stored');
+    assert.deepEqual(waits(), remaining);
+  }
+  assert.deepEqual(createInbox(home).read().flatMap(record => record.inner.acks), [applied, rejected]);
 });
 
 test('expired access notices are bounded, member-bound and no longer affect polling', () => {
@@ -316,4 +441,17 @@ test('an unsupported write reports that this iPhone cannot write the type and di
   const [wait] = localStatus(home, { status: () => ({}) }, at + 1000).transport.response_waits;
   assert.equal(wait.outcome.detail, 'unsupported_on_device');
   assert.match(wait.notice, /iPhone cannot write.*Do not retry/);
+});
+
+test('a declined action tells the agent not to resend until the owner asks again', t => {
+  const { home } = setup(t), at = now().getTime();
+  updateHomeState(home, s => {
+    activateResponseWaits(s, [{ state: 'sent', sent_at: now().toISOString(), response_waits: [correlation()] }], at);
+    const inner = acknowledgement('rejected');
+    Object.assign(inner.acks[0], { reason: 'type_not_allowed', detail: 'declined' });
+    completeResponseWaits(s, keys.dev1.member_id, keys.dev1.pk, inner, at + 1000);
+  });
+  const [wait] = localStatus(home, { status: () => ({}) }, at + 1000).transport.response_waits;
+  assert.deepEqual(wait.outcome, { status: 'rejected', reason: 'type_not_allowed', detail: 'declined' });
+  assert.match(wait.notice, /Do not resend until the owner asks again\./);
 });

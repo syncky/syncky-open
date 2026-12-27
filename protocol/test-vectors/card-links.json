@@ -1,0 +1,2099 @@
+{
+  "format": 1,
+  "generated_by": "syncky-core GenerateProtocolArtifacts",
+  "cases": [
+    {
+      "name": "blocked_http",
+      "link": {
+        "label": "Open",
+        "url": "Http://example.com"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "scheme",
+      "field": "url"
+    },
+    {
+      "name": "blocked_javascript",
+      "link": {
+        "label": "Open",
+        "url": "Javascript://example.com"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "scheme",
+      "field": "url"
+    },
+    {
+      "name": "blocked_data",
+      "link": {
+        "label": "Open",
+        "url": "Data://example.com"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "scheme",
+      "field": "url"
+    },
+    {
+      "name": "blocked_file",
+      "link": {
+        "label": "Open",
+        "url": "File://example.com"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "scheme",
+      "field": "url"
+    },
+    {
+      "name": "blocked_blob",
+      "link": {
+        "label": "Open",
+        "url": "Blob://example.com"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "scheme",
+      "field": "url"
+    },
+    {
+      "name": "blocked_about",
+      "link": {
+        "label": "Open",
+        "url": "About://example.com"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "scheme",
+      "field": "url"
+    },
+    {
+      "name": "blocked_app-settings",
+      "link": {
+        "label": "Open",
+        "url": "App-settings://example.com"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "scheme",
+      "field": "url"
+    },
+    {
+      "name": "blocked_workflow",
+      "link": {
+        "label": "Open",
+        "url": "Workflow://example.com"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "scheme",
+      "field": "url"
+    },
+    {
+      "name": "blocked_itms-services",
+      "link": {
+        "label": "Open",
+        "url": "Itms-services://example.com"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "scheme",
+      "field": "url"
+    },
+    {
+      "name": "blocked_prefs",
+      "link": {
+        "label": "Open",
+        "url": "Prefs://example.com"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "scheme",
+      "field": "url"
+    },
+    {
+      "name": "blocked_app-prefs",
+      "link": {
+        "label": "Open",
+        "url": "App-prefs://example.com"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "scheme",
+      "field": "url"
+    },
+    {
+      "name": "blocked_telprompt",
+      "link": {
+        "label": "Open",
+        "url": "Telprompt://example.com"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "scheme",
+      "field": "url"
+    },
+    {
+      "name": "blocked_x-apple-example",
+      "link": {
+        "label": "Open",
+        "url": "X-apple-example://example.com"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "scheme",
+      "field": "url"
+    },
+    {
+      "name": "release_scheme",
+      "link": {
+        "label": "Open",
+        "url": "SYNCKY://connect"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "own_app",
+      "field": "url"
+    },
+    {
+      "name": "release_site",
+      "link": {
+        "label": "Open",
+        "url": "https://syncky.app/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "own_domain",
+      "field": "url"
+    },
+    {
+      "name": "release_applinks",
+      "link": {
+        "label": "Open",
+        "url": "https://sub.syncky.app/pair"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "own_domain",
+      "field": "url"
+    },
+    {
+      "name": "release_relay",
+      "link": {
+        "label": "Open",
+        "url": "https://relay.syncky.app/v1"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "own_domain",
+      "field": "url"
+    },
+    {
+      "name": "raw_web",
+      "link": {
+        "label": "Open",
+        "url": "HTTPS://WWW.Example.com/a%2fb?x=%7e#Part"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "Open",
+        "url": "HTTPS://WWW.Example.com/a%2fb?x=%7e#Part",
+        "target": {
+          "kind": "web",
+          "host": "www.example.com"
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "custom_app",
+      "link": {
+        "label": "Open",
+        "url": "Example-App://example.com/a%20b"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "Open",
+        "url": "Example-App://example.com/a%20b",
+        "target": {
+          "kind": "app",
+          "scheme": "example-app"
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "configured_scheme",
+      "link": {
+        "label": "Open",
+        "url": "Preview://open/1"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "own_app",
+      "field": "url"
+    },
+    {
+      "name": "configured_domain",
+      "link": {
+        "label": "Open",
+        "url": "https://sub.preview.example.org/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "own_domain",
+      "field": "url"
+    },
+    {
+      "name": "other_app_own_host",
+      "link": {
+        "label": "Open",
+        "url": "other-app://www.syncky.app/connect"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "own_domain",
+      "field": "url"
+    },
+    {
+      "name": "default_port",
+      "link": {
+        "label": "Open",
+        "url": "https://example.com:443/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "Open",
+        "url": "https://example.com:443/a",
+        "target": {
+          "kind": "web",
+          "host": "example.com",
+          "port": 443
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "lan_port",
+      "link": {
+        "label": "Open",
+        "url": "https://192.168.1.20:8080/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "Open",
+        "url": "https://192.168.1.20:8080/a",
+        "target": {
+          "kind": "web",
+          "host": "192.168.1.20",
+          "port": 8080,
+          "local": true
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "public_ipv4",
+      "link": {
+        "label": "Open",
+        "url": "https://93.184.216.34/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "Open",
+        "url": "https://93.184.216.34/a",
+        "target": {
+          "kind": "web",
+          "host": "93.184.216.34"
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "port_zero",
+      "link": {
+        "label": "Open",
+        "url": "https://example.com:0/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "host",
+      "field": "url"
+    },
+    {
+      "name": "port_leading_zero",
+      "link": {
+        "label": "Open",
+        "url": "https://example.com:0443/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "host",
+      "field": "url"
+    },
+    {
+      "name": "port_too_large",
+      "link": {
+        "label": "Open",
+        "url": "https://example.com:65536/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "host",
+      "field": "url"
+    },
+    {
+      "name": "ipv4_octal",
+      "link": {
+        "label": "Open",
+        "url": "https://0177.0.0.1/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "host",
+      "field": "url"
+    },
+    {
+      "name": "ipv4_five_parts",
+      "link": {
+        "label": "Open",
+        "url": "https://1.2.3.4.5/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "host",
+      "field": "url"
+    },
+    {
+      "name": "ipv4_out_of_range",
+      "link": {
+        "label": "Open",
+        "url": "https://300.1.1.1/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "host",
+      "field": "url"
+    },
+    {
+      "name": "ipv6_with_port",
+      "link": {
+        "label": "Open",
+        "url": "https://[fd00::1]:8123/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "Open",
+        "url": "https://[fd00::1]:8123/a",
+        "target": {
+          "kind": "web",
+          "host": "[fd00::1]",
+          "port": 8123,
+          "local": true
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "ipv6_unbracketed",
+      "link": {
+        "label": "Open",
+        "url": "https://fd00::1/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "host",
+      "field": "url"
+    },
+    {
+      "name": "empty_port",
+      "link": {
+        "label": "Open",
+        "url": "https://example.com:/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "host",
+      "field": "url"
+    },
+    {
+      "name": "username",
+      "link": {
+        "label": "Open",
+        "url": "https://user@example.com/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "host",
+      "field": "url"
+    },
+    {
+      "name": "credentials",
+      "link": {
+        "label": "Open",
+        "url": "https://u:p@example.com/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "host",
+      "field": "url"
+    },
+    {
+      "name": "ipv4",
+      "link": {
+        "label": "Open",
+        "url": "https://127.0.0.1/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "Open",
+        "url": "https://127.0.0.1/a",
+        "target": {
+          "kind": "web",
+          "host": "127.0.0.1",
+          "local": true
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "ipv4_hex",
+      "link": {
+        "label": "Open",
+        "url": "https://0x7f.0x1/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "host",
+      "field": "url"
+    },
+    {
+      "name": "ipv6",
+      "link": {
+        "label": "Open",
+        "url": "https://[::1]/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "Open",
+        "url": "https://[::1]/a",
+        "target": {
+          "kind": "web",
+          "host": "[::1]",
+          "local": true
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "ipv6_expanded_loopback",
+      "link": {
+        "label": "Open",
+        "url": "https://[0:0:0:0:0:0:0:1]/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "Open",
+        "url": "https://[0:0:0:0:0:0:0:1]/a",
+        "target": {
+          "kind": "web",
+          "host": "[0:0:0:0:0:0:0:1]",
+          "local": true
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "ipv6_mapped_private",
+      "link": {
+        "label": "Open",
+        "url": "https://[::ffff:192.168.1.20]/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "Open",
+        "url": "https://[::ffff:192.168.1.20]/a",
+        "target": {
+          "kind": "web",
+          "host": "[::ffff:192.168.1.20]",
+          "local": true
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "ipv6_mapped_public",
+      "link": {
+        "label": "Open",
+        "url": "https://[::ffff:93.184.216.34]/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "Open",
+        "url": "https://[::ffff:93.184.216.34]/a",
+        "target": {
+          "kind": "web",
+          "host": "[::ffff:93.184.216.34]",
+          "local": true
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "ipv6_global_unicast",
+      "link": {
+        "label": "Open",
+        "url": "https://[2001:db8::1]/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "Open",
+        "url": "https://[2001:db8::1]/a",
+        "target": {
+          "kind": "web",
+          "host": "[2001:db8::1]"
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "single_label",
+      "link": {
+        "label": "Open",
+        "url": "https://intranet/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "Open",
+        "url": "https://intranet/a",
+        "target": {
+          "kind": "web",
+          "host": "intranet",
+          "local": true
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "trailing_dot",
+      "link": {
+        "label": "Open",
+        "url": "https://example.com./a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "host",
+      "field": "url"
+    },
+    {
+      "name": "local",
+      "link": {
+        "label": "Open",
+        "url": "https://host.local/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "Open",
+        "url": "https://host.local/a",
+        "target": {
+          "kind": "web",
+          "host": "host.local",
+          "local": true
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "lan",
+      "link": {
+        "label": "Open",
+        "url": "https://host.lan/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "Open",
+        "url": "https://host.lan/a",
+        "target": {
+          "kind": "web",
+          "host": "host.lan",
+          "local": true
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "internal",
+      "link": {
+        "label": "Open",
+        "url": "https://host.internal/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "Open",
+        "url": "https://host.internal/a",
+        "target": {
+          "kind": "web",
+          "host": "host.internal",
+          "local": true
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "home_arpa",
+      "link": {
+        "label": "Open",
+        "url": "https://host.home.arpa/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "Open",
+        "url": "https://host.home.arpa/a",
+        "target": {
+          "kind": "web",
+          "host": "host.home.arpa",
+          "local": true
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "localhost",
+      "link": {
+        "label": "Open",
+        "url": "https://host.localhost/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "Open",
+        "url": "https://host.localhost/a",
+        "target": {
+          "kind": "web",
+          "host": "host.localhost",
+          "local": true
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "unicode_host",
+      "link": {
+        "label": "Open",
+        "url": "https://bücher.example/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "host",
+      "field": "url"
+    },
+    {
+      "name": "encoded_host",
+      "link": {
+        "label": "Open",
+        "url": "https://b%C3%BCcher.example/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "host",
+      "field": "url"
+    },
+    {
+      "name": "unicode_dot",
+      "link": {
+        "label": "Open",
+        "url": "https://www。example.com/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "host",
+      "field": "url"
+    },
+    {
+      "name": "punycode_host",
+      "link": {
+        "label": "Open",
+        "url": "https://xn--bcher-kva.example/a"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "Open",
+        "url": "https://xn--bcher-kva.example/a",
+        "target": {
+          "kind": "web",
+          "host": "xn--bcher-kva.example"
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "unicode_path",
+      "link": {
+        "label": "Open",
+        "url": "https://example.com/café"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "invalid",
+      "field": "url"
+    },
+    {
+      "name": "encoded_path",
+      "link": {
+        "label": "Open",
+        "url": "https://example.com/caf%C3%A9"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "Open",
+        "url": "https://example.com/caf%C3%A9",
+        "target": {
+          "kind": "web",
+          "host": "example.com"
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "bidi_path",
+      "link": {
+        "label": "Open",
+        "url": "https://example.com/a‮b"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "invalid",
+      "field": "url"
+    },
+    {
+      "name": "space_in_url",
+      "link": {
+        "label": "Open",
+        "url": "https://example.com/a b"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "invalid",
+      "field": "url"
+    },
+    {
+      "name": "control_in_url",
+      "link": {
+        "label": "Open",
+        "url": "https://example.com/ab"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "invalid",
+      "field": "url"
+    },
+    {
+      "name": "url_long",
+      "link": {
+        "label": "Open",
+        "url": "https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "Open",
+        "url": "https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target": {
+          "kind": "web",
+          "host": "example.com"
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "call",
+      "link": {
+        "label": "Open",
+        "url": "tel:%2B43%20123"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "Open",
+        "url": "tel:%2B43%20123",
+        "target": {
+          "kind": "call",
+          "recipients": [
+            "+43 123"
+          ]
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "facetime",
+      "link": {
+        "label": "Open",
+        "url": "facetime:alice%40example.com"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "Open",
+        "url": "facetime:alice%40example.com",
+        "target": {
+          "kind": "facetime",
+          "recipients": [
+            "alice@example.com"
+          ]
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "facetime_audio",
+      "link": {
+        "label": "Open",
+        "url": "facetime-audio:+43123"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "Open",
+        "url": "facetime-audio:+43123",
+        "target": {
+          "kind": "facetime_audio",
+          "recipients": [
+            "+43123"
+          ]
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "sms",
+      "link": {
+        "label": "Open",
+        "url": "sms:+43123,%2B43999"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "Open",
+        "url": "sms:+43123,%2B43999",
+        "target": {
+          "kind": "message",
+          "recipients": [
+            "+43123",
+            "+43999"
+          ]
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "sms_query",
+      "link": {
+        "label": "Open",
+        "url": "sms:+43123?body=Hi"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "message_body",
+      "field": "url"
+    },
+    {
+      "name": "sms_ampersand",
+      "link": {
+        "label": "Open",
+        "url": "sms:+43123&body=Hi"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "message_body",
+      "field": "url"
+    },
+    {
+      "name": "sms_semicolon",
+      "link": {
+        "label": "Open",
+        "url": "sms:+43123;body=Hi"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "message_body",
+      "field": "url"
+    },
+    {
+      "name": "sms_escaped_separator",
+      "link": {
+        "label": "Open",
+        "url": "sms:+43123%3Bbody%3DHi"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "message_body",
+      "field": "url"
+    },
+    {
+      "name": "sms_fragment",
+      "link": {
+        "label": "Open",
+        "url": "sms:+43123#extra"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_recipient",
+      "field": "url"
+    },
+    {
+      "name": "mail_recipients",
+      "link": {
+        "label": "Open",
+        "url": "mailto:a@example.com,b@example.com?%74o=c%40example.com&CC=d@example.com&bcc=e@example.com,f@example.com"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "Open",
+        "url": "mailto:a@example.com,b@example.com?%74o=c%40example.com&CC=d@example.com&bcc=e@example.com,f@example.com",
+        "target": {
+          "kind": "email",
+          "recipients": [
+            "a@example.com",
+            "b@example.com",
+            "c@example.com",
+            "d@example.com",
+            "e@example.com",
+            "f@example.com"
+          ]
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "mail_query_only",
+      "link": {
+        "label": "Open",
+        "url": "mailto:?to=a@example.com"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "Open",
+        "url": "mailto:?to=a@example.com",
+        "target": {
+          "kind": "email",
+          "recipients": [
+            "a@example.com"
+          ]
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "mail_bad_header_name",
+      "link": {
+        "label": "Open",
+        "url": "mailto:a@example.com?%7X=b@example.com"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_recipient",
+      "field": "url"
+    },
+    {
+      "name": "mail_empty_recipient",
+      "link": {
+        "label": "Open",
+        "url": "mailto:a@example.com?cc="
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_recipient",
+      "field": "url"
+    },
+    {
+      "name": "mail_quoted_recipient",
+      "link": {
+        "label": "Open",
+        "url": "mailto:a@example.com?cc=%22b%22@example.com"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_recipient",
+      "field": "url"
+    },
+    {
+      "name": "bad_recipient_escape",
+      "link": {
+        "label": "Open",
+        "url": "tel:%GG"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_recipient",
+      "field": "url"
+    },
+    {
+      "name": "bad_recipient_utf8",
+      "link": {
+        "label": "Open",
+        "url": "tel:%C0%AF"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_recipient",
+      "field": "url"
+    },
+    {
+      "name": "empty_recipient",
+      "link": {
+        "label": "Open",
+        "url": "facetime:"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_recipient",
+      "field": "url"
+    },
+    {
+      "name": "recipient_control",
+      "link": {
+        "label": "Open",
+        "url": "sms:+43%00"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_recipient",
+      "field": "url"
+    },
+    {
+      "name": "recipient_bidi",
+      "link": {
+        "label": "Open",
+        "url": "mailto:%E2%80%AEa@example.com"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_recipient",
+      "field": "url"
+    },
+    {
+      "name": "shortcuts_open",
+      "link": {
+        "label": "Open",
+        "url": "shortcuts://open-shortcut?name=Add%20Note"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "Open",
+        "url": "shortcuts://open-shortcut?name=Add%20Note",
+        "target": {
+          "kind": "shortcut",
+          "action": "open",
+          "name": "Add Note"
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "shortcuts_run_no_input",
+      "link": {
+        "label": "Open",
+        "url": "shortcuts://run-shortcut?name=A%2BB"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "Open",
+        "url": "shortcuts://run-shortcut?name=A%2BB",
+        "target": {
+          "kind": "shortcut",
+          "action": "run",
+          "name": "A+B"
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "shortcuts_run_text",
+      "link": {
+        "label": "Open",
+        "url": "shortcuts://run-shortcut?name=Add%20Note&input=text&text=Line%201%0ALine%202%09Tab"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "Open",
+        "url": "shortcuts://run-shortcut?name=Add%20Note&input=text&text=Line%201%0ALine%202%09Tab",
+        "target": {
+          "kind": "shortcut",
+          "action": "run",
+          "name": "Add Note",
+          "input": "Line 1\nLine 2\tTab"
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "shortcuts_bare",
+      "link": {
+        "label": "Open",
+        "url": "shortcuts://"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_shortcut",
+      "field": "url"
+    },
+    {
+      "name": "shortcuts_clipboard",
+      "link": {
+        "label": "Open",
+        "url": "shortcuts://run-shortcut?name=A&input=clipboard"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_shortcut",
+      "field": "url"
+    },
+    {
+      "name": "shortcuts_import",
+      "link": {
+        "label": "Open",
+        "url": "shortcuts://import-shortcut?name=A"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_shortcut",
+      "field": "url"
+    },
+    {
+      "name": "shortcuts_create",
+      "link": {
+        "label": "Open",
+        "url": "shortcuts://create-shortcut?name=A"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_shortcut",
+      "field": "url"
+    },
+    {
+      "name": "shortcuts_gallery",
+      "link": {
+        "label": "Open",
+        "url": "shortcuts://gallery?name=A"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_shortcut",
+      "field": "url"
+    },
+    {
+      "name": "shortcuts_callback_route",
+      "link": {
+        "label": "Open",
+        "url": "shortcuts://x-callback-url/run-shortcut?name=A"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_shortcut",
+      "field": "url"
+    },
+    {
+      "name": "shortcuts_unknown",
+      "link": {
+        "label": "Open",
+        "url": "shortcuts://run-shortcut?name=A&extra=B"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_shortcut",
+      "field": "url"
+    },
+    {
+      "name": "shortcuts_repeated",
+      "link": {
+        "label": "Open",
+        "url": "shortcuts://run-shortcut?name=A&%6Eame=B"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_shortcut",
+      "field": "url"
+    },
+    {
+      "name": "shortcuts_bad_escape",
+      "link": {
+        "label": "Open",
+        "url": "shortcuts://run-shortcut?name=%Z1"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_shortcut",
+      "field": "url"
+    },
+    {
+      "name": "shortcuts_malformed",
+      "link": {
+        "label": "Open",
+        "url": "shortcuts://run-shortcut?name=A&text"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_shortcut",
+      "field": "url"
+    },
+    {
+      "name": "shortcuts_missing_name",
+      "link": {
+        "label": "Open",
+        "url": "shortcuts://run-shortcut?input=text&text=A"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_shortcut",
+      "field": "url"
+    },
+    {
+      "name": "shortcuts_empty_name",
+      "link": {
+        "label": "Open",
+        "url": "shortcuts://run-shortcut?name="
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_shortcut",
+      "field": "url"
+    },
+    {
+      "name": "shortcuts_plus",
+      "link": {
+        "label": "Open",
+        "url": "shortcuts://run-shortcut?name=A+B"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_shortcut",
+      "field": "url"
+    },
+    {
+      "name": "shortcuts_name_control",
+      "link": {
+        "label": "Open",
+        "url": "shortcuts://run-shortcut?name=A%0AB"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_shortcut",
+      "field": "url"
+    },
+    {
+      "name": "shortcuts_name_bidi",
+      "link": {
+        "label": "Open",
+        "url": "shortcuts://run-shortcut?name=A%E2%80%8FB"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_shortcut",
+      "field": "url"
+    },
+    {
+      "name": "shortcuts_text_control",
+      "link": {
+        "label": "Open",
+        "url": "shortcuts://run-shortcut?name=A&input=text&text=%0D"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_shortcut",
+      "field": "url"
+    },
+    {
+      "name": "shortcuts_text_bidi",
+      "link": {
+        "label": "Open",
+        "url": "shortcuts://run-shortcut?name=A&input=text&text=%E2%80%AE"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_shortcut",
+      "field": "url"
+    },
+    {
+      "name": "shortcuts_text_without_input",
+      "link": {
+        "label": "Open",
+        "url": "shortcuts://run-shortcut?name=A&text=B"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_shortcut",
+      "field": "url"
+    },
+    {
+      "name": "shortcuts_input_without_text",
+      "link": {
+        "label": "Open",
+        "url": "shortcuts://run-shortcut?name=A&input=text"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_shortcut",
+      "field": "url"
+    },
+    {
+      "name": "shortcuts_input_on_open",
+      "link": {
+        "label": "Open",
+        "url": "shortcuts://open-shortcut?name=A&input=text&text=B"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_shortcut",
+      "field": "url"
+    },
+    {
+      "name": "shortcuts_fragment",
+      "link": {
+        "label": "Open",
+        "url": "shortcuts://run-shortcut?name=A#B"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_shortcut",
+      "field": "url"
+    },
+    {
+      "name": "empty_label",
+      "link": {
+        "label": "",
+        "url": "https://example.org"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_label",
+      "field": "label"
+    },
+    {
+      "name": "blank_label",
+      "link": {
+        "label": " ",
+        "url": "https://example.org"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_label",
+      "field": "label"
+    },
+    {
+      "name": "control_label",
+      "link": {
+        "label": "Open\nthis",
+        "url": "https://example.org"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_label",
+      "field": "label"
+    },
+    {
+      "name": "bidi_label",
+      "link": {
+        "label": "Open⁦",
+        "url": "https://example.org"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_label",
+      "field": "label"
+    },
+    {
+      "name": "rtl_label",
+      "link": {
+        "label": "افتح",
+        "url": "https://example.org"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "افتح",
+        "url": "https://example.org",
+        "target": {
+          "kind": "web",
+          "host": "example.org"
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "grapheme_label",
+      "link": {
+        "label": "👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻",
+        "url": "https://example.org"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻",
+        "url": "https://example.org",
+        "target": {
+          "kind": "web",
+          "host": "example.org"
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "long_label",
+      "link": {
+        "label": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+        "url": "https://example.org"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "accepted",
+      "normalized": {
+        "label": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+        "url": "https://example.org",
+        "target": {
+          "kind": "web",
+          "host": "example.org"
+        },
+        "link_policy": 1
+      }
+    },
+    {
+      "name": "shortcuts_callback_success",
+      "link": {
+        "label": "Open",
+        "url": "shortcuts://run-shortcut?name=A&x-success=example"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_shortcut",
+      "field": "url"
+    },
+    {
+      "name": "shortcuts_callback_error",
+      "link": {
+        "label": "Open",
+        "url": "shortcuts://run-shortcut?name=A&x-error=example"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_shortcut",
+      "field": "url"
+    },
+    {
+      "name": "shortcuts_callback_cancel",
+      "link": {
+        "label": "Open",
+        "url": "shortcuts://run-shortcut?name=A&x-cancel=example"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_shortcut",
+      "field": "url"
+    },
+    {
+      "name": "shortcuts_callback_source",
+      "link": {
+        "label": "Open",
+        "url": "shortcuts://run-shortcut?name=A&x-source=example"
+      },
+      "own_schemes": [
+        "preview"
+      ],
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "outcome": "dropped",
+      "reason": "bad_shortcut",
+      "field": "url"
+    }
+  ]
+}

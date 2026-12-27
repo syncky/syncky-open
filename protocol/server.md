@@ -30,7 +30,7 @@ In the app, open Settings › Connections › **+**. Then choose one of these:
 - **Server or automation**, or one of the templates under "Start from a template" (Home Assistant, InfluxDB, n8n, Node-RED, Health Auto Export server). A template fills in the format and the URL path. You add the address and the token.
 - **Paste a setup link**. Your server prints a webhook setup link (`https://syncky.app/connect#…`) or a QR code, and the app fills in everything for review and confirmation (section 9).
 
-Then tap **Check connection**. The app sends one test request with every header, auth and signature included, and no health data. There is no handshake or challenge step: this test is an ordinary request. Setting up and checking is free. **Free during launch.** See [launch access and pricing](https://syncky.app/pricing).
+Then tap **Check connection**. The app sends one test request with every header, auth and signature included, and no health data. There is no handshake or challenge step: this test is an ordinary request. Setting up and checking is free. Sync covers direct-server delivery and supported write-back. If Launch covers you, both are included at no charge until your Launch grace ends. See [pricing](https://syncky.app/pricing).
 
 The server screen also has these settings:
 
@@ -133,7 +133,7 @@ Older receivers may ignore this additive field and continue handling raw samples
 
 ### Full-depth periods and local files
 
-The direct-server and file pickers default to two calendar years and allow an earlier From without an app history-depth floor. Exporting to a local file is always free, for any period. Sending history to a direct server: **Free during launch.** See [launch access and pricing](https://syncky.app/pricing). Agent replay and incremental sync keep their history-window limits. Full history never goes through relay or agents.
+The direct-server and file pickers default to two calendar years and allow an earlier From without an app history-depth floor. Exporting to a local file is always free, for any period. Sync covers sending history to a direct server. If Launch covers you, this is included at no charge until your Launch grace ends. See [pricing](https://syncky.app/pricing). Agent replay and incremental sync keep their history-window limits. Full history never goes through relay or agents.
 
 Mixed native history keeps the last 90 calendar days raw, relative to confirmation time in the captured time zone. Older complete quantity days use summaries; partial boundary days and quantities crossing the summary-span boundary stay whole and raw without overlapping summary coverage. Workouts, sleep, other categories, characteristics, raw activity summaries and series retain their raw forms across the whole period. HAE, CSV and Influx always collect quantities raw. An empty readable day advances progress without inventing zero summaries; an empty query does not prove read permission.
 
@@ -506,7 +506,7 @@ To print a QR code in a terminal, pipe the link into a QR tool, for example with
 
 Your server can add records to Apple Health. The app reads a reply only when:
 
-- **Accept writes to Health** is on for the server and server writing is unlocked, including free access during launch;
+- **Accept writes to Health** is on for the server and the app has server write access through Sync or Launch;
 - the reply answers a **data** request with `2xx`. Replies to Check connection, to the results request and to archive calls are not read as commands;
 - the reply is at most 65,536 bytes, has `Content-Type: application/json` and is exactly a commands message.
 
@@ -557,6 +557,7 @@ The same two commands, one per line for reading:
 
 Rules for commands (schema: [`schemas/inner-commands.schema.json`](schemas/inner-commands.schema.json)):
 
+- Direct-server replies support the Health `write` and `delete` branches. The schema's `action` branch is for paired agents and is refused in server replies.
 - `command_id` matches `^[A-Za-z0-9_.:-]{1,64}$`, and `version` starts at 1.
 - A quantity write has a number `value` and a `unit` from the type's unit family in [`units.json`](units.json). A category write has the value's name and no unit.
 - Only quantity and category types with `"write": true` in [`types.json`](types.json) can be written, and only within the type's bounds. The user must also allow the type in the Health permission sheet.
@@ -654,7 +655,7 @@ The app sends:
 - when the app opens, at most once a minute;
 - when the user taps **Sync now**.
 
-Everything except **Sync now** needs **Sync** access, including free access during launch. iOS decides when a locked iPhone wakes up, so expect bursts, not a fixed schedule. Sync to a new server starts with the history window, the last 30 days by default. Several deliveries or sync runs may be needed to finish it.
+With Sync or Launch access, all these triggers are available. An existing Manual purchase also covers **Sync now** and direct-server history sends. iOS decides when a locked iPhone wakes up, so expect bursts, not a fixed schedule. Sync to a new server starts with the history window, the last 30 days by default. Several deliveries or sync runs may be needed to finish it.
 
 ## 13. Local network and remote access
 

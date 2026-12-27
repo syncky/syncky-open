@@ -3183,6 +3183,21 @@
       "hc_mapping": "one_to_one"
     },
     {
+      "name": "hip_circumference",
+      "kind": "quantity",
+      "hk": "HKQuantityTypeIdentifierHipCircumference",
+      "unit": "cm",
+      "aggregation": "discrete",
+      "interval_sums": false,
+      "write": true,
+      "min": 0,
+      "max": 1000000000,
+      "max_span_s": 172800,
+      "computed_by_apple": false,
+      "hc": null,
+      "hc_mapping": "none"
+    },
+    {
       "name": "inhaler_usage",
       "kind": "quantity",
       "hk": "HKQuantityTypeIdentifierInhalerUsage",
@@ -4606,6 +4621,25 @@
         {
           "name": "vi",
           "hk_raw": 6
+        }
+      ]
+    },
+    {
+      "name": "reference_sex",
+      "hk": "HKCharacteristicTypeIdentifierReferenceSex",
+      "format": "enum",
+      "values": [
+        {
+          "name": "not_set",
+          "hk_raw": 0
+        },
+        {
+          "name": "female",
+          "hk_raw": 1
+        },
+        {
+          "name": "male",
+          "hk_raw": 2
         }
       ]
     },

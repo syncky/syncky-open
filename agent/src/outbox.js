@@ -7,8 +7,10 @@ import { retryHomeLock } from "./thin-lock.js";
 import { privateStat, removePrivateFile, syncDirectory, withHomeLock } from "./protected-files.js";
 import { iterateInbox, committedInboxRecord } from "./inbox.js";
 import { activateResponseWaits, completeResponseWaits, RESPONSE_WAIT_MS } from "./response-waits.js";
-import { isAccessEnvelope, MAX_ACCESS_ENVELOPE_BYTES, MAX_CONTROL_ENVELOPE_BYTES } from './thin-transport.js';
+import { isAccessEnvelope, LEGACY_CONTROL_ENVELOPE_BYTES, MAX_ACCESS_ENVELOPE_BYTES, MAX_CONTROL_ENVELOPE_BYTES } from './thin-transport.js';
 import { v1AccessMember } from './pairing-access.js';
+import { isTimestamp } from './encoding.js';
+import { isHomeAction } from './home-cards.js';
 
 const relayCodes = new Set([...RELAY_ERROR_CODES, ...RELAY_CLIENT_ERROR_CODES]);
 const relayCause = error => ({
@@ -22,10 +24,15 @@ export function sendReceipt(entry) {
   const access = ['access_request', 'access_reply'].includes(entry.type) && typeof entry.body === 'string' && isAccessEnvelope(JSON.parse(entry.body));
   const bytes = access ? Buffer.byteLength(entry.body) : 0;
   if (access) receipt.envelope_bytes = bytes;
-  if (entry.state === 'sent' && entry.type === 'access_request' && bytes > MAX_CONTROL_ENVELOPE_BYTES) receipt.notice = LARGE_ACCESS_ACCEPTED_NOTICE;
+  if (entry.state === 'sent' && entry.type === 'access_request' && bytes > LEGACY_CONTROL_ENVELOPE_BYTES) receipt.notice = LARGE_ACCESS_ACCEPTED_NOTICE;
   if (['pending', 'failed'].includes(entry.state) && entry.code) {
     if (entry.code !== 'target_revoked' && (entry.relay_code != null || entry.relay_status != null)) Object.assign(receipt, relayCause({ code: entry.relay_code, status: entry.relay_status }));
-    const hint = receipt.relay_status === 413 && bytes > MAX_CONTROL_ENVELOPE_BYTES ? ACCESS_RELAY_HINT : errorHint(receipt.relay_code ?? entry.code);
+    if (entry.state === 'failed' && receipt.relay_code === 'feature_off') {
+      if (isTimestamp(entry.not_before)) receipt.not_before = entry.not_before;
+      if (entry.invited === true) receipt.invited = true;
+      if (isTimestamp(entry.invite_after)) receipt.invite_after = entry.invite_after;
+    }
+    const hint = receipt.relay_status === 413 && bytes > LEGACY_CONTROL_ENVELOPE_BYTES ? ACCESS_RELAY_HINT : errorHint(receipt.relay_code ?? entry.code);
     receipt.hint = (entry.state === 'pending' ? 'Queued; the receiver retries after the receipt deadline. ' : 'Terminal receipt; this send will not retry. ') + hint;
   }
   return receipt;
@@ -35,7 +42,9 @@ export function createOutbox({ home, relay, fs, now = () => new Date(), maxAttem
   const queue = createCipherFiles(home, "outbox", { fs }), active = new Map();
   const owner = `${process.pid}:${randomUUID()}`;
   const laneOf = entry => {
-    const e = JSON.parse(entry.body), marker = Object.keys(e).find(k => !["v", "msg_id", "kind", "from", "created_at", "recipients", "nonce", "ciphertext"].includes(k));
+    const e = JSON.parse(entry.body);
+    if (Object.hasOwn(e, "feature")) return isHomeAction(e.feature) ? "home" : entry.kind;
+    const marker = Object.keys(e).find(k => !["v", "msg_id", "kind", "from", "created_at", "recipients", "nonce", "ciphertext"].includes(k));
     return marker ? `marker:${marker}` : entry.kind;
   };
   const candidates = () => retryHomeLock(() => cipherEntries(home, "outbox", { fs }));
@@ -52,9 +61,11 @@ export function createOutbox({ home, relay, fs, now = () => new Date(), maxAttem
       const state = readHomeState(home, { fs });
       const protectedConfirmations = new Set(Object.values(state.pairings)
         .filter(row => v1AccessMember(state, row) && !row.v1_request?.queued).map(row => row.v1_confirmation));
-      const receipts = cipherEntries(home, "outbox", { fs }).filter(e => ["sent", "failed"].includes(e.state)).sort((a, b) => a.msg_id.localeCompare(b.msg_id));
+      const entries = cipherEntries(home, "outbox", { fs });
+      const dependencies = new Set(entries.filter(e => e.state === "pending").map(e => e.depends_on));
+      const receipts = entries.filter(e => ["sent", "failed"].includes(e.state)).sort((a, b) => a.msg_id.localeCompare(b.msg_id));
       for (const entry of receipts.slice(0, -100)) {
-        if (protectedConfirmations.has(entry.msg_id) || (entry.pairing_id && liveV1Request(state, entry, now().getTime())
+        if (dependencies.has(entry.msg_id) || protectedConfirmations.has(entry.msg_id) || (entry.pairing_id && liveV1Request(state, entry, now().getTime())
           && !state.pairings[entry.pairing_id].v1_request.queued)) continue;
         if (entry.state === "sent" && entry.response_waits?.length && !recovered.has(entry.msg_id)) continue;
         removePrivateFile(join(home, "outbox", `${entry.msg_id}.json`), { fs });
@@ -62,8 +73,18 @@ export function createOutbox({ home, relay, fs, now = () => new Date(), maxAttem
     }, { fs }));
   };
   async function lane(laneId, signal) {
-    for (const entry of (await candidates()).filter(e => e.state === "pending" && laneOf(e) === laneId)) {
+    const pending = (await candidates()).filter(e => e.state === "pending" && laneOf(e) === laneId);
+    const failDependent = entry => change(entry.msg_id, { state: "failed", code: "send_failed" }, e => e.state === "pending");
+    for (const entry of pending) {
       signal?.throwIfAborted();
+      if (entry.depends_on) {
+        const card = (await candidates()).find(e => e.msg_id === entry.depends_on);
+        if (card?.state === "pending") continue;
+        if (card?.state !== "sent") {
+          await failDependent(entry);
+          continue;
+        }
+      }
       const state = await retryHomeLock(() => readHomeState(home, { fs }));
       if (Math.max(state.transport.send_lanes?.[laneId] ?? 0, laneId === "data" ? Number(state.transport.commands_retry_at) || 0 : 0) > now().getTime()) break;
       if (entry.to?.some(id => state.members[id]?.state !== "confirmed" || state.members[id]?.unpair_reason != null) || [true, "1"].includes(state.transport.hub_deleted) || [true, "1"].includes(state.transport.hub_revoked)) {
@@ -96,8 +117,14 @@ export function createOutbox({ home, relay, fs, now = () => new Date(), maxAttem
         const retryable = limited || err.status === 0 || err.status >= 500 || ["timeout", "network_error"].includes(err.code) || signal?.aborted;
         const retryAt = now().getTime() + (retryable && Number.isFinite(err.retryAfterS) && err.retryAfterS >= 0 ? err.retryAfterS * 1000 : Math.min(60000, 1000 * 2 ** Math.min(failures, 10)));
         if (limited) await retryHomeLock(() => updateHomeState(home, s => { s.transport.send_lanes ??= {}; s.transport.send_lanes[laneId] = Math.max(s.transport.send_lanes[laneId] ?? 0, retryAt); }, { fs }));
-        await change(entry.msg_id, { state: retryable && failures < maxAttempts ? "pending" : "failed", failures, ...relayCause(err), code: limited ? "rate_limited" : retryable ? "send_retry" : "send_failed",
+        const failed = await change(entry.msg_id, { state: retryable && failures < maxAttempts ? "pending" : "failed", failures, ...relayCause(err), code: limited ? "rate_limited" : retryable ? "send_retry" : "send_failed",
+          not_before: err.code === 'feature_off' && isTimestamp(err.details?.not_before) ? err.details.not_before : undefined,
+          invited: err.code === 'feature_off' && err.details?.invited === true ? true : undefined,
+          invite_after: err.code === 'feature_off' && isTimestamp(err.details?.invite_after) ? err.details.invite_after : undefined,
           next_attempt_at: retryAt, retry_after_until: limited ? retryAt : 0, lease_owner: null, lease_until: 0 }, owned);
+        if (failed?.state === "failed") {
+          for (const dependent of pending) if (dependent.depends_on === entry.msg_id) await failDependent(dependent);
+        }
         break;
       } finally { timers.clearTimeout(timer); }
       await change(entry.msg_id, { state: "sent", seq: result.seq, sent_at: now().toISOString(), code: null, relay_code: null, relay_status: null,

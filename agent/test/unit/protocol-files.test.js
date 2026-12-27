@@ -36,6 +36,7 @@ describe("protocol-files", () => {
   it("loads vectors by name with or without the .json suffix", () => {
     assert.deepEqual(loadVectors("fingerprints"), loadVectors("fingerprints.json"));
     assert.equal(loadVectors("keys").agent.member_id, "m_agent_1");
+    for (const file of ["card-format", "card-links"]) assert.ok(loadVectors(file).cases.length > 0);
   });
 
   it("reports a missing file and invalid JSON by relative path", () => {
@@ -72,6 +73,7 @@ describe("protocol-files", () => {
         "inner-sync.schema.json",
         "inner-system.schema.json",
         "messages.schema.json",
+        "read-answer.schema.json",
         "system-event.schema.json",
         "test-vectors.schema.json",
         "types.schema.json",

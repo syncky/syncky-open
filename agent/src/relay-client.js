@@ -24,8 +24,10 @@ export const RELAY_ERROR_CODES = Object.freeze([
   "invalid_assertion",
   "attestation_required",
   "forbidden",
+  "feature_off",
   "not_found",
   "pairing_not_found",
+  "unknown_agent",
   "unknown_recipient",
   "method_not_allowed",
   "msg_id_conflict",
@@ -260,10 +262,11 @@ export function createRelayClient({
   return {
     baseUrl: base,
       get pollIntervalS() { return effectivePollIntervalS(); },
-    openSocket: typeof WebSocket === "function" ? () => {
+    openSocket: typeof WebSocket === "function" ? ({ alwaysOn = false } = {}) => {
       if (typeof token !== "string") throw new TypeError("relay client has no token");
       const endpoint = new URL("/v1/socket", base);
       endpoint.protocol = endpoint.protocol === "https:" ? "wss:" : "ws:";
+      if (alwaysOn) endpoint.searchParams.set("lease", "always_on");
       return new WebSocket(endpoint, { headers: { Authorization: `Bearer ${token}` } });
     } : undefined,
 

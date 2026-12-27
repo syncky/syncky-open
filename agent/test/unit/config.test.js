@@ -274,6 +274,14 @@ describe("config", () => {
       }
       assert.throws(() => resolveConfig({ env: { SYNCKY_FAST_PATH: "false" } }), { code: "invalid_config" });
     });
+
+    it("lets the receiver opt out of the always-on lease from its home or environment", () => {
+      const file = { always_on: "off" };
+      assert.equal(resolveConfig({ env: {} }).always_on, "on");
+      assert.equal(resolveConfig({ env: {}, file }).always_on, "off");
+      assert.equal(resolveConfig({ env: { SYNCKY_ALWAYS_ON: "on" }, file }).always_on, "on");
+      assert.throws(() => resolveConfig({ env: { SYNCKY_ALWAYS_ON: "false" } }), { code: "invalid_config" });
+    });
   });
 
   describe("load/save", () => {
@@ -297,9 +305,10 @@ describe("config", () => {
     });
 
     it("round-trips the fast path opt-out", () => {
-      saveConfig(t.home, { fast_path: "off" });
+      saveConfig(t.home, { fast_path: "off", always_on: "off" });
       assert.equal(loadConfigFile(t.home).fast_path, "off");
       assert.equal(loadConfig(t.home, { env: {} }).fast_path, "off");
+      assert.equal(loadConfig(t.home, { env: {} }).always_on, "off");
       assert.throws(() => saveConfig(t.home, { fast_path: false }), { code: "invalid_config" });
     });
 

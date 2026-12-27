@@ -1,11 +1,33 @@
 import { CONFIG_ENV, POLL_INTERVAL_MIN_S, POLL_INTERVAL_MAX_S } from './config.js';
-export const PAIRING_SIZE_HINT = 'The requested scope exceeds the 12000-byte encrypted pairing limit or the 131072-byte access reply limit. Use fewer types in this pairing, then request the rest with send --type access_request after confirmation.';
+import { HOME_STATUS_PER_HOUR, MAX_CARD_BYTES, MAX_HOME_CHANGES, MAX_STORED_CARD_BYTES } from './home-limits.generated.js';
+export const PAIRING_SIZE_HINT = 'Use fewer types in this pairing, then request the rest with send --type access_request after confirmation.';
 export const ACCESS_SIZE_HINT = 'The request or largest possible reply exceeds the 131072-byte access envelope limit. Send fewer types per request. Update Syncky on the phone before sending requests above 4096 bytes.';
 export const DIAGNOSTICS_TTL_HINT = 'A diagnostics request requires a 24-hour lifetime. Set expires_at exactly 24 hours after created_at.';
 export const ACCESS_RELAY_HINT = 'This relay rejected the larger access request. Reduce the requested types so the encrypted request fits 4096 bytes, or contact Syncky support.';
 export const LARGE_ACCESS_ACCEPTED_NOTICE = 'Syncky 0.1.5 drops access requests above 4096 bytes. Update Syncky on the phone or choose Health data on the phone.';
 export const LARGE_ACCESS_EXPIRED_NOTICE = 'No access reply arrived before the request expired. Check that Syncky is updated and the phone is online. On Syncky 0.1.5, choose Health data on the phone or send a smaller request that fits 4096 bytes.';
 export const V1_ACCESS_EXPIRED_NOTICE = 'No access reply arrived before the request sent after fingerprint confirmation expired. Check Syncky on the phone. Ask for explicit owner approval before sending another access request.';
+export const READ_HINTS = Object.freeze({
+  waiting: 'No complete answer has arrived yet. Keep the receiver running and check again later with the same command_id. Do not resend while the read is waiting.',
+  no_answer: 'The agent has no complete answer for this wait. Check the receiver and look again with the same command_id and version. Do not resend solely because the answer is missing.',
+  not_sent: 'The agent recorded a final send failure. Check the receipt before considering another request. Delivery may be uncertain.',
+  refused: 'The phone did not apply the request. Check outcome for the status and any reason or detail.',
+  paused: 'Wait for the owner to tap Resume and for status to list this reading again.',
+  bad_name: 'For a read, refresh read targets after the next sync and use its exact name and matching set token. Do not retry without the name to bypass the refusal.',
+  queued: 'The read is still queued for delivery. Keep the receiver running and do not resend it.',
+  unknown: 'No matching send, tracked wait or answer part was found for this phone, command ID and selected version. Check the command_id, the version and the selected phone.',
+});
+const READ_INPUT_HINTS = {
+  bad_kind: 'Read calendar, busy, free or reminders.',
+  bad_hours: 'Use --duration 30m, --hours 09:00-17:00 and an optional --buffer 10m.',
+  bad_range: 'Use a period whose end is after its start and at most 92 days long. Use nonnegative whole Unix seconds or ISO 8601 date-times from the Unix epoch onward with Z or an offset.',
+  bad_completed: "For reminders, 'no' (default) returns open reminders and takes no period. Use 'only' for reminders completed in the period or 'all' for those plus all open reminders. Both 'only' and 'all' require a period of at most 92 days. Calendar reads take no completed value.",
+  no_read_names: 'The phone lists this reading but sent no names this agent may read by, so nothing was sent. Names under action_targets are where the agent may add items, not what it may read. Ask the owner to check the lists or calendars this agent may read in Agent Toolkit, then try again after the next sync. Read without a name only if the owner approved reading across all allowed destinations.',
+  not_readable: 'Check read targets for an exact name. If the intended destination is missing or ambiguous, check with the owner. Do not retry without a name to bypass this error.',
+  bad_command_id: 'A command_id has 1–64 letters, digits or the characters _ . : -.',
+  bad_version: 'A version is a whole number of at least 1.',
+  not_a_read: 'This command_id belongs to a command that is not a calendar or reminder read.',
+};
 const PAIR_PICK_WRONG_HINT = "The code picked on the iPhone did not match, came too late, or was for a replaced link";
 
 export const ERROR_GUIDANCE = Object.freeze({
@@ -18,6 +40,7 @@ export const ERROR_GUIDANCE = Object.freeze({
   "member_revoked": "This member was revoked. Stop sending to it, retain history and tell the owner.",
   "aead_failed": "Ciphertext authentication failed. Stop processing this message and check local keys and sender trust; do not bypass verification.",
   "already_initialized": "This home already has an identity. Reuse it; init cannot overwrite it.",
+  "action_unavailable": "The target phone's last reported action list does not include Find phone, or no action list has arrived; nothing was queued or sent. Ask the owner to check Find phone in Connections › this agent › Agent Toolkit (Actions in earlier versions). It may be off, lack iOS permission, be paused or be unavailable. Do not ask the owner to toggle it merely because of this reply. If they choose to enable or resume it, let the phone sync and check its action list again before sending. See the Find phone guide.",
   "ambiguous_target": "There is not exactly one confirmed phone. Check status and select one with --to <member_id>.",
   "attestation_required": "The phone must complete App Attest before this relay operation. Ask the owner to finish pairing in the app.",
   "client_outdated": "The relay requires a newer app version. Ask the owner to update; retain queued data and credentials.",
@@ -63,14 +86,15 @@ export const ERROR_GUIDANCE = Object.freeze({
   "not_found": "The requested relay resource does not exist. Check the selected resource and current membership with the owner.",
   "not_initialized": "This home has no initialized identity. Check the selected home. During onboarding, run `init` with the same runner for a fresh home. Never initialize over existing files.",
   "pair_proof_invalid": "Pairing proof verification failed and data remains held. Ask the owner to compare the phone fingerprint; never bypass trust checks.",
-  "pairing_public_unsupported": "This relay does not support public pairing links. Tell the owner. Use the deprecated `pair --v2` with the same runner only if the owner approves that compatibility flow.",
+  "pairing_public_unsupported": "This relay does not support public pairing links. Tell the owner.",
+  "feature_off": "Relay did not accept this action because its feature is not currently permitted for every recipient iPhone. This can reflect a missing pairing permission or an availability limit; it does not establish that the owner turned the feature off. Check a fresh action list from each intended recipient before trying again, and do not keep retrying while Relay refuses it.",
+  "unknown_agent": "The specified agent is not an active member of this hub. Check `status --json` and the pairing with the owner before retrying.",
   "pair_pick_wrong": `${PAIR_PICK_WRONG_HINT}, so that phone was removed. Run \`pair\` again with the same runner and show the new QR, link, code and expiry.`,
   "pairing_expired": "The pending pairing link or confirmation window expired. Check `status --json` and continue with this pairing if it shows the phone as `confirmed`. Otherwise, keep the receiver running until the pairing window ends. For a joined member (`code_check: true`), the window ends 15 minutes after the printed expiry. If no phone has joined, it ends at the printed expiry. After the window ends, replace a link that has expired or that the relay no longer knows in the same home if onboarding is still active. Use the saved skill for the pairing reply. A wait timeout alone is insufficient reason to replace a link.",
   "pairing_not_found": "The relay cannot find this pairing or its hub. Check `status --json` and continue with this pairing if it shows the phone as `confirmed`. Otherwise, keep the receiver running until the pairing window ends. For a joined member (`code_check: true`), the window ends 15 minutes after the printed expiry. If no phone has joined, it ends at the printed expiry. After the window ends, replace a link that has expired or that the relay no longer knows in the same home if onboarding is still active. Use the saved skill for the pairing reply. A wait timeout alone is insufficient reason to replace a link.",
   "pairing_scope_missing": "The access request for this pairing did not arrive. Create a fresh pairing link for the owner.",
   "pairing_scope_auth_failed": "The encrypted access request could not be verified. Create a fresh pairing link for the owner.",
   "pairing_scope_invalid": "The encrypted access request is invalid or exceeds its limits. Check the requested types and create a new pairing link.",
-  "pairing_scope_relay_unsupported": "This relay does not support encrypted pairing requests. Try again later or contact Syncky support.",
   "pairing_access_cancelled": "The pairing access request expired or its pairing changed. Check the current phone connection and ask for owner approval before sending a new request.",
   "pairing_previous_access_format": "This saved pairing link uses the previous access format. Run `pair` with the same runner to create a new link.",
   "payload_too_large": "The serialized input or encrypted envelope exceeds its byte cap. Reduce the caller payload; account for encryption and recipient overhead.",
@@ -114,14 +138,103 @@ export const ERROR_GUIDANCE = Object.freeze({
 
 export const agentErrorCode = code => code === "invalid_invite" ? "registration_refused" : code;
 
+const HOME_ACTION_HINTS = Object.freeze({
+  plan_required: 'Ask the owner to check the plan for this feature on the iPhone.',
+  paused: 'Wait for the owner to resume this agent and sync the iPhone.',
+  declined: 'The owner declined the request. Wait for the owner to ask before trying again.',
+  expired: 'The request deadline passed.',
+  replaced: 'A newer request replaced this one.',
+  withdrawn: 'The owner withdrew the Home permission.',
+  closed: 'The phone closed this request when Home arrangement became unavailable.',
+  refused: 'The phone could not apply the requested changes. Read the private result for the reason.',
+  conflict: 'The request no longer fits the current Home. Read the private result and ask before trying again.',
+  not_single: 'Send exactly one card or Home command per envelope.',
+  card_invalid: 'Use the card format and correct the indicated field.',
+  too_large: `Keep the serialized card object within ${MAX_CARD_BYTES} UTF-8 bytes.`,
+  too_many_cards: `The cards of this agent use more than ${MAX_STORED_CARD_BYTES / 1048576} MiB on the phone. Remove cards you no longer need.`,
+  stale_revision: 'Use a higher revision for an updated card.',
+  too_many_changes: `Send between 1 and ${MAX_HOME_CHANGES} Home changes in a batch.`,
+  unknown_change: 'Check the Home change and its fields against the command syntax.\nIf you sent kind or start, the app on the phone may need an update.',
+  bad_sources: 'Name at least one calendar or list, each one once.',
+  wrong_unit: 'Use the widget’s canonical unit.',
+  wrong_goal_kind: 'Choose a goal kind the widget supports.',
+  health_widgets_off: 'Ask the owner to review Your data on Home.',
+  cards_off: 'Ask the owner to review Cards for this agent.',
+  needs_agent_toolkit: 'This change requires Agent Toolkit.',
+  already_on_home: 'Use move to reposition a widget already on Home.',
+  not_on_home: 'This change needs a widget already on Home.',
+  unknown_widget: 'Use a supported widget ID or one of your available cards.',
+  unknown_position: 'Use a visible anchor widget or choose first or last.',
+  invalid_size: 'Use a size the widget supports.',
+  no_goal: 'This widget has no editable goal.',
+  goal_out_of_range: 'Use a supported goal kind and positive values within the widget’s technical limits. For a journey, use a start that differs from the goal and check the start date.',
+  unknown_layout: 'Read the Home snapshot and use an existing layout ID.',
+  unknown_rule: 'Read the Home snapshot and use an existing rule ID.',
+  too_many_layouts: 'The phone has reached its saved layout limit.',
+  too_many_rules: 'The phone has reached its schedule rule limit.',
+  id_in_use: 'Use an id not used by another layout or rule.',
+  too_many_widgets: 'The phone has reached its layout widget limit.',
+  home_changed: 'Read the new Home snapshot in this result and decide again.',
+  revision_required: 'Pass --if-revision with the revision from the Home snapshot. For JSON or MCP, use if_revision.',
+  unexpected_field: 'Remove fields outside the command schema.',
+  invalid: 'Correct the indicated field.',
+  limit: 'Stay within the documented card field limit.',
+  text: 'Shorten the indicated text field.',
+  points: 'Use fewer chart points.',
+  scheme: 'Use a supported link scheme.',
+  own_app: 'Use a destination outside Syncky.',
+  own_domain: 'Use a destination outside Syncky.',
+  host: 'Use an HTTPS host in its ASCII form without a user name or password.',
+  bad_recipient: 'Use a valid recipient address.',
+  message_body: 'Supply only SMS recipients.',
+  bad_shortcut: 'Use a supported Shortcuts URL and input shape.',
+  label_too_long: 'Use a link label of at most 24 characters.',
+  bad_label: 'Use a plain, nonblank link label.',
+  count: 'Additional clipped fields were omitted.',
+});
+
+export const HOME_INVITED_HINT = 'Relay accepted the invitation for the phone. Wait for a reply.';
+
+export function homeInviteAfterHint(time) {
+  return `Relay cannot accept another Home invitation before ${time}.`;
+}
+
+export function homeActionHint(kind, detail, { layoutRequest, statusRequest } = {}) {
+  if (detail === 'feature_off' || detail === 'action_off') {
+    if (kind === 'home') return 'Turn on Arrange Home for me in Syncky: Settings › Home › Agents.';
+    if (kind === 'card') return 'Turn on Cards for me in Syncky: Settings › Home › Agents.';
+  }
+  if (kind === 'home') {
+    if (detail === 'paused' && statusRequest) return `Wait; status reads are limited to ${HOME_STATUS_PER_HOUR} an hour.`;
+    if (detail === 'unknown_change' && layoutRequest) return 'Update Syncky on the phone before using layouts, rules, the schedule or Home status. Do not resend this request.';
+    if (detail === 'event_widgets_off') return 'Ask the owner to check Calendar and Reminders in Your data on Home, the widget’s sources, and Full Access in iOS Settings.';
+    if (detail === 'bad_calendar' || detail === 'bad_list') return 'Check the destination in Agent Toolkit and the widget’s Home sources, then sync again.';
+  }
+  return Object.hasOwn(HOME_ACTION_HINTS, detail) ? HOME_ACTION_HINTS[detail] : undefined;
+}
+
 export function errorHint(code, detail) {
+  if (detail === 'bad_expires_at') return 'Use whole Unix seconds after delivery, within seven days for questions.';
+  if (detail === 'expired' && code === 'invalid') return 'The action deadline passed.';
   code = agentErrorCode(code);
+  if (detail === 'slot_taken') return 'That slot is taken. Refresh busy times and offer another slot.';
+  if (detail === 'read_off' && code === 'type_not_allowed') return 'Checking a slot requires calendar reading. Check access with the owner before trying again.';
   if (detail === 'unsupported_on_device' && code === 'type_not_in_scope') return 'This iPhone cannot write this Health type. Do not retry.';
+  if (detail === 'declined' && code === 'type_not_allowed') return 'This request was declined on the iPhone. Do not resend until the owner asks again.';
   if (code === 'invalid_config' && detail === 'poll_interval_s') {
     return `Report the invalid poll interval and the allowed range of ${POLL_INTERVAL_MIN_S}–${POLL_INTERVAL_MAX_S.toLocaleString('en-US')} whole seconds. Check --poll-interval, ${CONFIG_ENV.poll_interval_s} or poll_interval_s in config.json. Change the setting only when the owner asks.`;
   }
   if (detail === 'too_large' && code === 'invalid_input') return PAIRING_SIZE_HINT;
+  if (code === 'invalid_input' && Object.hasOwn(READ_INPUT_HINTS, detail)) return READ_INPUT_HINTS[detail];
+  if (code === 'action_unavailable' && detail === 'question_off') return 'Update Syncky on the iPhone, check Notifications for this agent and sync before asking again.';
+  if (detail === 'bad_question') return 'Use a nonblank question, distinct nonblank options or --text, and a deadline within seven days.';
+  if (code === 'action_unavailable' && detail === 'busy_unsupported') return "The Syncky app on this phone does not offer busy times yet. It may need an update. Use read calendar instead only if the owner approved reading full event details.";
+  if (code === 'action_unavailable' && detail === 'read_off') return 'No action list has arrived from this phone or its last reported list does not include this reading. Nothing was queued or sent. Ask the owner to check Calendar or Reminders in Agent Toolkit. Try again only after a sync lists the reading.';
+  if (code === 'feature_off' && detail === 'read_off') return 'The relay did not accept this read because reading is not currently permitted for this agent. This can reflect a missing permission or an availability limit; it does not establish that the owner turned reading off. Try again only after a sync from the phone lists the reading.';
   if (detail === 'too_large' && code === 'schema_invalid') return ACCESS_SIZE_HINT;
+  if (detail === 'action_mixed' && code === 'schema_invalid') return 'Send each action kind in its own commands message. A message cannot mix action kinds or combine an action with other commands. Split the batch and send each part.';
+  if (detail === 'too_many_changes' && code === 'schema_invalid') return HOME_ACTION_HINTS.too_many_changes;
+  if (detail === 'wrong_goal_kind' && code === 'schema_invalid') return HOME_ACTION_HINTS.wrong_goal_kind;
   if (detail === 'diagnostics_ttl' && code === 'schema_invalid') return DIAGNOSTICS_TTL_HINT;
   if (detail === 'removal_pending' && code === 'pair_pick_wrong') return `${PAIR_PICK_WRONG_HINT}. Removal is still pending. Keep the receiver running or retry \`wait\` with the same runner after the relay recovers. Once removal is confirmed, create a replacement pairing in this home if onboarding is still active.`;
   return Object.hasOwn(ERROR_GUIDANCE, code) ? ERROR_GUIDANCE[code] : ERROR_GUIDANCE.local_error;

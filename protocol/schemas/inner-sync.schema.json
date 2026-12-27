@@ -3,6 +3,58 @@
   "$id": "https://syncky.app/protocol/schemas/inner-sync.schema.json",
   "title": "Inner protocol v1, phone to agent: the canonical emitted sync message. Unknown fields are allowed",
   "$defs": {
+    "read_target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["allowed", "set"],
+      "properties": {
+        "allowed": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 255 }
+        },
+        "set": { "type": "string", "pattern": "^[0-9a-f]{32}$" }
+      }
+    },
+    "action_target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["default", "allowed"],
+      "properties": {
+        "default": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "allowed": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 255 }
+        },
+        "set": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$",
+          "description": "An opaque value that identifies this exact set of names. A create that names one of them returns it as target_set; the phone refuses a name sent with an older value."
+        }
+      }
+    },
+    "cards_capability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "blocks", "chart_styles", "links", "answers"],
+      "properties": {
+        "schema": { "type": "integer", "const": 1 },
+        "blocks": {
+          "type": "array", "uniqueItems": true,
+          "items": { "type": "string", "enum": ["value", "text", "list", "row", "gauge", "progress", "chart", "segments", "table"] }
+        },
+        "chart_styles": {
+          "type": "array", "uniqueItems": true,
+          "items": { "type": "string", "enum": ["line", "area", "bar", "point"] }
+        },
+        "links": { "type": "boolean" },
+        "answers": { "type": "boolean" },
+        "large": { "type": "boolean", "description": "True when the phone shows cards in the large size. Absent on older phones." }
+      }
+    },
     "sync": {
       "type": "object",
       "required": ["v", "type", "device", "samples", "deleted", "acks", "more"],
@@ -31,7 +83,38 @@
         "acks": { "type": "array", "items": { "$ref": "#/$defs/ack" } },
         "more": { "type": "boolean" },
         "scope": { "$ref": "#/$defs/scope" },
+        "actions": {
+          "type": "array",
+          "description": "A complete list of usable agent action types in ascending order. An empty list clears availability. Phones supporting questions and notification deadlines list question alongside notification.",
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" }
+        },
+        "cards": { "$ref": "#/$defs/cards_capability" },
+        "action_targets": {
+          "type": "object",
+          "description": "For reminder and calendar_event: the names of the lists or calendars the owner allowed for this agent and the default one. Sent with actions and replaces the earlier value.",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "reminder": { "$ref": "#/$defs/action_target" },
+            "calendar_event": { "$ref": "#/$defs/action_target" }
+          }
+        },
+        "read_targets": {
+          "type": "object",
+          "description": "For calendar_read and reminder_read: the names of the calendars or lists the owner allowed this agent to read. Sent with actions and replaces the earlier value.",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "calendar_read": { "$ref": "#/$defs/read_target" },
+            "reminder_read": { "$ref": "#/$defs/read_target" }
+          }
+        },
         "summaries": { "type": "array", "items": { "$ref": "#/$defs/summary" } }
+      },
+      "dependentSchemas": {
+        "actions": { "type": "object", "properties": { "device": { "$ref": "#/$defs/member_id" } } }
       }
     },
     "summary": {
@@ -360,11 +443,92 @@
         "version": { "$ref": "#/$defs/version" },
         "status": { "type": "string", "enum": ["applied", "rejected", "deleted_by_user", "awaiting_user"] },
         "reason": { "type": "string", "enum": ["type_not_allowed", "type_not_in_scope", "value_out_of_range", "healthkit_denied", "invalid"] },
-        "detail": { "type": "string", "pattern": "^[a-z_]{1,32}$" }
+        "detail": { "type": "string", "pattern": "^[a-z_]{1,32}$" },
+        "held_until": { "$ref": "#/$defs/timestamp" },
+        "card": { "$ref": "#/$defs/card_diagnostics" }
       },
       "if": { "type": "object", "properties": { "status": { "type": "string", "const": "rejected" } } },
       "then": { "type": "object", "properties": { "reason": { "type": "string" } }, "required": ["reason"] },
-      "else": { "type": "object", "properties": { "reason": false, "detail": false } }
+      "else": { "type": "object", "properties": { "reason": false, "detail": false } },
+      "allOf": [
+        {
+          "if": { "type": "object", "properties": { "card": true }, "required": ["card"] },
+          "then": {
+            "oneOf": [
+              { "type": "object", "properties": { "status": { "const": "applied" } }, "required": ["status"] },
+              {
+                "type": "object",
+                "properties": {
+                  "status": { "const": "rejected" },
+                  "reason": { "const": "invalid" },
+                  "detail": { "const": "card_invalid" },
+                  "card": { "$ref": "#/$defs/card_invalid_diagnostics" }
+                },
+                "required": ["status", "reason", "detail", "card"]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "card_diagnostics": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "clipped": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/card_issue" } },
+        "warnings": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/card_warning" } },
+        "partial": { "const": true },
+        "slow_down": { "const": true }
+      },
+      "anyOf": [
+        { "type": "object", "properties": { "clipped": { "type": "array", "minItems": 1 } }, "required": ["clipped"] },
+        { "type": "object", "properties": { "warnings": { "type": "array", "minItems": 1 } }, "required": ["warnings"] },
+        { "type": "object", "properties": { "partial": true }, "required": ["partial"] },
+        { "type": "object", "properties": { "slow_down": true }, "required": ["slow_down"] }
+      ]
+    },
+    "card_invalid_diagnostics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["clipped"],
+      "properties": {
+        "clipped": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "items": {
+            "$ref": "#/$defs/card_issue",
+            "type": "object",
+            "properties": { "reason": { "const": "invalid" } }
+          }
+        }
+      }
+    },
+    "card_warning": {
+      "description": "Nothing was dropped: the phone stores the whole card and the detail shows it, but a tile cannot show everything.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "reason"],
+      "properties": {
+        "path": { "$ref": "#/$defs/card_path" },
+        "reason": { "enum": ["hidden", "truncated", "default", "count"] },
+        "surface": { "enum": ["compact", "expanded", "large"] }
+      }
+    },
+    "card_path": {
+      "type": "string",
+      "pattern": "^(schema|id|revision|generated_at|title|short_title|icon|tint|summary|stale_after|compact|expanded|large|detail|answers|links|card|remove)(\\[(0|[1-9][0-9]?)\\](\\.(t|value|unit|label|text|items|rings|series|x|rule|band|format|highlight|url|question|version|fallback|style))?)?(?!\\s|\\S)"
+    },
+    "card_issue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "reason"],
+      "properties": {
+        "path": { "$ref": "#/$defs/card_path" },
+        "reason": {
+          "enum": ["invalid", "limit", "text", "points", "scheme", "own_app", "own_domain", "host", "bad_recipient", "message_body", "bad_shortcut", "label_too_long", "bad_label", "count"]
+        }
+      }
     },
     "source": {
       "type": "object",

@@ -1,0 +1,21 @@
+// Generated from config/home-features.json by e2e/bin/home-features.mjs.
+export const MAX_HOME_CHANGES = 50;
+export const HOME_STATUS_REQUESTS = true;
+export const HOME_STATUS_PER_HOUR = 30;
+export const MIN_CARD_STALE_MINUTES = 1;
+export const MAX_REPLY_TEXT_BYTES = 4096;
+export const MAX_CARD_BYTES = 131072;
+export const MAX_STORED_CARD_BYTES = 4194304;
+export const CARD_TILE_COMPACT_BLOCKS = 3;
+export const CARD_TILE_EXPANDED_BLOCKS = 6;
+export const CARD_TILE_LARGE_BLOCKS = 12;
+export const CARD_TILE_COMPACT_LIST_ROWS = 2;
+export const CARD_TILE_EXPANDED_LIST_ROWS = 3;
+export const CARD_TILE_LARGE_LIST_ROWS = 8;
+export const CARD_TILE_CHART_POINTS = 31;
+export const CARD_TILE_ROW_CELLS = 3;
+export const CARD_TILE_GAUGE_RINGS = 3;
+export const CARD_TILE_PROGRESS_ITEMS = 4;
+export const CARD_TILE_SEGMENTS = 6;
+export const CARD_TILE_CHART_SERIES = 3;
+export const CARD_TILE_LINKS = 2;

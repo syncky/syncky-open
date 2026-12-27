@@ -9,7 +9,7 @@ const json = (status, body, headers = {}) => new Response(body === undefined ? n
 // An in-memory relay with one scripted phone that joins on the second pairing check through the link on screen and picks the last group of the code on screen (pick: "right"), another choice ("wrong") or nothing ("none").
 export async function stubRelay({ pick = "right", pairLinks = true, demoEndsAt = new Date(Date.now() + 3_600_000).toISOString(), demoRemainingS = 3600, hubState = { state: "active", reason: "launch", expires_at: null, deleting_at: null }, failOn = {} } = {}) {
   const phoneKeys = await generateKeys();
-  const r = { calls: [], queue: [], seq: 0, acked: 0, agentPk: null, pairing: null, pairings: 0, joined: false, links: new Map(), agentGone: false, phoneMessages: [], phoneKeys, failNext: [], failOn, hubState };
+  const r = { calls: [], queue: [], seq: 0, acked: 0, agentPk: null, pairing: null, pairings: 0, joined: false, links: new Map(), agentGone: false, phoneMessages: [], agentInfo: [], phoneKeys, failNext: [], failOn, hubState };
   const push = (msg) => r.queue.push({ ...msg, seq: ++r.seq });
   const phoneSeal = (plaintext, kind = "data", extra = {}) => sealEnvelope({ hubId: HUB, from: "m_dev_1", sk: phoneKeys.sk, recipients: [{ member_id: "m_agent_1", pk: r.agentPk }], plaintext, kind, ...extra });
   r.phoneSends = async (inner, kind, extra) => push(await phoneSeal(JSON.stringify(inner), kind, extra));
@@ -71,7 +71,8 @@ export async function stubRelay({ pick = "right", pairLinks = true, demoEndsAt =
         return json(200, { acked: 1, cursor: body.up_to_seq });
       case "POST /v1/messages": {
         const inner = JSON.parse(await openEnvelope(body, { hubId: HUB, memberId: "m_dev_1", sk: phoneKeys.sk, registry: { m_agent_1: r.agentPk }, kind: body.kind }));
-        r.phoneMessages.push({ kind: body.kind, inner });
+        if (inner.type === "agent_info") r.agentInfo.push({ kind: body.kind, inner });
+        else r.phoneMessages.push({ kind: body.kind, ...(body.feature && { feature: body.feature }), inner });
         return json(201, { seq: ++r.seq, msg_id: body.msg_id });
       }
       case "DELETE /v1/members/me":

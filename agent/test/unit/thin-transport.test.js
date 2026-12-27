@@ -6,7 +6,7 @@ import { generateKeyPairSync, sign } from 'node:crypto';
 import { runCli } from "../support/helpers.js";
 import { saveSecrets } from "../../src/secrets.js";
 import { saveConfig } from "../../src/config.js";
-import { createThinTransport, parseRawInner } from "../../src/thin-transport.js";
+import { createThinTransport, MAX_CONTROL_ENVELOPE_BYTES, parseRawInner } from "../../src/thin-transport.js";
 import { b64uDecode, utf8 } from "../../src/encoding.js";
 import { loadJson, loadVectors } from "../../src/protocol-files.js";
 import { createGenericSender, createLocalValidator } from "../../src/send.js";
@@ -32,7 +32,7 @@ for (const c of loadVectors("envelopes").cases) test(`thin unchanged vector: ${c
   const sealed = await transport.seal({ hubId: c.hub_id, from: sender.member_id, senderPrivateKey: b64uDecode(sender.sk),
     recipients: c.recipients.map(r => ({ memberId: r.member_id, publicKey: b64uDecode(keyOf(r.member_id).pk) })),
     plaintext: c.plaintext, kind: c.envelope.kind, diagnostics: c.envelope.diagnostics, access: c.envelope.access,
-    msgId: c.envelope.msg_id, createdAt: c.envelope.created_at,
+    feature: c.envelope.feature, wake: c.envelope.wake, msgId: c.envelope.msg_id, createdAt: c.envelope.created_at,
     random: n => b64uDecode(n === 32 ? c.cek : c.nonce), ekmFor: id => b64uDecode(c.recipients.find(r => r.member_id === id).ikm_e) });
   assert.equal(transport.serialize(sealed), JSON.stringify(c.envelope));
 });
@@ -99,8 +99,8 @@ test('only exact access mappings can use the additive limit, including a cached 
     const transport = createThinTransport({ table: source });
     assert.equal(transport.rule('access_request').max_envelope_bytes, 131072);
     assert.equal(transport.rule('access_reply').max_envelope_bytes, 131072);
-    assert.equal(transport.rule('scope_release').max_envelope_bytes, 4096);
-    assert.equal(transport.rule('diagnostics_request').max_envelope_bytes, 4096);
+    assert.equal(transport.rule('scope_release').max_envelope_bytes, MAX_CONTROL_ENVELOPE_BYTES);
+    assert.equal(transport.rule('diagnostics_request').max_envelope_bytes, MAX_CONTROL_ENVELOPE_BYTES);
   }
   for (const alter of [t => t.limits.max_access_envelope_bytes = 4096, t => t.limits.max_access_envelope_bytes = null,
     t => t.messages.access_request.marker.value = 'reply', t => delete t.messages.access_reply,
@@ -135,7 +135,7 @@ test('ordinary controls and access requests and replies enforce exact sealed and
   const options = { hubId: identity.hub_id, from: keys.dev1.member_id, senderPrivateKey: b64uDecode(keys.dev1.sk),
     recipients: [{ memberId: self.memberId, publicKey: b64uDecode(keys.agent.pk) }] };
   const receive = envelope => transport.receive({ envelope, hubId: identity.hub_id, self, senderKeyOf: () => b64uDecode(keys.dev1.pk) });
-  for (const [type, cap] of [['future', 4096], ['access_request', 131072], ['access_reply', 131072]]) {
+  for (const [type, cap] of [['future', MAX_CONTROL_ENVELOPE_BYTES], ['access_request', 131072], ['access_reply', 131072]]) {
     const baseTime = '2026-11-05T12:00:00Z';
     const innerText = padding => JSON.stringify({ type, extra: 'x'.repeat(padding) });
     const base = await transport.sealMessage({ ...options, createdAt: baseTime, innerText: innerText(0) });

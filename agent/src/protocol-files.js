@@ -20,6 +20,8 @@ export const VECTOR_FILES = Object.freeze([
   "pair-links.json",
   "pair-codes.json",
   "pairing-scope.json",
+  "card-format.json",
+  "card-links.json",
 ]);
 
 export function protocolDir(env = process.env) {
