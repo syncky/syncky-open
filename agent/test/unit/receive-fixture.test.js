@@ -83,7 +83,7 @@ test('fixture cadence rejects invalid intervals', async () => {
 
 test('verified join scheduling observes short plan transitions and post-sync traffic without bypassing Retry-After or the later floor', async t => {
   const { home, transport } = homeFixture(t);
-  let at = now().getTime(), hub = 'unpaid', gets = 0, limited = false;
+  let at = now().getTime(), hub = 'unpaid', gets = 0, lastSeq = 0, limited = false;
   const joinedAt = at, member = { member_id: keys.dev1.member_id, role: 'device', public_key: keys.dev1.pk, joined_at: new Date(at).toISOString() };
   let messages = [{ seq: 1, kind: 'system', event: 'member_joined', body: member }];
   const options = { home, agentBin, env: {}, now: () => new Date(at), fetch: async url => {
@@ -94,7 +94,8 @@ test('verified join scheduling observes short plan transitions and post-sync tra
       gets++;
       if (limited) { limited = false; return Response.json({ error: 'rate_limited' }, { status: 429, headers: { 'retry-after': '7' } }); }
       const rows = messages; messages = [];
-      return Response.json({ messages: rows, next_after: rows.at(-1)?.seq ?? 0, has_more: false });
+      lastSeq = rows.at(-1)?.seq ?? lastSeq;
+      return Response.json({ messages: rows, next_after: lastSeq, has_more: false });
     }
     return new Response(null, { status: 204 });
   } };

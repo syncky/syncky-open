@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { spawn as nodeSpawn } from 'node:child_process';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { agentErrorCode, errorHint, homeActionHint } from './error-guidance.js';
+import { errorHint, homeActionHint, safeErrorCode, savedFaultLine, waitFault } from './error-guidance.js';
 import { LocalStateError, POLL_INTERVAL_MIN_S, agentHome, errorDetail, loadConfigFile, resolveConfig, saveSelfUpdate, skillUpdatesEnabled } from './config.js';
 import { LEVELS, createLogger } from './log.js';
 import { createRuntime, readHomeSkill, readSkill, validateSend, AGENT_VERSION, INBOX_MAX_LIMIT } from './runtime.js';
@@ -16,12 +16,17 @@ import { readHomeState, updateHomeState } from './home-state.js';
 import { loadSecrets } from './secrets.js';
 import { runMcp } from './mcp.js';
 import { ask, remind } from './ask.js';
+import { fitCardPages } from './ask-pages.js';
+import { askResult } from './ask-result.js';
 import { cardPlaceOutput, runCardPlace } from './card-place.js';
 import { cardCommand } from './card-command.js';
+import { cardEvents, sendCardSignal } from './card-events.js';
+import { checkBlobSize, putBlob } from './blob.js';
 import { homeCommand } from './home-command.js';
 import { homeActionOutput, runHomeAction } from './home-action-results.js';
 import { ratingProblem, sendRating } from './rate-workout.js';
 import { freeSlots, slotOptions } from './calendar-slots.js';
+import { PageError } from './pages.js';
 import { parseRawInner } from './thin-transport.js';
 import { readResult, readTargets, sendRead } from './read-actions.js';
 import { runSelftest } from './selftest.js';
@@ -44,14 +49,14 @@ const PAIR_WAITER_GRACE_MS = 60000;
 const PAIR_WAITER_COLLECTION_MS = 30 * 60_000;
 const CLI_ENTRY = fileURLToPath(typeof __SYNCKY_AGENT_BUNDLE__ === 'undefined'
   ? new URL('../bin/syncky-agent.js', import.meta.url) : import.meta.url);
-export function generalHelp() { return `usage: syncky-agent <command> [options]\n\n${Object.values(commands).map(c => '  ' + c.usage).join('\n')}\n\nGlobal: --home <dir> --relay <url> --url-scheme <scheme> --log-level <level> --help --version\n--url-scheme selects the HTTPS pairing site: syncky uses syncky.app, syncky-<label> uses <label>.syncky.app; on a syncky.app relay the label must match relay-<label>, otherwise invalid_url_scheme. The app accepts a labelled site only with its matching relay; for other relays use syncky or add no scheme setting. Keep any scheme setting that is already set.\nJSON output: --json (send instead requires --json <file|-> as input).\nExit: 0 success, 1 usage, 2 relay, 3 invalid_token, 4 local state, 75 a continuously running receive installed an update and must be started again.\n`; }
+export function generalHelp() { return `usage: syncky-agent <command> [options]\n\n${Object.values(commands).filter(c => c.listed !== false).map(c => '  ' + c.usage).join('\n')}\n\nGlobal: --home <dir> --relay <url> --url-scheme <scheme> --log-level <level> --help --version\n--url-scheme selects the HTTPS pairing site: syncky uses syncky.app, syncky-<label> uses <label>.syncky.app; on a syncky.app relay the label must match relay-<label>, otherwise invalid_url_scheme. The app accepts a labelled site only with its matching relay; for other relays use syncky or add no scheme setting. Keep any scheme setting that is already set.\nJSON output: --json (send instead requires --json <file|-> as input).\nExit: 0 success, 1 usage, 2 relay, 3 invalid_token, 4 local state, 75 a continuously running receive installed an update and must be started again.\n`; }
 export function commandHelp(command) { return `usage: syncky-agent ${commands[command]?.usage ?? '<command>'}\n${commands[command]?.details ? '\n' + commands[command].details + '\n' : ''}`; }
 export function parseArgs(argv) {
   const command = argv.find((arg, i) => !arg.startsWith('-') && (i === 0 || !['--home','--relay','--url-scheme','--log-level'].includes(argv[i - 1])));
   const spec = commands[command], modeArgs = argv.slice(argv.indexOf(command) + 1);
-  const mode = spec?.inputJsonMode && modeArgs.find((arg, index) => ['set', 'remove', 'result', 'add', 'move', 'resize', 'goal', 'source', 'layout', 'rule', 'schedule', 'status', 'apply'].includes(arg)
+  const mode = spec?.inputJsonMode && modeArgs.find((arg, index) => ['set', 'signal', 'events', 'remove', 'result', 'add', 'move', 'resize', 'goal', 'source', 'layout', 'rule', 'schedule', 'status', 'apply'].includes(arg)
     && !['string', 'repeat'].includes((spec.flags[modeArgs[index - 1]?.slice(2)] ?? globalFlags[modeArgs[index - 1]?.slice(2)])));
-  const jsonInput = command === 'send' || (spec?.inputJsonMode !== undefined && mode === spec.inputJsonMode);
+  const jsonInput = command === 'send' || Boolean(spec?.inputJsonMode?.includes(mode));
   const types = { ...globalFlags, ...spec?.flags, json: jsonInput ? 'string' : 'boolean' };
   const flags = {}, positionals = []; let found = false;
   for (let i = 0; i < argv.length; i++) {
@@ -338,7 +343,10 @@ function pairingErrorHint(error, { command, home, id }) {
   } catch {}
 }
 export async function main(argv, { env = process.env, stdout = process.stdout, stderr = process.stderr, stdin = process.stdin, fetch = globalThis.fetch, WebSocket, now = () => new Date(), sleep, random, signal, spawn = nodeSpawn, createPoller, selfUpdateInstaller, timers = globalThis } = {}) {
-  const print = text => stdout.write(text), json = value => print(JSON.stringify(value) + '\n');
+  const print = text => stdout.write(text);
+  const warnSaved = result => { const line = savedFaultLine(result); if (line) stderr.write(line + '\n'); return result; };
+  const json = value => { print(JSON.stringify(value) + '\n'); warnSaved(value); };
+  const note = line => stderr.write((parsed?.flags.json === true ? JSON.stringify({ note: line }) : line) + '\n');
   let parsed, hint;
   try {
     parsed = parseArgs(argv);
@@ -393,7 +401,7 @@ export async function main(argv, { env = process.env, stdout = process.stdout, s
     }
     if (command === 'selftest') { const result = await runSelftest({ dir: protocolDir(env) }); json(result); return result.ok ? 0 : 4; }
     const onRecord = command === 'receive' && flags['emit-records']
-      ? record => json(['clipboard', 'question_answer'].includes(record.type) ? { ...record, inner: undefined } : record) : undefined;
+      ? record => json(['clipboard', 'question_answer', 'card_event'].includes(record.type) ? { ...record, inner: undefined } : record) : undefined;
     const updated = {};
     const makeRuntime = () => createRuntime({ home, flags, env, selfUpdate: command === 'receive', selfUpdateInstaller,
       onAgentUpdated: version => { updated.version = version; updated.stop?.(); }, fetch, WebSocket, now, sleep, random, logger, outboxMaxAttempts: command === 'pair-waiter' ? Infinity : undefined, createPoller, timers, onRecord,
@@ -406,9 +414,8 @@ export async function main(argv, { env = process.env, stdout = process.stdout, s
         syncky_send: ({ validate, ...args }) => validate ? validateSend(home, args, { env })
           : makeRuntime().send({ ...args, validate: ['access_request', 'scope_release'].includes(args.type) }),
         syncky_ack: args => makeRuntime().poller.ack(args.up_to_seq), syncky_skill: args => readSkill(localSkill(), args),
-        syncky_card_set: ({ card, to, place, size, save_layout }) => place === undefined
-          ? homeAction('card', { body: { card } }, to)
-          : runCardPlace(makeRuntime(), { body: { card } }, { to, place, size, 'save-layout': save_layout }, { now, sleep, signal }),
+        syncky_card_set: ({ card, to, place, no_place, size, save_layout }) =>
+          runCardPlace(makeRuntime(), { body: { card } }, { to, place, 'no-place': no_place, size, 'save-layout': save_layout }, { now, sleep, signal }),
         syncky_card_remove: ({ id, revision, to }) => homeAction('card', { body: { remove: { id, revision } } }, to),
         syncky_home_apply: ({ to, ...body }) => homeAction('home', { body }, to),
         syncky_home_status: ({ to }) => homeAction('home', { body: { changes: [{ op: 'status' }] } }, to),
@@ -416,6 +423,7 @@ export async function main(argv, { env = process.env, stdout = process.stdout, s
         syncky_skill_home: readHomeSkill,
       } }); return 0;
     }
+    if (command === 'name') { json(await makeRuntime().rename(positionals[0])); return 0; }
     if (command === 'send') {
       if (!flags.type || !flags.json || (flags.to !== undefined && !isMemberId(flags.to))) throw new UsageError('send requires type and JSON input path');
       const args = { type: flags.type, innerText: await inputText(flags.json, stdin), to: flags.to };
@@ -439,19 +447,55 @@ export async function main(argv, { env = process.env, stdout = process.stdout, s
       json(await remind(makeRuntime(), positionals[0], flags, { now, sleep, signal }));
       return 0;
     }
+    if (command === 'turn') {
+      if (positionals[0] !== 'credentials') throw new UsageError('turn takes credentials');
+      json(await makeRuntime().relay.turnCredentials({ signal }));
+      return 0;
+    }
+    if (command === 'blob') {
+      const [mode, target] = positionals;
+      if (!target || !['put', 'delete'].includes(mode) || (mode === 'delete' && flags.ttl !== undefined)) throw new UsageError('blob takes put <file> or delete <id>');
+      if (mode === 'delete') {
+        await makeRuntime().relay.deleteBlob(target);
+        json({ deleted: target });
+        return 0;
+      }
+      const ttlS = flags.ttl === undefined ? undefined : integer(flags.ttl, 3600, 604800);
+      checkBlobSize(fs.statSync(target).size);
+      json(await putBlob(makeRuntime().relay, fs.readFileSync(target), { ttlS }));
+      return 0;
+    }
     if (command === 'card' || command === 'home') {
+      if (command === 'card' && flags['no-place'] && (positionals[0] !== 'set' || flags.place !== undefined)) {
+        throw new UsageError('--no-place is for card set without --place');
+      }
       const request = await (command === 'card' ? cardCommand : homeCommand)(positionals, flags, path => inputText(path, stdin));
-      if (command === 'card' && flags.place !== undefined) {
-        print(cardPlaceOutput(await runCardPlace(makeRuntime(), request, flags, { now, sleep, signal })));
+      if (request.events) {
+        for (const event of await cardEvents(makeRuntime(), flags, { now, sleep, signal })) json(event);
+        return 0;
+      }
+      if (request.signal !== undefined) {
+        json(await sendCardSignal(makeRuntime(), request.signal, flags, { now }));
+        return 0;
+      }
+      if (command === 'card' && flags.page !== undefined && positionals[0] !== 'set') throw new UsageError('--page is for card set');
+      if (command === 'card' && positionals[0] === 'set') {
+        await fitCardPages(home, request, flags, note);
+        print(cardPlaceOutput(warnSaved(await runCardPlace(makeRuntime(), request, flags, { now, sleep, signal }))));
         return 0;
       }
       const result = await runHomeAction(makeRuntime(), command, request, flags, { now, sleep, signal });
       if (flags.json === true) json(result);
-      else print(homeActionOutput(result));
+      else print(homeActionOutput(warnSaved(result)));
       return 0;
     }
     if (command === 'ask') {
-      const result = await ask(makeRuntime(), positionals[0], flags, { now, sleep, signal });
+      if (flags.result !== undefined && (positionals.length || ['option', 'text', 'body', 'expires-in', 'wait', 'page', 'card'].some(name => flags[name] !== undefined))) {
+        throw new UsageError('ask --result takes one command ID and no question');
+      }
+      const onQueued = queued => stderr.write(flags.json ? JSON.stringify(queued) + '\n' : `command_id: ${queued.command_id}\n`);
+      const result = flags.result === undefined ? await ask(makeRuntime(), positionals[0], flags, { now, sleep, signal, onQueued, note, readInput: path => inputText(path, stdin) })
+        : await askResult(makeRuntime(), flags.result, flags, { now, signal, note });
       if (!flags.json && result.answer) {
         const { option, text, text_truncated } = result.answer;
         print(option ? `answer: option ${option.index} ${JSON.stringify(option.label)}\n`
@@ -509,7 +553,9 @@ export async function main(argv, { env = process.env, stdout = process.stdout, s
       if (options && receipt.state === 'sent') {
         for (let attempt = 0; attempt < 30 && receiverLockHeld(home); attempt++) {
           await abortableSleep(1000, sleep, signal);
-          const result = await search(receipt.command_id, receipt.version);
+          let result;
+          try { result = await search(receipt.command_id, receipt.version); }
+          catch (error) { json({ ...receipt, ...waitFault(error) }); return 0; }
           if (result.state !== 'waiting') { json(result); return 0; }
         }
       }
@@ -537,7 +583,7 @@ export async function main(argv, { env = process.env, stdout = process.stdout, s
       const receiver = await retryReceiverLock(() => runtime.poller.start(), { signal, sleep });
       const stop = () => { receiver.stop(); };
       updated.stop = stop;
-      await retryHomeLock(() => updateHomeState(home, state => { state.transport.receiver_version = AGENT_VERSION; }));
+      await retryHomeLock(() => updateHomeState(home, state => { state.transport.receiver_version = AGENT_VERSION; }), { receiver: true, sleep });
       process.once('SIGINT', stop); process.once('SIGTERM', stop); signal?.addEventListener('abort', stop, { once: true });
       logger.info('receive_ready', { hub_id: (await retryHomeLock(() => readHomeState(home))).identity.hub_id, member_id: runtime.self.memberId });
       try { const result = await receiver.done; return result.reason === 'invalid_token' ? 3 : updated.version ? UPDATE_RESTART_EXIT_CODE : 0; }
@@ -632,10 +678,10 @@ export async function main(argv, { env = process.env, stdout = process.stdout, s
     return 0;
   } catch (error) {
     const usage = error instanceof UsageError, relay = error instanceof RelayError;
-    const code = usage ? 'invalid_arguments' : typeof error.code === 'string' && /^[a-z_]{1,64}$/.test(error.code) ? agentErrorCode(error.code) : 'local_error';
+    const code = usage ? 'invalid_arguments' : safeErrorCode(error);
     const details = errorDetail(error);
-    const actionHint = ['card', 'home'].includes(parsed?.command) && homeActionHint(parsed.command, details.detail ?? code);
-    stderr.write(JSON.stringify({ error: code, ...details, hint: hint ?? (actionHint || errorHint(code, details.detail)), ...(usage && parsed?.command && commands[parsed.command] ? { usage: commandHelp(parsed.command).trim() } : {}) }) + '\n');
+    const actionHint = ['card', 'home'].includes(parsed?.command) && homeActionHint(parsed.command, details.detail ?? code, details);
+    stderr.write(JSON.stringify({ error: code, ...details, ...(code === 'not_initialized' && { agent_version: AGENT_VERSION }), hint: hint ?? (error instanceof PageError ? error.hint : actionHint || errorHint(code, details.detail, details)), ...(usage && parsed?.command && commands[parsed.command] ? { usage: commandHelp(parsed.command).trim() } : {}) }) + '\n');
     return usage ? 1 : relay ? error.code === 'invalid_token' ? 3 : 2 : 4;
   }
 }

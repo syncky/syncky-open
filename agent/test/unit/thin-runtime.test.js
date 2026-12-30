@@ -85,6 +85,22 @@ for (const code of ['home_locked', 'unsafe_home']) test(`runtime initialization 
   assert.deepEqual(waits, code === 'home_locked' ? Array.from({ length: 200 }, (_, n) => 5 + n % 13) : []);
 });
 
+test('a computer without an agent home is told to run init and which agent answered', async t => {
+  const { home: parent } = homeFixture(t), home = join(parent, 'absent');
+  const request = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'syncky_status', arguments: {} } };
+  for (const args of [['status'], ['pair', '--json'], ['inbox']]) {
+    const result = await runCli(['--home', home, ...args], { now, env: {}, fetch: () => { throw Error('unexpected network'); } });
+    const answer = JSON.parse(result.stderr);
+    assert.equal(result.code, 4);
+    assert.equal(answer.error, 'not_initialized');
+    assert.equal(answer.agent_version, AGENT_VERSION);
+  }
+  const { structuredContent } = (await cli(home, ['mcp'], JSON.stringify(request) + '\n')).json.result;
+  assert.equal(structuredContent.code, 'not_initialized');
+  assert.equal(structuredContent.agent_version, AGENT_VERSION);
+  assert.equal(fs.existsSync(home), false);
+});
+
 test('CLI and MCP project awaiting, missing and late resolved pairing access independently of scope', async t => {
   const { home } = homeFixture(t); scopedRequest(home);
   const runtime = createRuntime({ home, now, env: {}, fetch: () => { throw Error('unexpected network'); } });
@@ -435,7 +451,7 @@ async function cli(home, args, input = '', fetch = () => { throw Error('unexpect
 }
 
 test('thin command surface and send input-path flag are unambiguous', () => {
-  assert.deepEqual(commandNames().sort(), ['init','pair','wait','confirm','reject','revoke','forget','status','send','ask','remind','inbox','receive','ack','skill','mcp','selftest','help','service','scheduler','rate-workout','read','self-update','card','home'].sort());
+  assert.deepEqual(commandNames().sort(), ['init','pair','wait','confirm','reject','revoke','forget','status','send','ask','remind','inbox','receive','ack','skill','mcp','selftest','help','service','scheduler','rate-workout','read','self-update','name','card','home','blob','turn'].sort());
   assert.equal(parseArgs(['send','--type','future','--json','-']).flags.json, '-');
 });
 
@@ -909,6 +925,29 @@ test('MCP exact tools, annotations, verified resource and bounded error channels
   assert.equal(error.result.structuredContent.code, 'tool_failed');
   assert.deepEqual(JSON.parse(error.result.content[0].text), error.result.structuredContent);
   assertSendReceipt(error.result.structuredContent);
+});
+
+test('an agent renames itself from the CLI and over MCP, and hears whether the phone shows the name', async t => {
+  const { home } = homeFixture(t);
+  let posts = 0;
+  const fetch = async () => Response.json({ seq: ++posts }, { status: 201 });
+  const renamed = await cli(home, ['name', 'Otto'], '', fetch);
+  assert.equal(renamed.code, 0, renamed.stderr);
+  assert.deepEqual(renamed.json, { name: 'Otto', changed: true, phones: [{ member_id: 'm_dev_1', shows_name: false }] });
+  assert.equal(posts, 1);
+  const runtime = createRuntime({ home, now, env: {}, fetch });
+  await runtime.inbound.receive(await delivery(runtime.transport, 1, { v: 1, type: 'sync', agent_name: { name: 'Otto', rev: now().getTime() } }));
+  assert.equal((await cli(home, ['name'])).json.phones[0].shows_name, true);
+
+  const inner = { type: 'agent_name', name: 'Max' };
+  const call = await cli(home, ['mcp'], JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'syncky_send', arguments: { type: 'agent_name', inner } } }) + '\n', fetch);
+  const receipt = call.json.result.structuredContent;
+  assert.equal(receipt.name, 'Max'); assert.equal(receipt.changed, true); assertSendReceipt(receipt);
+  assert.equal(posts, 2);
+  const other = homeFixture(t).home;
+  assert.equal((await createRuntime({ home: other, now, env: { SYNCKY_AGENT_NAME: 'Max' }, fetch }).rename()).name, 'Max');
+  const refused = await cli(home, ['name', 'Apple Health']);
+  assert.equal(refused.code, 4); assert.equal(JSON.parse(refused.stderr).error, 'invalid_input');
 });
 
 test('MCP starts no receiver, heartbeat, retry or update network work', async t => {

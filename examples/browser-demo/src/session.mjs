@@ -88,6 +88,7 @@ export class DemoSession {
     this.state = { phase: "idle", hubId: null, hubState: null, pairing: null, phone: null, samples: [], commands: [], countdown: null, notice: null, error: null };
     this.sequence = 0;
     this.lastSeq = 0;
+    this.received = new Set();
     this.stopped = false;
   }
 
@@ -305,7 +306,8 @@ export class DemoSession {
     if (this.stopped) return true;
     if (opened === null) return true;
     if (msg.kind === "control") return Object.hasOwn(msg, "access") || confirmed ? true : this.checkPick(phone, opened);
-    if (!confirmed || msg.kind !== "data" || opened.v !== 1) return true;
+    if (!confirmed || msg.kind !== "data" || opened.v !== 1 || this.received.has(`${phone.pk}|${msg.msg_id}`)) return true;
+    this.received.add(`${phone.pk}|${msg.msg_id}`);
     if (opened.type === "sync" && opened.device === msg.from) this.applySync(opened);
     if (opened.type === "home_result" && opened.version === 1) {
       if (typeof opened.failed?.reason === "string") this.ack({ ...opened, status: "rejected", detail: opened.failed.reason }, true);
@@ -426,7 +428,7 @@ export class DemoSession {
       this.queue("home", "sleep");
     }
     if (state === "applied" && !c.feature) this.queue("water");
-    if (state === "applied" && c.feature === "card") this.queue(c.button, `card:${c.button}`);
+    if (state === "applied" && c.feature === "card" && c.button === "demo") this.queue(c.button, `card:${c.button}`);
     this.drain();
   }
 
@@ -437,7 +439,6 @@ export class DemoSession {
       const last = commands.findLast((c) => c.button === button && c.feature === "home");
       if (last && (last.state === "queued" || openHome(last))) return;
       if (button !== "home" && last?.state === "applied" && !last.removed) return;
-      if (button === "water" && ["declined", "declined_by_user"].includes(last?.detail ?? last?.reason)) return;
     } else if (button === "water" && commands.some((c) => waterCardRequest(c) && c.state === "queued")) return;
     this.emit({ commands: [...commands, { button, feature, widget, state: "queued" }] });
     return this.drain();

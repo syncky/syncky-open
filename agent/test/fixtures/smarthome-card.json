@@ -1,0 +1,86 @@
+{
+  "schema": 1,
+  "id": "smarthome",
+  "revision": 1,
+  "generated_at": "2027-01-03T12:00:00Z",
+  "title": "Smart home",
+  "summary": "Living room 21 °C, light 50 %, ventilation low",
+  "vars": {"screen": "main", "rooms": false},
+  "compact": [
+    {"t": "value", "value": "21", "unit": "°C", "label": "Living room"}
+  ],
+  "expanded": [
+    {"t": "if", "var": "screen", "is": "main", "then": [
+      {"t": "row", "items": [
+        {"t": "value", "value": "21", "unit": "°C", "label": "Living room"},
+        {"t": "set", "label": "Light", "set": {"screen": "light"}},
+        {"t": "set", "label": "Ventilation", "set": {"screen": "ventilation"}}
+      ]}
+    ], "else": [
+      {"t": "if", "var": "screen", "is": "light", "then": [
+        {"t": "row", "items": [
+          {"t": "text", "text": "Brightness · now 50 %"},
+          {"t": "set", "label": "Back", "set": {"screen": "main"}}
+        ]},
+        {"t": "row", "items": [
+          {"t": "button", "id": "light_25", "label": "25 %", "set": {"screen": "main"}},
+          {"t": "button", "id": "light_50", "label": "50 %", "set": {"screen": "main"}},
+          {"t": "button", "id": "light_75", "label": "75 %", "set": {"screen": "main"}},
+          {"t": "button", "id": "light_100", "label": "100 %", "set": {"screen": "main"}}
+        ]}
+      ], "else": [
+        {"t": "row", "items": [
+          {"t": "text", "text": "Ventilation · now low"},
+          {"t": "set", "label": "Back", "set": {"screen": "main"}}
+        ]},
+        {"t": "row", "items": [
+          {"t": "button", "id": "vent_off", "label": "Off"},
+          {"t": "button", "id": "vent_low", "label": "Low"},
+          {"t": "button", "id": "vent_high", "label": "High"}
+        ]}
+      ]}
+    ]}
+  ],
+  "large": [
+    {"t": "if", "var": "screen", "is": "main", "then": [
+      {"t": "value", "value": "21", "unit": "°C", "label": "Living room"},
+      {"t": "text", "text": "Light 50 %, ventilation low"},
+      {"t": "row", "items": [
+        {"t": "set", "label": "Light", "set": {"screen": "light"}},
+        {"t": "set", "label": "Ventilation", "set": {"screen": "ventilation"}}
+      ]},
+      {"t": "if", "var": "rooms", "is": true, "then": [
+        {"t": "list", "items": [
+          {"text": "Living room", "value": "21 °C"},
+          {"text": "Bedroom", "value": "19 °C"},
+          {"text": "Bath", "value": "23 °C"}
+        ]},
+        {"t": "set", "label": "Hide rooms", "set": {"rooms": false}}
+      ], "else": [
+        {"t": "set", "label": "Show rooms", "set": {"rooms": true}}
+      ]}
+    ]},
+    {"t": "if", "var": "screen", "is": "light", "then": [
+      {"t": "text", "text": "Brightness · now 50 %"},
+      {"t": "row", "items": [
+        {"t": "button", "id": "light_25", "label": "25 %", "set": {"screen": "main"}},
+        {"t": "button", "id": "light_50", "label": "50 %", "set": {"screen": "main"}}
+      ]},
+      {"t": "row", "items": [
+        {"t": "button", "id": "light_75", "label": "75 %", "set": {"screen": "main"}},
+        {"t": "button", "id": "light_100", "label": "100 %", "set": {"screen": "main"}}
+      ]},
+      {"t": "set", "label": "Back", "set": {"screen": "main"}}
+    ]},
+    {"t": "if", "var": "screen", "is": "ventilation", "then": [
+      {"t": "text", "text": "Ventilation · now low"},
+      {"t": "row", "items": [
+        {"t": "button", "id": "vent_off", "label": "Off"},
+        {"t": "button", "id": "vent_low", "label": "Low"},
+        {"t": "button", "id": "vent_high", "label": "High"}
+      ]},
+      {"t": "toggle", "id": "vent_night", "label": "Night mode", "on": false},
+      {"t": "set", "label": "Back", "set": {"screen": "main"}}
+    ]}
+  ]
+}

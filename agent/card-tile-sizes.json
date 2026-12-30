@@ -1,0 +1,100 @@
+{
+  "unit": "pt",
+  "text_size": "default",
+  "screen_width": 375,
+  "block_gap": 8,
+  "tiles": {
+    "compact": {
+      "name": "small",
+      "width": 138,
+      "height": 77,
+      "page_width": 138,
+      "page_height": 77,
+      "characters_per_line": 20,
+      "blocks": 3,
+      "rows": 2
+    },
+    "expanded": {
+      "name": "medium",
+      "width": 315,
+      "height": 77,
+      "page_width": 315,
+      "page_height": 63,
+      "characters_per_line": 45,
+      "blocks": 6,
+      "rows": 3
+    },
+    "large": {
+      "name": "large",
+      "width": 315,
+      "height": 245,
+      "page_width": 315,
+      "page_height": 231,
+      "characters_per_line": 45,
+      "blocks": 12,
+      "rows": 8
+    }
+  },
+  "blocks": {
+    "text_line": {
+      "height": 16
+    },
+    "value": {
+      "height": 43
+    },
+    "value_with_label": {
+      "height": 61
+    },
+    "timer": {
+      "height": 43
+    },
+    "timer_with_label": {
+      "height": 61
+    },
+    "timer_inline": {
+      "height": 16
+    },
+    "list_row": {
+      "height": 20
+    },
+    "list_title": {
+      "height": 20
+    },
+    "chart": {
+      "height": 44,
+      "large_height": 120,
+      "large_page_height": 84
+    },
+    "chart_with_title_and_days": {
+      "height": 74,
+      "large_height": 138,
+      "large_page_height": 102
+    },
+    "image": {
+      "height": 44,
+      "ideal_height": 72,
+      "large_height": 80,
+      "large_ideal_height": 240
+    },
+    "map": {
+      "height": 44,
+      "ideal_height": 72,
+      "large_height": 80,
+      "large_ideal_height": 240
+    },
+    "gauge": {
+      "height": 28,
+      "ideal_height": 74,
+      "large_height": 98
+    },
+    "button": {
+      "height": 44
+    },
+    "toggle": {
+      "height": 44
+    },
+    "link": {
+      "height": 32
+    }
+  }
+}

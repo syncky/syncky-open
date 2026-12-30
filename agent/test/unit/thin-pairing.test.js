@@ -293,6 +293,24 @@ test("a matching pick confirms the phone and survives a restart", async t => {
   assert.ok(!Object.hasOwn(records[0].inner, "choice"), "inbox exposed the pick");
 });
 
+test("one receive --once after the pick sends the confirmation to the phone", async t => {
+  const f = await publicPairing(t);
+  await f.phone.sendPairPick(f.answer);
+  await f.runtime.poller.once();
+  assert.equal(f.member().state, "confirmed");
+  await f.phone.fetchCommands();
+  assert.equal(f.phone.controlReceived.filter(r => r.type === "confirmed").length, 1);
+});
+
+test("one receive --once after the pick also asks for the Health access named at pairing", async t => {
+  const f = await publicPairing(t, { read: ["steps"] });
+  await f.phone.sendPairPick(f.answer);
+  await f.runtime.poller.once();
+  assert.equal(f.member().state, "confirmed");
+  await f.phone.fetchCommands();
+  assert.deepEqual(f.phone.controlReceived.map(r => r.type).filter(type => type !== "agent_info"), ["confirmed", "access_request"]);
+});
+
 test("a wrong pick is consumed: a redelivered or later right pick does not confirm, before and after a restart", async t => {
   const f = await publicPairing(t);
   const wrong = asDelivery(await f.phone.sendPairPick(f.wrong));

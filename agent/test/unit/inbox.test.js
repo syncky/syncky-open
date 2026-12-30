@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { createInbox, inboxLines } from "../../src/inbox.js";
 import { readInbox } from "../../src/runtime.js";
-import { fixture, diskFailure, syncTrace } from "../support/thin-home.js";
+import { fixture, diskFailure, syncTrace, keys, messageId } from "../support/thin-home.js";
 
 const record = (seq, at = "2026-11-05T00:00:00Z") => ({ seq, from: "m_dev_1", kind: "data", type: "sync", received_at: at, inner: { type: "sync", acks: [{ command_id: "c_158", version: seq, status: "applied" }], future: { untouched: true } } });
 test("continued pagination sees delayed lower relay sequences after restart, pruning and empty history", t => {
@@ -304,4 +304,16 @@ test("inbox scans leave absent directories absent and existing history unsynced"
   createInbox(home).append(record(1));
   assert.deepEqual(inboxLines(home, trace).map(line => line.record), createInbox(home).read());
   assert.deepEqual(trace.synced, []);
+});
+
+test("identified inbox records follow message identity across relay sequence changes", t => {
+  const home = fixture(t), inbox = createInbox(home);
+  const first = { ...record(7), msg_id: messageId(1), public_key: keys.dev1.pk, accepted_at: Date.parse(record(7).received_at) };
+  const second = { ...first, msg_id: messageId(2), inner: record(8).inner };
+  assert.equal(inbox.append(first).inserted, true);
+  assert.equal(inbox.append(second).inserted, true);
+  assert.equal(inbox.append({ ...first, seq: 1 }).inserted, false);
+  const rows = inbox.read();
+  assert.deepEqual(rows.map(r => r.msg_id), [first.msg_id, second.msg_id]);
+  assert.ok(rows[1].cursor > rows[0].cursor);
 });

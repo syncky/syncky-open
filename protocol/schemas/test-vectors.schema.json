@@ -217,7 +217,7 @@
         "normalized": { "type": "object" },
         "dropped": {
           "type": "array",
-          "items": { "type": "string", "pattern": "^(/(samples|deleted|acks|commands|summaries)/(0|[1-9][0-9]*)|/acks/(0|[1-9][0-9]*)/detail|/scope|/actions|/action_targets|/read_targets|/cards|/summaries|/type)$" }
+          "items": { "type": "string", "pattern": "^(/(samples|deleted|acks|commands|summaries)/(0|[1-9][0-9]*)|/acks/(0|[1-9][0-9]*)/detail|/scope|/actions|/action_targets|/read_targets|/target_ids|/agent_name|/cards|/card_live|/home_stacks|/card_pages|/card_documents|/card_vars|/card_call|/card_limits|/summaries|/type)$" }
         }
       },
       "if": { "type": "object", "properties": { "expect": { "type": "string", "const": "ok" } } },
@@ -1066,11 +1066,25 @@
     },
     "card_links_file": {
       "type": "object",
-      "required": ["format", "generated_by", "cases"],
+      "required": ["format", "generated_by", "cases", "calls"],
       "additionalProperties": false,
       "properties": {
         "format": { "const": 1 },
         "generated_by": { "type": "string" },
+        "calls": {
+          "description": "The addresses that a call block takes and refuses.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["url", "own_hosts", "accepted"],
+            "properties": {
+              "url": { "type": "string" },
+              "own_hosts": { "type": "array", "items": { "type": "string" } },
+              "accepted": { "type": "boolean" }
+            }
+          }
+        },
         "cases": {
           "type": "array",
           "items": {
@@ -1112,7 +1126,7 @@
         "expect": { "type": "string", "enum": ["allow", "reject"] },
         "scope": { "$ref": "#/$defs/command_policy_scope" },
         "declined": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,63}$" } },
-        "allowed_actions": { "type": "array", "uniqueItems": true, "items": { "type": "string", "enum": ["notification", "reminder", "calendar_event", "alarm", "clipboard", "find_phone", "location_request", "calendar_read", "reminder_read", "clipboard_read", "home"] } },
+        "allowed_actions": { "type": "array", "uniqueItems": true, "items": { "type": "string", "enum": ["notification", "reminder", "calendar_event", "alarm", "clipboard", "find_phone", "location_request", "calendar_read", "reminder_read", "clipboard_read", "card", "home"] } },
         "detail": { "type": "string", "pattern": "^[a-z_]{1,32}$" },
         "reason": { "type": "string", "enum": ["type_not_allowed", "type_not_in_scope", "invalid", "value_out_of_range"] },
         "value": { "type": "number" },

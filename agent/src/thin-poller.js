@@ -1,25 +1,40 @@
 import { LocalStateError, POLL_INTERVAL_MIN_S, POLL_INTERVAL_MAX_S } from "./config.js";
-import { readHomeState, updateHomeState } from "./home-state.js";
+import { cipherEntries, readHomeState, updateHomeState } from "./home-state.js";
 import { createInbox } from "./inbox.js";
 import { acquireHomeLock } from "./protected-files.js";
 import { createThinInbound } from "./thin-inbound.js";
 import { retryHomeLock, retryReceiverLock } from "./thin-lock.js";
 import { startThinFastPoll } from "./thin-pairing.js";
-import { abortableSleep } from "./transport-time.js";
+import { abortableSleep, MAX_RETRY_AFTER_S, oversizedRetryDeadline, clearOversizedRetryDeadlines, isMessageSeq, validPageNumbers } from "./transport-time.js";
 import { maintainPairingAccess, PAIRING_REPLY_MS } from './pairing-access.js';
+import { ASK_GAP_MS, quickConnectionOff } from "./quick-connection.js";
 import { hasResponseWait, latestFastPollWaitStart, maintainResponseWaits, responseWaitUntil } from "./response-waits.js";
 
 const MAX_TIMER_MS = 2 ** 31 - 1;
-const FAST_POLL_S = 25;
+export const FAST_POLL_S = 25;
 const PASS_FRAME_LIMIT = 8;
 const PASS_ACK_STATUSES = new Set(["stored", "duplicate", "held", "poison", "metadata"]);
 const RENEWABLE_RECHECK_MS = 10 * 60_000;
 const MAX_RENEWABLE_RECHECK_MS = 60 * 60_000;
+const PROMPT_ASKS_MS = 10 * 60_000;
+const SLOW_ASK_GAP_MS = 5 * 60_000;
 // A queued first sync hints once per envelope; one poll takes up to a page, so a short gap keeps both well under the token limit.
 const HINT_POLL_GAP_MS = 3000;
 const invalid = () => new LocalStateError("invalid_response", "invalid receive checkpoint");
+const lastingRefusal = err => err.status >= 400 && err.status < 500 && err.status !== 429;
 const isPollFloor = err => err.status === 429 && err.details?.reason === "agent_poll_floor";
-const retryAt = (err, at, floor = 1000) => at + (err.status === 429 && Number.isFinite(err.retryAfterS) && err.retryAfterS >= 0 ? Math.max(1000, err.retryAfterS * 1000) : floor);
+const retryAt = (err, at, floor = 1000) => at + (err.status === 429 && Number.isFinite(err.retryAfterS) && err.retryAfterS >= 0 ? Math.max(1000, Math.min(MAX_RETRY_AFTER_S, err.retryAfterS) * 1000) : floor);
+function clearPollWaits(transport, at) {
+  let changed = clearOversizedRetryDeadlines(transport, ["poll_retry_at"], at);
+  if (changed) delete transport.poll_retry_checkpoint;
+  changed = clearOversizedRetryDeadlines(transport, ["poll_retry_after_until", "ack_retry_at", "ack_retry_after_until", "retry_after_until"], at) || changed;
+  if (transport.last_poll_at === undefined && oversizedRetryDeadline(transport.next_poll_at, at)) {
+    delete transport.next_poll_at;
+    changed = true;
+  }
+  if (transport.poll_progress) changed = clearOversizedRetryDeadlines(transport.poll_progress, ["retry_after_until", "retry_at", "next_poll_at"], at) || changed;
+  return changed;
+}
 function inheritedRetry(transport) {
   // Older homes did not distinguish rate limits from transient retries.
   const legacyPoll = transport.poll_retry_after_until === undefined ? Number(transport.poll_retry_at) || 0 : 0;
@@ -34,7 +49,7 @@ const joinedSince = ({ members, transport }, attemptedAt, at) => transport.fast_
 // A 429 without Retry-After refuses a bypass for only a second; keeping the bypass would poll every second.
 const retriesEarly = err => err.status === 0 || err.status >= 500
   || (err.status === 429 && Number.isFinite(err.retryAfterS) && err.retryAfterS >= 0);
-const canResumePage = transport => transport.pagination_after !== undefined && transport.pagination_after === transport.cursor;
+const canResumePage = transport => isMessageSeq(transport.pagination_after) && transport.pagination_after === transport.cursor;
 const hubUnavailable = transport => [true, "1"].includes(transport.hub_revoked) || [true, "1"].includes(transport.hub_deleted);
 const retryDue = ({ transport }) => transport.poll_retry_due === true && !hubUnavailable(transport);
 function pickDeadline({ pairings, members }) {
@@ -73,26 +88,37 @@ async function cancellable(work, signal) {
 
 export function createThinPoller({ home, transport, self, relay, fs, now = () => new Date(), intervalS = 300, heartbeat, outbox, sleep, maxPages = 50, onRecord, watchPairing, observeHubState, pairingSocket, alwaysOn: requestAlwaysOn = false, schedulePoll = (at, interval) => at + interval * 1000, timers = globalThis, setCycleTimer = timers.setTimeout }) {
   if (!Number.isSafeInteger(intervalS) || intervalS < POLL_INTERVAL_MIN_S || intervalS > POLL_INTERVAL_MAX_S) throw new LocalStateError("invalid_input", "invalid polling cadence");
-  const options = { fs }, inbox = createInbox(home, options), inbound = createThinInbound({ home, transport, self, relay, fs, now, onRecord });
+  const retryStateLock = operation => retryHomeLock(operation, activeRole === "receiver" ? { receiver: true, sleep } : undefined);
+  const options = { fs }, inbox = createInbox(home, options), inbound = createThinInbound({ home, transport, self, relay, fs, now, onRecord, retryStateLock });
   let inboundTail = Promise.resolve();
   function withInbound(work) {
     const result = inboundTail.then(work);
     inboundTail = result.catch(() => {});
     return result;
   }
-  const releaseHeld = context => withInbound(() => inbound.releaseHeld(context));
+  let nameQueued = false;
+  async function releaseInbound(context) { if (await inbound.releaseHeld(context)) nameQueued = true; }
+  const releaseHeld = context => withInbound(() => releaseInbound(context));
   const receive = (row, context) => withInbound(async () => {
     const result = await inbound.receive(row, context);
-    await inbound.releaseHeld(context);
+    await releaseInbound(context);
     return result;
   });
-  const mutate = change => retryHomeLock(() => updateHomeState(home, change, options));
-  const state = ({ signal, deadline = Infinity } = {}) => retryHomeLock(() => {
+  const mutate = change => retryStateLock(() => updateHomeState(home, s => {
+    clearPollWaits(s.transport, now().getTime());
+    return change(s);
+  }, options));
+  const state = ({ signal, deadline = Infinity } = {}) => retryStateLock(() => {
     signal?.throwIfAborted();
     if (now().getTime() >= deadline) throw new LocalStateError("timeout", "receive deadline reached");
-    return readHomeState(home, options);
+    const current = readHomeState(home, options), at = now().getTime();
+    if (clearPollWaits(current.transport, at)) return updateHomeState(home, s => {
+      clearPollWaits(s.transport, at);
+      return s;
+    }, options);
+    return current;
   });
-  let active = false, scheduledAt;
+  let activeRole, starting = false, scheduledAt, changedAt = -Infinity, hintPolledAt = -Infinity;
   const scheduled = new Map();
   async function heartbeatIfDue(signal) {
     const day = now().toISOString().slice(0, 10);
@@ -102,12 +128,18 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
   }
   function fastPollInterval(current, at, last = at) {
     const waitStarted = latestFastPollWaitStart(current, at);
-    if (waitStarted >= 0) return last < waitStarted ? 0 : FAST_POLL_S;
+    if (waitStarted >= 0) {
+      if (last >= waitStarted) return FAST_POLL_S;
+      const dataWaitStarted = latestFastPollWaitStart(current, at, { controlSends: false });
+      if (dataWaitStarted > last) return 0;
+      // Another control request can extend an open window without restarting the cadence.
+      return dataWaitStarted >= 0 || latestFastPollWaitStart(current, last) >= 0 ? FAST_POLL_S : 0;
+    }
     const fast = current.transport.fast_poll;
     return fast?.devices?.length && fast.until > at ? FAST_POLL_S : undefined;
   }
   function cadence(current, at = now().getTime(), last = at) {
-    return fastPollInterval(current, at, last) ?? (hasResponseWait(current, at) || pickDeadline(current) > at ? POLL_INTERVAL_MIN_S : intervalS);
+    return fastPollInterval(current, at, last) ?? (starting || hasResponseWait(current, at) || pickDeadline(current) > at ? POLL_INTERVAL_MIN_S : intervalS);
   }
   function floorAt(current, at = now().getTime()) {
     const t = current.transport, last = t.last_poll_at ?? t.poll_progress?.last_poll_at;
@@ -122,8 +154,10 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
   }
   function pollBackoffAt(current, at) {
     const t = current.transport, checkpoint = t.poll_retry_checkpoint;
-    if (checkpoint && latestFastPollWaitStart(current, at) > checkpoint.attempted_at) return 0;
+    if (checkpoint && latestFastPollWaitStart(current, at, { controlSends: checkpoint.reason !== "poll_floor" }) > checkpoint.attempted_at) return 0;
     if (checkpoint?.reason === "poll_floor" && joinedSince(current, checkpoint.attempted_at, at)) return 0;
+    // Each change hint lets the relay admit one poll below its floor.
+    if (checkpoint?.reason === "poll_floor" && changedAt > checkpoint.attempted_at && at >= hintPolledAt + HINT_POLL_GAP_MS) return 0;
     return t.poll_retry_at ?? 0;
   }
   function retryAfterAt(current, at) {
@@ -165,7 +199,7 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
     if (operatorPoll && !canResumePage(t)) {
       due = Math.max(retry, floorAt(current, at));
       due = Math.max(due, floorAt(current, due));
-    } else if (operatorPoll && t.pending_ack?.up_to_seq > t.acked_seq) {
+    } else if (operatorPoll && t.pending_ack) {
       due = ackBackoffDeferral(current, retry, true)?.next_poll_at ?? retry;
     }
     return { deferred: true, reason: "retry_after", next_poll_at: due };
@@ -213,7 +247,7 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
     }
     if (pollFloor) return;
     if (err.status === 429 && !refusedBypass) t.poll_retry_after_until = Math.max(t.poll_retry_after_until, t.poll_retry_at);
-    if (hasRetryAfter) t.poll_retry_after_until = Math.max(t.poll_retry_after_until, at + err.retryAfterS * 1000);
+    if (hasRetryAfter) t.poll_retry_after_until = Math.max(t.poll_retry_after_until, at + Math.min(MAX_RETRY_AFTER_S, err.retryAfterS) * 1000);
   }
   function recordRelayPollError(err, attemptedAt, priorAttempt, bypassed = false, page) {
     return mutate(s => {
@@ -235,7 +269,7 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
     const at = now().getTime();
     try { await inbound.removeFailedPicks(context); }
     catch (err) {
-      if (err.status === 429 || err.status === 0 || err.status >= 500 || err.code === "invalid_token") {
+      if (err.status === 0 || err.status >= 400 || err.code === "invalid_token") {
         await recordRelayPollError(err, at, priorAttempt);
       }
       throw err;
@@ -246,23 +280,37 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
     signal?.throwIfAborted();
     const current = (await state(context)).transport;
     if (!Number.isSafeInteger(seq) || seq < 0 || seq > current.cursor) throw new LocalStateError("unsafe_ack", "ACK exceeds durable receive checkpoint");
-    if (seq <= current.acked_seq) return { acked_up_to: current.acked_seq };
+    if (seq <= current.acked_seq && !current.pending_ack) return { acked_up_to: current.acked_seq };
     const deferred = eligibility(await state(context), { ackOnly: true, operator });
     if (deferred) return deferred;
-    await mutate(s => { s.transport.pending_ack = { up_to_seq: Math.max(s.transport.pending_ack?.up_to_seq ?? 0, seq) }; });
+    await mutate(s => {
+      if (seq > s.transport.cursor) throw new LocalStateError("unsafe_ack", "ACK exceeds durable receive checkpoint");
+      s.transport.pending_ack = { up_to_seq: Math.max(s.transport.pending_ack?.up_to_seq ?? 0, seq) };
+    });
     try {
       await relay.ack(seq, { signal, deadline, independent: true });
     } catch (err) {
+      if (err.status === 400 && err.code === "invalid_request" && err.details?.field === "up_to_seq") {
+        await mutate(s => {
+          const t = s.transport;
+          if (t.cursor < seq) return;
+          t.pending_ack = null; t.cursor = t.acked_seq = t.ack_retry_at = 0;
+          if (t.poll_progress) delete t.poll_progress.pending_ack;
+          delete t.pagination_after;
+        });
+        return { acked_up_to: 0, repaired: true };
+      }
       await mutate(s => {
-        s.transport.ack_retry_at = retryAt(err, now().getTime());
+        delete s.transport.pagination_after;
+        s.transport.ack_retry_at = retryAt(err, now().getTime(), lastingRefusal(err) ? cadence(s) * 1000 : 1000);
         s.transport.ack_retry_after_until ??= 0;
         if (err.status === 429) s.transport.ack_retry_after_until = Math.max(s.transport.ack_retry_after_until, s.transport.ack_retry_at);
-        if (Number.isFinite(err.retryAfterS) && err.retryAfterS >= 0) s.transport.ack_retry_after_until = now().getTime() + err.retryAfterS * 1000;
+        if (Number.isFinite(err.retryAfterS) && err.retryAfterS >= 0) s.transport.ack_retry_after_until = now().getTime() + Math.min(MAX_RETRY_AFTER_S, err.retryAfterS) * 1000;
       });
       throw err;
     }
     await mutate(s => {
-      s.transport.acked_seq = Math.max(s.transport.acked_seq, seq);
+      s.transport.acked_seq = Math.min(s.transport.cursor, seq);
       if (s.transport.pending_ack?.up_to_seq <= seq) s.transport.pending_ack = null;
       s.transport.ack_retry_at = 0; s.transport.last_ack_at = now().getTime();
     });
@@ -291,21 +339,21 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
     const authoritative = retryDeferral(openingState, atStart, operator);
     if (authoritative) return authoritative;
     const backoff = pollBackoffAt(openingState, atStart);
-    if (backoff > atStart && Object.values(openingState.members).some(m => m.state === "joined" && m.pick_failed)) {
+    if (backoff > atStart && (Object.values(openingState.members).some(m => m.state === "joined" && m.pick_failed)
+      || !operator && await inbound.holdsSystemMessage(context))) {
       return { deferred: true, reason: "backoff", next_poll_at: backoff };
     }
     await removeFailedPicks(context, openingState.transport.poll_attempt_at);
     try { await releaseHeld(context); }
     catch (err) {
-      if (err.status === 429 || err.status === 0 || err.status >= 500) await mutate(s => { recordRetry(s, err, now().getTime()); });
+      if (err.status === 0 || err.status >= 400) await mutate(s => { recordRetry(s, err, now().getTime()); });
       throw err;
     }
-    const pending = (await state(context)).transport.pending_ack;
-    if (pending) {
-      const result = await ack(pending.up_to_seq, context);
-      if (result.deferred) return eligibility(await state(context), context) ?? result;
-    }
     const opening = await state(context), normal = eligibility(opening, context), retrying = retryDue(opening);
+    if (opening.transport.pending_ack) {
+      const deferred = ackBackoffDeferral(opening, now().getTime(), operator);
+      if (deferred) return normal ?? deferred;
+    }
     const socketHinted = hints?.pending(opening);
     const hinted = socketHinted || (!operator && retrying);
     const bypassed = hinted && (normal?.reason === "poll_floor" || normal?.reason === "cadence");
@@ -314,20 +362,21 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
     onPoll?.(opening);
     const proCatchUp = Boolean(socketHinted) && hints.alwaysOn;
     hints?.consume();
-    let pages = 0, fetched = 0;
+    let pages = 0, fetched = 0, after;
     while (pages < maxPages) {
       signal?.throwIfAborted();
       const current = await state(context), at = now().getTime();
-      const { cursor, poll_attempt_at, pagination_after } = current.transport;
+      const { poll_attempt_at } = current.transport;
       await mutate(s => { delete s.transport.pagination_after; s.transport.poll_attempt_at = at; });
       let page;
       try {
-        page = await relay.getMessages({ after: cursor, limit: 100 }, {
+        page = await relay.getMessages({ after, limit: 100 }, {
           ...context, independent: true, pollIntervalS: intervalS, commandAck: latestFastPollWaitStart(current, at) >= 0,
         });
       }
       catch (err) {
-        const nextPoll = await recordRelayPollError(err, at, poll_attempt_at, bypassed && pages === 0, { after: pagination_after, proCatchUp,
+        if (activeRole === "receiver" && signal?.aborted) starting = true;
+        const nextPoll = await recordRelayPollError(err, at, poll_attempt_at, bypassed && pages === 0, { after: canResumePage(current.transport) ? current.transport.pagination_after : after, proCatchUp,
           retryDue: signal?.aborted ? undefined : retriesEarly(err) && (pages > 0 || canResumePage(current.transport) || hinted || retrying) });
         if (socketHinted && pages === 0 && err.status === 429 && Number.isFinite(err.retryAfterS) && err.retryAfterS >= 0) hints.retryAfter?.();
         if (operator && isPollFloor(err)) {
@@ -339,13 +388,13 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
       const fetchedAt = now().getTime(), poison = [];
       signal?.throwIfAborted();
       pages++;
-      if (!Array.isArray(page?.messages)) throw invalid();
+      if (!validPageNumbers(page)) throw invalid();
       if (page.renewable_connection === true) onRenewable?.();
-      const rows = page.messages.filter(row => Number.isSafeInteger(row?.seq) && row.seq >= 0);
+      const rows = page.messages.filter(row => isMessageSeq(row?.seq));
       if (page.messages.length && !rows.length) throw invalid();
       let capacityError;
       if (rows.length) {
-        let previous = -1;
+        let previous = after ?? -1;
         for (const row of rows) {
           if (row.seq <= previous) throw invalid();
           previous = row.seq;
@@ -355,12 +404,11 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
         if (malformed) poison.push({ status: "poison", code: "malformed", count: malformed });
         for (const row of rows) {
           signal?.throwIfAborted();
-          if (row.seq <= cursor) continue;
           let result;
           try { result = await receive(row, context); }
           catch (err) {
             if (err.code === "inbox_seen_limit") { capacityError ??= err; continue; }
-            if (err.status === 429 || err.status === 0 || err.status >= 500) await mutate(s => { recordRetry(s, err, now().getTime()); });
+            if (err.status === 0 || err.status >= 400) await mutate(s => { recordRetry(s, err, now().getTime()); });
             throw err;
           }
           if (result.status === "poison" || result.status === "metadata") poison.push({ seq: row.seq, status: result.status, code: result.code });
@@ -370,32 +418,49 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
       await removeFailedPicks(context, poll_attempt_at);
       if (capacityError) throw capacityError;
       signal?.throwIfAborted();
+      const wasStarting = starting;
       await mutate(s => {
         if (rows.length) {
-          s.transport.cursor = Math.max(s.transport.cursor, rows.at(-1).seq);
+          s.transport.cursor = rows.at(-1).seq;
+          s.transport.acked_seq = Math.min(s.transport.acked_seq, Math.max(0, rows[0].seq - 1));
           s.transport.pending_ack = { up_to_seq: s.transport.cursor };
+          s.transport.ack_retry_at = 0;
           s.transport.events = [...(s.transport.events ?? []), ...poison].slice(-100);
+        } else {
+          if (page.next_after !== undefined) s.transport.cursor = Math.min(s.transport.cursor, page.next_after);
+          s.transport.acked_seq = s.transport.cursor;
+          s.transport.pending_ack = null;
+          s.transport.ack_retry_at = 0;
+          s.transport.ack_retry_after_until = 0;
+          if (s.transport.poll_progress) delete s.transport.poll_progress.pending_ack;
         }
+        s.transport.acked_seq = Math.min(s.transport.acked_seq, s.transport.cursor);
+        if (s.transport.poll_progress?.pending_ack?.up_to_seq > s.transport.cursor) delete s.transport.poll_progress.pending_ack;
         s.transport.last_poll_at = fetchedAt; s.transport.poll_retry_at = 0; s.transport.poll_interval_s = intervalS;
         delete s.transport.poll_retry_checkpoint;
-        if (page.has_more === true && rows.length && rows.at(-1).seq > cursor) s.transport.pagination_after = s.transport.cursor;
+        if (page.has_more === true && rows.length) s.transport.pagination_after = s.transport.cursor;
         else delete s.transport.pagination_after;
         s.transport.poll_attempt_at = fetchedAt;
-        s.transport.next_poll_at = pollDue(s);
+        starting = false;
+        try { s.transport.next_poll_at = pollDue(s); }
+        finally { starting = wasStarting; }
       });
+      starting = false;
       if (rows.length) {
         await releaseHeld(context);
-        await ack((await state(context)).transport.cursor, context);
+        const result = await ack(rows.at(-1).seq, context);
+        if (result.repaired || result.deferred) break;
       }
-      if (!rows.length || page.has_more !== true || rows.at(-1).seq <= cursor) break;
+      if (!rows.length || page.has_more !== true) break;
+      after = rows.at(-1).seq;
     }
     await maintainAfterReceive();
     return { pages, fetched, capped: pages === maxPages, acked_up_to: (await state(context)).transport.acked_seq };
   }
   function acquire(role) {
-    if (active) throw new LocalStateError("home_locked", "receiver is already active");
-    const lease = acquireHomeLock(home, "receiver", { ...options, role }); active = true;
-    return () => { active = false; lease.release(); };
+    if (activeRole) throw new LocalStateError("home_locked", "receiver is already active");
+    const lease = acquireHomeLock(home, "receiver", { ...options, role }); activeRole = role;
+    return () => { starting = false; activeRole = undefined; lease.release(); };
   }
   return {
     ack,
@@ -405,13 +470,14 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
     async once({ signal, deadline, operator = true, hints, yieldToReceiver = false } = {}) {
       signal?.throwIfAborted();
       const release = yieldToReceiver ? acquire("once") : await retryReceiverLock(() => acquire("once"), { signal, sleep, deadline, now });
+      nameQueued = false;
       const controller = new AbortController();
       const combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
       deadline = Math.min(deadline ?? Infinity, now().getTime() + 15000);
       const timer = setCycleTimer(() => controller.abort(), Math.max(0, deadline - now().getTime())), tasks = [];
       try {
         await inbound.reconcile({ signal: combined, deadline });
-        await retryHomeLock(() => inbox.prune(now()));
+        await retryStateLock(() => inbox.prune(now()));
         if (watchPairing) await watchPairing({ signal: combined, deadline });
         if (observeHubState) tasks.push(cancellable(() => observeHubState({ signal: combined }), combined).catch(() => {}));
         tasks.push(cancellable(() => heartbeatIfDue(combined), combined).catch(() => {}));
@@ -421,14 +487,21 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
             && (hints.hasWindow?.() || connectionUntil(current) > now().getTime()) && hints.pending(),
           consume: () => hints.consume(),
         } });
-        await Promise.all(tasks); return result;
+        await Promise.all(tasks);
+        if (outbox) await cancellable(async () => {
+          const queued = nameQueued || (await retryStateLock(() => cipherEntries(home, "outbox", options))).some(e => e.type === "confirmed" && e.state === "pending");
+          if (queued) await outbox.flush({ signal: combined });
+        }, combined).catch(() => {});
+        return result;
       } finally { controller.abort(); timers.clearTimeout(timer); await Promise.allSettled(tasks); release(); }
     },
     start() {
       const release = acquire("receiver"), controller = new AbortController(), tasks = new Set();
+      starting = true;
       const context = { signal: controller.signal };
       let stopped = false, pruneAt = -Infinity, alwaysOn = requestAlwaysOn;
-      let renewableRetryAt = 0, renewableRetryDelay = RENEWABLE_RECHECK_MS, renewableAllowed = false, leftForFirstSync = false, hintPolledAt = -Infinity, changeHinted = false;
+      let renewableRetryAt = 0, renewableRetryDelay = RENEWABLE_RECHECK_MS, renewableAllowed = false, leftForFirstSync = false, changeHinted = false;
+      let refusedAt = now().getTime(), asking = false, waiting = {};
       let connection, windowUntil = 0, windowTimer, pairingRetryAt = 0, sleeping;
       let hintPending = false, pairingWake = false, connectionFailed = false;
       const frames = [], failedSources = new WeakSet(), overflowedSources = new WeakSet();
@@ -441,7 +514,7 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
               if (failedSources.has(token)) continue;
               let row;
               try { row = JSON.parse(text); } catch { continue; }
-              if (!Number.isSafeInteger(row?.seq) || row.seq < 0 || typeof row.msg_id !== "string") continue;
+              if (!isMessageSeq(row?.seq) || typeof row.msg_id !== "string") continue;
               await withInbound(async () => {
                 const { status } = await inbound.receive(row, context);
                 stored ||= status === "stored";
@@ -479,15 +552,29 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
         retryAfter: () => { if (alwaysOn && connection?.healthy) hintPending = true; },
       };
       function leaveRenewable() {
-        renewableRetryAt = now().getTime() + renewableRetryDelay;
-        renewableRetryDelay = Math.min(MAX_RENEWABLE_RECHECK_MS, renewableRetryDelay * 2);
-        alwaysOn = leftForFirstSync = false;
+        refusedAt = now().getTime();
+        if (!asking) {
+          renewableRetryAt = refusedAt + renewableRetryDelay;
+          renewableRetryDelay = Math.min(MAX_RENEWABLE_RECHECK_MS, renewableRetryDelay * 2);
+        }
+        alwaysOn = leftForFirstSync = asking = false;
         retireConnection();
+      }
+      // No message reaches a receiver without a connection, so the agent's own need for one is the only early sign that the owner allowed it.
+      function agentAsks(current, at) {
+        const report = quickConnectionOff(current), asks = current.transport.quick_connection_asks;
+        if (!report || !asks) return false;
+        const open = asked => asked > refusedAt && asked <= at;
+        if (open(asks.send) && at - refusedAt >= ASK_GAP_MS) return true;
+        if (!open(asks.wait)) return false;
+        if (waiting.report !== report) waiting = { report, since: at };
+        return at - refusedAt >= (at - waiting.since < PROMPT_ASKS_MS ? ASK_GAP_MS : SLOW_ASK_GAP_MS);
       }
       function retireConnection() {
         timers.clearTimeout(windowTimer);
         connection?.stop();
         connection = undefined;
+        changedAt = -Infinity;
         hintPending = pairingWake = connectionFailed = false;
       }
       function watchWindowEnd() {
@@ -519,10 +606,12 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
           renewableRetryAt = Math.max(renewableRetryAt, at);
           retireConnection();
         }
+        const asked = !alwaysOn && windowUntil <= at && agentAsks(current, at);
         // Leaving for a first sync was not a relay refusal, so the return need not wait for the next scheduled poll.
-        if ((polling || renewableAllowed || leftForFirstSync) && requestAlwaysOn && !alwaysOn && !firstSync && !connection?.firstSync && renewableRetryAt > 0
-          && at >= Math.max(renewableAllowed ? 0 : renewableRetryAt, retryAt)) {
+        if ((polling || renewableAllowed || leftForFirstSync || asked) && requestAlwaysOn && !alwaysOn && !firstSync && !connection?.firstSync && renewableRetryAt > 0
+          && at >= Math.max(renewableAllowed || asked ? 0 : renewableRetryAt, retryAt)) {
           retireConnection();
+          asking = asked;
           alwaysOn = true;
           renewableAllowed = leftForFirstSync = false;
         }
@@ -546,10 +635,12 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
             } catch { return false; }
           },
           onWake(event, reason) {
-            if (alwaysOn && event === "subscribed") renewableRetryDelay = RENEWABLE_RECHECK_MS;
+            if (alwaysOn && event === "subscribed") { renewableRetryDelay = RENEWABLE_RECHECK_MS; asking = false; }
             if (alwaysOn && (reason === "polling" || reason === "first_sync_done")) leaveRenewable();
             hintPending = event !== "failure";
             changeHinted = event === "hint";
+            if (changeHinted) changedAt = now().getTime();
+            else if (!hintPending) changedAt = -Infinity;
             if (!hintPending) connectionFailed = true;
             pairingWake = true;
             sleeping?.abort();
@@ -563,7 +654,7 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
       async function pruneIfDue() {
         const at = now();
         if (at.getTime() < pruneAt) return;
-        await retryHomeLock(() => inbox.prune(at));
+        await retryStateLock(() => inbox.prune(at));
         pruneAt = at.getTime() + 86400000;
       }
       function background(work) {
@@ -618,9 +709,8 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
             refreshConnection(snapshot);
             while (!stopped) {
               const current = snapshot.transport, at = now().getTime();
-              const next = current.pending_ack ? current.ack_retry_at ?? 0
-                : hints.pending(snapshot) || canResumePage(current) || retryDue(snapshot) ? 0 : pollDue(snapshot) || fallback;
-              const due = Math.max(pollBackoffAt(snapshot, at), next, retryAfterAt(snapshot, at));
+              const next = hints.pending(snapshot) || canResumePage(current) || retryDue(snapshot) ? 0 : pollDue(snapshot) || fallback;
+              const due = Math.max(pollBackoffAt(snapshot, at), next, retryAfterAt(snapshot, at), current.pending_ack ? current.ack_retry_at ?? 0 : 0);
               if (connectionFailed || at >= due) break;
               await pause(Math.min(1000, due - at));
               if (stopped) break;
@@ -633,7 +723,7 @@ export function createThinPoller({ home, transport, self, relay, fs, now = () =>
           }
           return { reason: "stopped" };
         } catch (err) { if (!stopped) throw err; return { reason: "stopped" }; }
-        finally { controller.abort(); timers.clearTimeout(windowTimer); await Promise.allSettled([...tasks, draining]); release(); }
+        finally { controller.abort(); changedAt = -Infinity; timers.clearTimeout(windowTimer); await Promise.allSettled([...tasks, draining]); release(); }
       })();
       return { done, stop() { stopped = true; controller.abort(); return done; } };
     },

@@ -60,7 +60,7 @@ export async function proveSkillExtension(t) {
   const payload = Buffer.from(JSON.stringify(document));
   const feed = JSON.stringify({ payload: payload.toString('base64'), signature: sign(null, payload, pair.privateKey).toString('base64') });
   const source = join(root, 'source'); fs.mkdirSync(source);
-  for (const name of ['src', 'skills', 'package.json']) fs.cpSync(join(agent, name), join(source, name), { recursive: true });
+  for (const name of ['src', 'skills', 'package.json', 'card-tile-sizes.json']) fs.cpSync(join(agent, name), join(source, name), { recursive: true });
   fs.symlinkSync(join(agent, 'node_modules'), join(source, 'node_modules'), 'dir');
   fs.mkdirSync(join(root, 'protocol'));
   for (const name of ['messages.json', 'types.json']) fs.copyFileSync(join(agent, '../protocol', name), join(root, 'protocol', name));

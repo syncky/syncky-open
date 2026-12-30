@@ -3,34 +3,41 @@ import { Readable } from 'node:stream';
 import { runCli } from './helpers.js';
 import { setup, identity, keys, delivery } from './thin-transport.js';
 import { saveSecrets } from '../../src/secrets.js';
-import { saveConfig } from '../../src/config.js';
+import { POLL_INTERVAL_MIN_S, saveConfig } from '../../src/config.js';
 import { RESPONSE_WAIT_MS } from '../../src/response-waits.js';
+import { FAST_POLL_S } from '../../src/thin-poller.js';
 import { formatTimestamp } from '../../src/encoding.js';
 
-export function commandReceiveHome(t, { enforceFloor = false } = {}) {
+export function commandReceiveHome(t, { enforceFloor = false, legacyRelay = false } = {}) {
   const { home, transport } = setup(t);
   saveSecrets(home, { private_key: keys.agent.sk, public_key: keys.agent.pk,
     token: `sk_${identity.hub_id}_${'T'.repeat(40)}`, webhook_secret: `whsec_${'W'.repeat(43)}` });
   saveConfig(home, { relay_url: 'https://relay.example', name: 'Test', fast_path: 'off', heartbeat: 'off' });
-  let at = Date.parse('2026-11-05T12:00:00Z'), messages = [], retryAfter, polledAt, lastDataSend, seq = 1;
+  let at = Date.parse('2026-11-05T12:00:00Z'), messages = [], retryAfter, polledAt = -Infinity, lastSendToPhoneAt = -Infinity, ackedSeq = 0, seq = 1;
   const queries = [], posts = [];
   const run = (args, opts) => runCli(['--home', home, ...args], { now: () => new Date(at),
     fetch: async (rawUrl, { method, body }) => {
       const url = new URL(rawUrl);
-      if (url.pathname === '/v1/acks') return Response.json({ acked: 1 });
+      if (url.pathname === '/v1/acks') {
+        ackedSeq = Math.max(ackedSeq, JSON.parse(body).up_to_seq);
+        return Response.json({ acked: 1 });
+      }
       if (url.pathname !== '/v1/messages') return Response.json({ state: 'active' });
       if (method === 'POST') {
-        posts.push(JSON.parse(body));
-        if (posts.at(-1).kind === 'data') lastDataSend = at;
+        const envelope = JSON.parse(body);
+        posts.push(envelope);
+        if (envelope.kind === 'data' || (!legacyRelay && (envelope.access === 'request' || envelope.diagnostics === 'request'))) lastSendToPhoneAt = at;
         return Response.json({ seq: ++seq }, { status: 201 });
       }
       const commandAck = url.searchParams.get('command_ack');
       queries.push(commandAck);
-      if (enforceFloor && polledAt !== undefined && at < polledAt + 300_000) {
-        const ackWindow = commandAck === '1' && lastDataSend !== undefined && at < lastDataSend + RESPONSE_WAIT_MS;
-        const ackDue = polledAt + 25_000;
-        if (!ackWindow || (polledAt >= lastDataSend && at < ackDue)) {
-          const due = ackWindow && ackDue < lastDataSend + RESPONSE_WAIT_MS ? ackDue : polledAt + 300_000;
+      const floorDue = polledAt + POLL_INTERVAL_MIN_S * 1000;
+      if (enforceFloor && at < floorDue) {
+        const ackWindow = commandAck === '1' && Number(url.searchParams.get('after') ?? ackedSeq) === ackedSeq;
+        const expiresAt = lastSendToPhoneAt + RESPONSE_WAIT_MS;
+        const ackDue = polledAt + FAST_POLL_S * 1000;
+        if (!(ackWindow && at < expiresAt && (polledAt < lastSendToPhoneAt || ackDue <= at))) {
+          const due = ackWindow && at < ackDue && ackDue < expiresAt ? Math.min(floorDue, ackDue) : floorDue;
           retryAfter = { seconds: Math.ceil((due - at) / 1000), reason: 'agent_poll_floor' };
         }
       }

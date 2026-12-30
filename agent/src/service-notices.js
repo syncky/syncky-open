@@ -44,10 +44,13 @@ export function recordServiceNotice(home, value, at) {
   write(home, state);
 }
 
+const unannounced = ({ active, announced }) => active && !announced.includes(active.id) ? active : undefined;
+
 export function claimServiceNotice(home) {
+  if (!unannounced(read(home))) return undefined;
   return withHomeLock(home, () => {
-    const state = read(home), notice = state.active;
-    if (!notice || state.announced.includes(notice.id)) return undefined;
+    const state = read(home), notice = unannounced(state);
+    if (!notice) return undefined;
     state.announced.push(notice.id);
     write(home, state);
     return notice.id;

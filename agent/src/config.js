@@ -80,19 +80,30 @@ export const LOCAL_STATE_ERROR_CODES = Object.freeze([
 
 
 export class LocalStateError extends Error {
-  constructor(code, message, { detail, types } = {}) {
+  constructor(code, message, { detail, types, card_bytes, max_frames, field, lock } = {}) {
     super(message);
     this.name = "LocalStateError";
     this.code = code;
     if (detail !== undefined) this.detail = detail;
     if (types !== undefined) this.types = types;
+    if (card_bytes !== undefined) this.card_bytes = card_bytes;
+    if (max_frames !== undefined) this.max_frames = max_frames;
+    if (field !== undefined) this.field = field;
+    if (lock !== undefined) this.lock = lock;
   }
 }
 
 export function errorDetail(error) {
   if (!(error instanceof LocalStateError) || typeof error.detail !== "string" || !/^[a-z_]{1,64}$/.test(error.detail)) return {};
   const types = Array.isArray(error.types) && error.types.every(n => typeof n === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(n)) ? error.types : undefined;
-  return { detail: error.detail, ...(types && { types }) };
+  const card_bytes = error.detail === "too_large" && Number.isSafeInteger(error.card_bytes) && error.card_bytes > 0 ? error.card_bytes : undefined;
+  const lock = error.code === "home_locked" && error.lock ? {
+    ...(Number.isSafeInteger(error.lock.pid) && { pid: error.lock.pid }),
+    ...(["receiver", "once", "state"].includes(error.lock.role) && { role: error.lock.role }), since: error.lock.since,
+  } : undefined;
+  return { detail: error.detail, ...(lock && { lock }), ...(types && { types }), ...(card_bytes !== undefined && { card_bytes }),
+    ...(Number.isSafeInteger(error.max_frames) && { max_frames: error.max_frames }),
+    ...(typeof error.field === "string" && error.field.length <= 200 && /^[a-z_]+(?:\[\d+\])?(?:\.[a-z_]+(?:\[\d+\])*)*$/.test(error.field) && { field: error.field }) };
 }
 
 export function validateUrlScheme(value, relayUrl) {
@@ -230,6 +241,8 @@ function resolveKey(key, { flags = {}, env = process.env, file = {} } = {}) {
 
 export function resolveConfig(sources = {}) {
   const config = Object.fromEntries(Object.keys(CONFIG_DEFAULTS).map(key => [key, resolveKey(key, sources)]));
+  // name_rev marks a name changed after init; SYNCKY_AGENT_NAME left in a service's environment must not undo it.
+  if (Number.isSafeInteger(sources.file?.name_rev) && pick(sources.file, "name") != null) config.name = coerce("name", sources.file.name, CONFIG_FILE);
   // A saved refusal must hold against SYNCKY_SELF_UPDATE=on left in a service's saved environment.
   if (pick(sources.file, "self_update") !== undefined && coerce("self_update", sources.file.self_update, CONFIG_FILE) === "off") config.self_update = "off";
   return config;

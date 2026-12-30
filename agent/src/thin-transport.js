@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { aeadOpen, aeadSeal, hpkeOpenAuth, hpkeSealAuth, randomBytes } from "./crypto.js";
-import { b64uDecode, b64uEncode, exceedsJsonDepth, formatTimestamp, isB64u, isSafeInt, isTimestamp, utf8, utf8Decode } from "./encoding.js";
+import { b64uDecode, b64uEncode, exceedsJsonDepth, formatTimestamp, isB64u, isSafeInt, isTimestamp, MAX_COMMAND_DEPTH, utf8, utf8Decode } from "./encoding.js";
 import { isCommandId, isHubId, isMemberId, isUuidV7, uuidv7 } from "./ids.js";
 import { validHomeResult } from './home-cards.js';
 
@@ -28,7 +28,8 @@ const fields = ["v", "msg_id", "kind", "from", "created_at", "recipients", "nonc
 const recipientFields = ["member_id", "enc", "wrapped_key"];
 const error = code => new EnvelopeError(code, "encrypted transport rejected input");
 const sameSet = (a, b) => Array.isArray(a) && a.length === b.length && new Set(a).size === a.length && b.every(v => a.includes(v));
-const validClipboard = inner => inner.v === 1 && Object.keys(inner).length === 3 && typeof inner.text === "string"
+const validClipboard = inner => inner.v === 1 && Object.keys(inner).length === (own(inner, "source") ? 6 : 3) && typeof inner.text === "string"
+  && (!own(inner, "source") || (inner.source === "request" && isCommandId(inner.command_id) && isSafeInt(inner.version)))
   && inner.text.length > 0 && !/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\ud800-\udfff]/u.test(inner.text) && utf8(inner.text).length <= MAX_ANSWER_BYTES;
 
 function validAnswer(inner) {
@@ -43,6 +44,46 @@ function validAnswer(inner) {
     && Object.keys(inner).length === (inner.text_truncated === true ? 7 : 6);
 }
 
+const MAX_CARD_DATA_BYTES = 12000;
+const MAX_CARD_SIGNAL_BYTES = 16384;
+// The phone drops a command that nests deeper, counted from the command object.
+const isCardToken = value => typeof value === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value);
+export const isCardId = value => typeof value === "string" && /^[a-z0-9_-]{1,40}$/.test(value);
+const onlyKeys = (value, keys) => Object.keys(value).every(key => keys.includes(key));
+const cardDataFits = data => utf8(JSON.stringify(data)).length <= MAX_CARD_DATA_BYTES;
+
+function validCardEvent(inner) {
+  const { kind } = inner, live = ["live_offer", "live_ice", "live_end"].includes(kind);
+  return inner.v === 1 && onlyKeys(inner, ["v", "type", "event_id", "card", "revision", "block", "kind", "value", "session", "data", "sent_at", "expires_at"])
+    && isCardToken(inner.event_id) && isCardId(inner.card) && isCardId(inner.block)
+    && Number.isSafeInteger(inner.revision) && inner.revision >= 0
+    && (live || kind === "press" || kind === "toggle")
+    && (kind === "toggle" ? typeof inner.value === "boolean" : !own(inner, "value"))
+    && (live ? isCardToken(inner.session) : !own(inner, "session"))
+    && (!own(inner, "data") || (live && object(inner.data) && cardDataFits(inner.data)))
+    && Number.isSafeInteger(inner.sent_at) && inner.sent_at >= 0 && Number.isSafeInteger(inner.expires_at)
+    && inner.expires_at > inner.sent_at && inner.expires_at - inner.sent_at <= 900;
+}
+
+export function cardSignalProblem(inner, innerText) {
+  if (!Array.isArray(inner.commands)) return "signal_invalid";
+  const [command, ...others] = inner.commands;
+  if (others.length) return "not_single";
+  if (inner.v !== 1 || !onlyKeys(inner, ["v", "type", "commands"]) || !object(command) || !isCommandId(command.command_id) || command.version !== 1
+    || command.op !== "action" || command.type !== "card_signal" || exceedsJsonDepth(command, MAX_COMMAND_DEPTH)
+    || !onlyKeys(command, ["command_id", "version", "op", "type", "signal"])) return "signal_invalid";
+  const { signal } = command;
+  if (!object(signal) || !onlyKeys(signal, ["card", "block", "kind", "session", "data"])
+    || !isCardId(signal.card) || !isCardId(signal.block) || (own(signal, "data") && !object(signal.data))) return "signal_invalid";
+  const { kind, data } = signal;
+  if (utf8(innerText).length > MAX_CARD_SIGNAL_BYTES || (data && !cardDataFits(data))) return "too_large";
+  if (["live_answer", "live_ice", "live_end"].includes(kind)) return isCardToken(signal.session) ? undefined : "signal_invalid";
+  const valid = kind === "event_result" && !own(signal, "session") && data && onlyKeys(data, ["event_id", "ok", "text"])
+    && isCardToken(data.event_id) && typeof data.ok === "boolean"
+    && (!own(data, "text") || (typeof data.text === "string" && [...data.text].length <= 80 && !/[\u0000-\u001f\u007f-\u009f\ud800-\udfff]/u.test(data.text)));
+  return valid ? undefined : "signal_invalid";
+}
+
 function validLocation(inner) {
   const reply = inner.source === "request";
   return inner.v === 1 && (reply || inner.source === "significant_change") && Object.keys(inner).length === (reply ? 9 : 7)
@@ -53,7 +94,7 @@ function validLocation(inner) {
     && (!reply || (isCommandId(inner.command_id) && !/\s/.test(inner.command_id) && isSafeInt(inner.version)));
 }
 
-const actionKinds = new Set(["notification", "reminder", "calendar_event", "alarm", "clipboard", "location_request", "find_phone", "calendar_read", "reminder_read", "card", "home"]);
+const actionKinds = new Set(["notification", "reminder", "calendar_event", "alarm", "clipboard", "location_request", "find_phone", "calendar_read", "reminder_read", "clipboard_read", "card", "home"]);
 
 export function actionKindOf(inner) {
   if (inner.type !== "commands" || !Array.isArray(inner.commands)) return null;
@@ -62,6 +103,7 @@ export function actionKindOf(inner) {
   if (!inner.commands.every(command => command?.op === "action" && command.type === action.type)) throw error("action_mixed");
   if (action.type === "question") return "notification";
   if (action.type === "calendar_busy") return "calendar_read";
+  if (action.type === "card_signal") return "card";
   if (!actionKinds.has(action.type)) throw error("inner_invalid");
   return action.type;
 }
@@ -208,6 +250,8 @@ export function createThinTransport({ table, tablePath } = {}) {
       || markers.some(f => r.marker?.field === f ? !legacy && e[f] !== r.marker.value : own(e, f))) throw error("inner_invalid");
     if (parsed.inner.type === "question_answer" && (e.kind !== "control" || !isMemberId(e.from)
       || !e.from.startsWith("m_dev_") || !validAnswer(parsed.inner))) throw error("inner_invalid");
+    if (parsed.inner.type === "card_event" && (e.kind !== "control" || !isMemberId(e.from)
+      || !e.from.startsWith("m_dev_") || !validCardEvent(parsed.inner))) throw error("inner_invalid");
     if (parsed.inner.type === "clipboard" && (!isMemberId(e.from) || !e.from.startsWith("m_dev_") || !validClipboard(parsed.inner))) {
       throw error("inner_invalid");
     }

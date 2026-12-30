@@ -27,6 +27,27 @@ test('only capable phones receive notification deadlines and downgrades warn the
   }
 });
 
+test('a clipboard request reaches the phone under its own permission and waits for the answer', async t => {
+  const { home, transport } = setup(t), send = createGenericSender({ home, transport, self, now }), to = keys.dev1.member_id;
+  const command = { command_id: 'clip-1', version: 1, op: 'action', type: 'clipboard_read' };
+  const message = { to, type: 'commands', innerText: JSON.stringify({ v: 1, type: 'commands', commands: [command] }) };
+  for (const actions of [undefined, ['clipboard', 'notification']]) {
+    if (actions) updateHomeState(home, state => { state.members[to].actions_seq = 1; state.members[to].actions = actions; });
+    await assert.rejects(send(message), { code: 'action_unavailable', detail: 'clipboard_request_off' });
+    assert.deepEqual(createCipherFiles(home, 'outbox').list(), []);
+  }
+  updateHomeState(home, state => { state.members[to].actions = ['clipboard', 'clipboard_read']; });
+  const receipt = await send(message);
+  const [entry] = createCipherFiles(home, 'outbox').list(), envelope = JSON.parse(entry.body);
+  assert.equal(entry.msg_id, receipt.msg_id);
+  assert.ok(receipt.warning);
+  assert.equal(envelope.feature, 'clipboard_read');
+  assert.deepEqual(entry.response_waits.map(wait => wait.command_id), ['clip-1']);
+  const opened = await transport.receive({ envelope, hubId: identity.hub_id,
+    self: { memberId: to, privateKey: b64uDecode(keys.dev1.sk) }, senderKeyOf: () => b64uDecode(keys.agent.pk) });
+  assert.deepEqual(opened.inner.commands, [command]);
+});
+
 test('access TTL accepts positive bounded durations and rejects malformed timestamps even without schemas', () => {
   for (const validate of [createLocalValidator(), createLocalValidator(loadSchemas())]) {
     const base = { v: 1, type: 'access_request', request_ref: 'a'.repeat(32), created_at: '2026-11-13T12:00:00Z', read: ['steps'], write: [] };

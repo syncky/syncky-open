@@ -157,6 +157,8 @@ export const MAX_JSON_DEPTH = 128;
 
 // Iterative: a 256 KiB body can nest far deeper than the call stack allows. The KMP StrictJson
 // rejects the same depth, so both cores treat a deeply nested document alike.
+export const MAX_COMMAND_DEPTH = 32;
+
 export function exceedsJsonDepth(root, maxDepth = MAX_JSON_DEPTH) {
   const stack = [[root, 1]];
   while (stack.length > 0) {

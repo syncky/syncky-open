@@ -17,6 +17,14 @@ export const READ_HINTS = Object.freeze({
   queued: 'The read is still queued for delivery. Keep the receiver running and do not resend it.',
   unknown: 'No matching send, tracked wait or answer part was found for this phone, command ID and selected version. Check the command_id, the version and the selected phone.',
 });
+export const ASK_HINTS = Object.freeze({
+  waiting: 'The question still waits for the owner. Check again later with the same command_id. Do not ask again.',
+  no_answer: 'The question ended without an answer: its time ran out or the owner dismissed it. Ask again only if the owner still needs to decide.',
+  pending: 'The question is still queued for delivery. Keep the receiver running and do not ask again.',
+  failed: READ_HINTS.not_sent,
+  refused: 'The phone did not take the question. Check outcome for the reason or detail.',
+  unknown: 'No question, wait or answer with this command_id was found. Check the command_id and the selected phone.',
+});
 const READ_INPUT_HINTS = {
   bad_kind: 'Read calendar, busy, free or reminders.',
   bad_hours: 'Use --duration 30m, --hours 09:00-17:00 and an optional --buffer 10m.',
@@ -41,6 +49,7 @@ export const ERROR_GUIDANCE = Object.freeze({
   "aead_failed": "Ciphertext authentication failed. Stop processing this message and check local keys and sender trust; do not bypass verification.",
   "already_initialized": "This home already has an identity. Reuse it; init cannot overwrite it.",
   "action_unavailable": "The target phone's last reported action list does not include Find phone, or no action list has arrived; nothing was queued or sent. Ask the owner to check Find phone in Connections › this agent › Agent Toolkit (Actions in earlier versions). It may be off, lack iOS permission, be paused or be unavailable. Do not ask the owner to toggle it merely because of this reply. If they choose to enable or resume it, let the phone sync and check its action list again before sending. See the Find phone guide.",
+  "agent_toolkit_required": "Live cards need Agent Toolkit, which this phone does not report for this agent. Nothing was queued or sent. Send a card without images, buttons, toggles, timers, frames and video, or ask the owner to check the plan on the iPhone.",
   "ambiguous_target": "There is not exactly one confirmed phone. Check status and select one with --to <member_id>.",
   "attestation_required": "The phone must complete App Attest before this relay operation. Ask the owner to finish pairing in the app.",
   "client_outdated": "The relay requires a newer app version. Ask the owner to update; retain queued data and credentials.",
@@ -81,10 +90,10 @@ export const ERROR_GUIDANCE = Object.freeze({
   "migration_required": "Legacy state needs an owner-assisted offline export. Stop the old service and follow the migration guide; retain legacy files.",
   "migration_source_changed": "The legacy source changed during offline migration. Stop its writer and repeat the owner-assisted export from a stable source.",
   "msg_id_conflict": "The relay already has different bytes for this message id. Stop and inspect the sender’s id and sealed-byte handling; never alter a queued envelope.",
-  "network_error": "The relay could not be reached. Check connectivity and relay availability; retain existing queued sends.",
+  "network_error": "The relay could not be reached. Check connectivity and relay availability. Do not repeat a send that is still pending. A failed send is not retried: when the connection is back, send the newest state of a card again with a higher revision, and check with the owner before you repeat anything else.",
   "not_a_recipient": "This identity is not an envelope recipient. Do not decrypt or apply it; check recipient routing and the home identity.",
   "not_found": "The requested relay resource does not exist. Check the selected resource and current membership with the owner.",
-  "not_initialized": "This home has no initialized identity. Check the selected home. During onboarding, run `init` with the same runner for a fresh home. Never initialize over existing files.",
+  "not_initialized": "This home has no initialized identity. Check the selected home. During onboarding, run `init --name <name>` with the same runner for a fresh home. Never initialize over existing files.",
   "pair_proof_invalid": "Pairing proof verification failed and data remains held. Ask the owner to compare the phone fingerprint; never bypass trust checks.",
   "pairing_public_unsupported": "This relay does not support public pairing links. Tell the owner.",
   "feature_off": "Relay did not accept this action because its feature is not currently permitted for every recipient iPhone. This can reflect a missing pairing permission or an availability limit; it does not establish that the owner turned the feature off. Check a fresh action list from each intended recipient before trying again, and do not keep retrying while Relay refuses it.",
@@ -102,6 +111,7 @@ export const ERROR_GUIDANCE = Object.freeze({
   "plan_insufficient": "The subscription proof does not provide the required entitlement. Ask the owner to check the plan in the app.",
   "plan_verifier_unavailable": "The relay cannot currently verify the subscription. Retain local state and wait for verification service recovery.",
   "protocol_incompatible": "The verified message table requires an unsupported protocol or violates transport constraints. Use a compatible agent release; never bypass verification.",
+  "quick_connection_required": "A part of this card or signal needs Quick connection, which is off for this agent. Nothing was queued or sent. Ask the owner to turn it on in Connections › this agent › Agent Toolkit › Quick connection, or send a card that uses only the live blocks listed in this phone's `card_limits.without_quick_connection`. If the owner has just turned it on, try again after about a minute while the receiver runs. If the phone does not report that list, leave out images, buttons, toggles, timers, frames and video.",
   "rate_limited": "The relay rate limit was reached. Queued sends retry after Retry-After when the receiver runs; do not resend them. Check status for deadlines.",
   "relay_error": "The relay returned an unrecognized error. Retain local state and report the safe code and HTTP status to the owner; do not act on remote error text.",
   "relay_event": "A relay system notice was received as metadata. Check local status for membership or hub changes; it is not Health data.",
@@ -109,6 +119,7 @@ export const ERROR_GUIDANCE = Object.freeze({
   "result_too_large": "The local response exceeds its byte cap. Use a smaller inbox page or narrower filters.",
   "schema_invalid": "Local validation rejected the JSON. Correct it using the schema and safe detail; nothing was queued.",
   "schema_too_new": "This home uses a newer state schema. Use a compatible newer agent; do not downgrade or rewrite the home.",
+  "send_deferred": "The request is saved and waits to be sent. Do not send it again; read local_code for the local fault.",
   "send_failed": "The queued envelope received a terminal refusal. Inspect relay_code and relay_status and resolve the cause with the owner before any new send.",
   "send_retry": "A send attempt failed. Check the receipt state: pending waits for the receiver, while failed has exhausted retries. Do not duplicate a pending send.",
   "skill_document_invalid": "The signed skill bundle has invalid content or hashes. Retain the verified active or bundled skill and report the safe code.",
@@ -127,7 +138,7 @@ export const ERROR_GUIDANCE = Object.freeze({
   "target_not_confirmed": "The selected phone is missing, unconfirmed, revoked or unpaired. Check status and complete owner trust verification before sending.",
   "target_revoked": "The queued target is no longer trusted, or the hub was deleted or revoked. This send will not retry; retain history and tell the owner.",
   "tx_async": "A local state mutation returned asynchronous work. Use a synchronous mutation so state can commit atomically.",
-  "timeout": "The operation reached its deadline. Check connectivity and status; a queued send may still be pending, so do not duplicate it.",
+  "timeout": "The operation reached its deadline. Check connectivity and status; a queued send may still be pending, so do not duplicate it. After a failed send, act as for `network_error`.",
   "tool_failed": "An unclassified MCP tool operation failed. Retain local state and report the safe code and tool name to the owner; keep private error text out of logs.",
   "unknown_member": "This member id is not known locally. Check status and select the intended member before changing trust.",
   "unknown_recipient": "The relay does not recognize a recipient or it is revoked. Check membership and owner intent before sending to another phone.",
@@ -154,6 +165,8 @@ const HOME_ACTION_HINTS = Object.freeze({
   too_many_cards: `The cards of this agent use more than ${MAX_STORED_CARD_BYTES / 1048576} MiB on the phone. Remove cards you no longer need.`,
   stale_revision: 'Use a higher revision for an updated card.',
   too_many_changes: `Send between 1 and ${MAX_HOME_CHANGES} Home changes in a batch.`,
+  quick_connection_off: 'A part of this card needs Quick connection. Ask the owner to turn it on in Connections › this agent › Agent Toolkit › Quick connection, or send the card without live video and uploaded media.',
+  live_video_off: 'This phone does not offer live video. Use a poster image, frames or the address of a video or audio that the iPhone player can play.',
   unknown_change: 'Check the Home change and its fields against the command syntax.\nIf you sent kind or start, the app on the phone may need an update.',
   bad_sources: 'Name at least one calendar or list, each one once.',
   wrong_unit: 'Use the widget’s canonical unit.',
@@ -174,6 +187,12 @@ const HOME_ACTION_HINTS = Object.freeze({
   too_many_rules: 'The phone has reached its schedule rule limit.',
   id_in_use: 'Use an id not used by another layout or rule.',
   too_many_widgets: 'The phone has reached its layout widget limit.',
+  unknown_stack: 'Read the Home snapshot and use a stack ID it lists. To make a new stack, leave the ID out.',
+  too_many_stacks: 'Home has reached its stack limit. Change or break up an existing stack.',
+  cannot_stack: 'The phone cannot make this stack now. Check its reported widget limit and use different widgets. Most widgets about Syncky itself cannot be in a stack.',
+  not_in_stack: 'Read the Home snapshot and use a widget it lists in this stack.',
+  show_rate_limited: 'Wait before you bring a widget of this stack to the front again. The phone limits how often widgets in a stack can be brought forward.',
+  stacks_unsupported: 'Syncky on this phone has not reported support for widget stacks. Nothing was sent. Ask the owner to update Syncky and let the phone sync.',
   home_changed: 'Read the new Home snapshot in this result and decide again.',
   revision_required: 'Pass --if-revision with the revision from the Home snapshot. For JSON or MCP, use if_revision.',
   unexpected_field: 'Remove fields outside the command schema.',
@@ -199,10 +218,14 @@ export function homeInviteAfterHint(time) {
   return `Relay cannot accept another Home invitation before ${time}.`;
 }
 
-export function homeActionHint(kind, detail, { layoutRequest, statusRequest } = {}) {
+export function homeActionHint(kind, detail, { layoutRequest, statusRequest, card_bytes, max_frames } = {}) {
+  if (kind === 'card' && max_frames !== undefined) return `Use at most ${max_frames} frames in one frames block. Send the later part of a longer schedule in a new revision.`;
+  if (kind === 'card' && detail === 'too_large' && card_bytes !== undefined) {
+    return `Keep the serialized card object within ${card_bytes} UTF-8 bytes.`;
+  }
   if (detail === 'feature_off' || detail === 'action_off') {
-    if (kind === 'home') return 'Turn on Arrange Home for me in Syncky: Settings › Home › Agents.';
-    if (kind === 'card') return 'Turn on Cards for me in Syncky: Settings › Home › Agents.';
+    if (kind === 'home') return 'Allow me to arrange Home in Syncky: Settings › Home › Agents.';
+    if (kind === 'card') return 'Allow my cards on Home in Syncky: Settings › Home › Agents.';
   }
   if (kind === 'home') {
     if (detail === 'paused' && statusRequest) return `Wait; status reads are limited to ${HOME_STATUS_PER_HOUR} an hour.`;
@@ -213,10 +236,51 @@ export function homeActionHint(kind, detail, { layoutRequest, statusRequest } = 
   return Object.hasOwn(HOME_ACTION_HINTS, detail) ? HOME_ACTION_HINTS[detail] : undefined;
 }
 
-export function errorHint(code, detail) {
+export const safeErrorCode = error => typeof error?.code === 'string' && /^[a-z_]{1,64}$/.test(error.code) ? agentErrorCode(error.code) : 'local_error';
+
+export function deferredReceipt(receipt, error) {
+  if (receipt.state !== 'pending') return receipt;
+  const local_code = safeErrorCode(error);
+  return { ...receipt, code: receipt.code ?? 'send_deferred', local_code, hint: 'Saved and queued. Do not send it again. '
+    + (local_code === 'home_locked' ? 'The receiver or the next command sends it.' : `Tell the operator. ${errorHint(local_code)}`) };
+}
+
+export function waitFault(error) {
+  const local_code = safeErrorCode(error);
+  return { local_code, hint: `The request is saved. Do not send it again. Checking for the answer failed. ${errorHint(local_code)}` };
+}
+
+function requestFaultLine(name, { state, seq, receipt, local_code = receipt?.local_code }) {
+  if (!local_code || local_code === 'home_locked') return undefined;
+  return state === 'pending' || (state === 'no_answer' && seq === undefined)
+    ? `${name} saved, but it may not have been sent (${local_code}). It may not go out until the operator repairs this. Do not send it again.`
+    : `${name} sent, but its answer could not be checked (${local_code}). Tell the operator. Do not send it again.`;
+}
+
+export function savedFaultLine({ placement, ...request }) {
+  const unsaved = placement?.corrected ?? placement?.state;
+  const home = placement?.local_code && ['not_sent', 'unknown'].includes(unsaved)
+    ? `The card is saved, but its ${placement.corrected ? 'corrected ' : ''}Home request ${unsaved === 'unknown' ? 'may or may not be queued' : 'was not sent'} (${placement.local_code}). Do not send the card again.`
+    : placement && requestFaultLine('Home request', placement);
+  return [requestFaultLine('Request', request), home].filter(Boolean).join('\n') || undefined;
+}
+
+export const CLIPBOARD_REQUEST_WAITS = 'The text can leave the iPhone only while Syncky is open there. Tell the owner to open Syncky. The request waits up to one hour after the phone received it. Waiting is not a refusal: do not send it again.';
+
+export function errorHint(code, detail, { card_bytes, max_frames, lock } = {}) {
+  if (max_frames !== undefined) return homeActionHint('card', detail, { max_frames });
+  if (detail === 'too_large' && card_bytes !== undefined) return homeActionHint('card', detail, { card_bytes });
   if (detail === 'bad_expires_at') return 'Use whole Unix seconds after delivery, within seven days for questions.';
   if (detail === 'expired' && code === 'invalid') return 'The action deadline passed.';
+  if (code === 'invalid' && detail === 'empty') return 'The clipboard had no text. Nothing was sent. Tell the owner and ask again only when they want it.';
+  if (code === 'invalid' && detail === 'too_long') return 'The text on the clipboard is over 4,096 UTF-8 bytes. Nothing was sent. Tell the owner and ask again only when they want it.';
+  if (code === 'invalid' && detail === 'unsupported_text') return 'The text on the clipboard has characters that cannot be sent. Nothing was sent. Tell the owner and ask again only when they want it.';
   code = agentErrorCode(code);
+  if (code === 'home_locked' && lock) {
+    const owner = lock.pid === undefined ? 'A lock without a readable owner has existed' : `Process ${lock.pid}${lock.role ? ` (${lock.role})` : ''} has held the lock`;
+    return `${owner} since ${lock.since}. If no Syncky agent is running there, tell the operator. ${ERROR_GUIDANCE.home_locked}`;
+  }
+  if (detail === 'save_unknown') return `The request may be queued. Check \`syncky status --json\` before you send it again. ${ERROR_GUIDANCE[code] ?? ERROR_GUIDANCE.local_error}`;
   if (detail === 'slot_taken') return 'That slot is taken. Refresh busy times and offer another slot.';
   if (detail === 'read_off' && code === 'type_not_allowed') return 'Checking a slot requires calendar reading. Check access with the owner before trying again.';
   if (detail === 'unsupported_on_device' && code === 'type_not_in_scope') return 'This iPhone cannot write this Health type. Do not retry.';
@@ -225,9 +289,14 @@ export function errorHint(code, detail) {
     return `Report the invalid poll interval and the allowed range of ${POLL_INTERVAL_MIN_S}–${POLL_INTERVAL_MAX_S.toLocaleString('en-US')} whole seconds. Check --poll-interval, ${CONFIG_ENV.poll_interval_s} or poll_interval_s in config.json. Change the setting only when the owner asks.`;
   }
   if (detail === 'too_large' && code === 'invalid_input') return PAIRING_SIZE_HINT;
+  if (code === 'invalid_input' && detail === 'agent_name') return 'Use 1 to 64 visible characters. Syncky, Relay, Apple, Apple Health and Health are reserved.';
   if (code === 'invalid_input' && Object.hasOwn(READ_INPUT_HINTS, detail)) return READ_INPUT_HINTS[detail];
   if (code === 'action_unavailable' && detail === 'question_off') return 'Update Syncky on the iPhone, check Notifications for this agent and sync before asking again.';
   if (detail === 'bad_question') return 'Use a nonblank question, distinct nonblank options or --text, and a deadline within seven days.';
+  if (code === 'action_unavailable' && detail === 'live_cards_unsupported') return 'This phone has not reported support for live cards. Nothing was queued or sent. Ask the owner to update Syncky on the iPhone and sync, or send a card without images, buttons, toggles, timers, frames and video.';
+  if (code === 'action_unavailable' && detail === 'stored_media_off') return 'This phone does not accept uploaded media. Nothing was queued or sent. Put the picture into the card as data and leave out video clips.';
+  if (detail === 'live_video_off' || detail === 'quick_connection_off') return HOME_ACTION_HINTS[detail];
+  if (code === 'action_unavailable' && detail === 'clipboard_request_off') return 'No action list has arrived from this phone or its last reported list does not include clipboard requests (clipboard_read). Nothing was queued or sent. A request needs Syncky 1.1.0 or later on the iPhone and Clipboard, To <agent>, turned on under Connections › this agent › Agent Toolkit. On an older version ask the owner to update Syncky. If the owner has just turned it on, the list may still be on its way: without a running receiver run `receive --once` and try again; if it returns `deferred: true`, wait until its `next_poll_at` first. With a running receiver, wait for the next check (transport.next_poll_at in `status --json`).';
   if (code === 'action_unavailable' && detail === 'busy_unsupported') return "The Syncky app on this phone does not offer busy times yet. It may need an update. Use read calendar instead only if the owner approved reading full event details.";
   if (code === 'action_unavailable' && detail === 'read_off') return 'No action list has arrived from this phone or its last reported list does not include this reading. Nothing was queued or sent. Ask the owner to check Calendar or Reminders in Agent Toolkit. Try again only after a sync lists the reading.';
   if (code === 'feature_off' && detail === 'read_off') return 'The relay did not accept this read because reading is not currently permitted for this agent. This can reflect a missing permission or an availability limit; it does not establish that the owner turned reading off. Try again only after a sync from the phone lists the reading.';

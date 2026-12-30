@@ -12,12 +12,25 @@ export async function retryReceiverLock(operation, { signal, sleep, deadline = I
   }
 }
 
-export async function retryHomeLock(operation) {
-  for (let n = 0;; n++) {
+export async function retryHomeLock(operation, { receiver = false, sleep = delay, monotonic = () => performance.now() } = {}) {
+  let started = monotonic(), remainder = false, attempts = 0;
+  const deadline = started + 30000;
+  let until = deadline;
+  for (;;) {
     try { return operation(); }
     catch (error) {
-      if (error.code !== "home_locked" || n >= 200) throw error;
-      await delay(5 + n % 13);
+      if (error.code !== "home_locked") throw error;
+      const next = receiver && !!error.lock && !error.lock.pid;
+      if (next !== remainder) {
+        remainder = next;
+        attempts = 0;
+        until = remainder ? Math.min(deadline, started + 12000) : deadline;
+      }
+      const remaining = until - monotonic();
+      if (remaining <= 0 || (!remainder && attempts >= 200)) throw error;
+      await sleep(Math.min(5 + attempts++ % 13, remaining));
+      started = monotonic();
+      if (started >= until) throw error;
     }
   }
 }

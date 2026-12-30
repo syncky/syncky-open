@@ -5,11 +5,12 @@ import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { main } from '../../src/cli.js';
 import { saveConfig } from '../../src/config.js';
-import { createHomeState, createCipherFiles } from '../../src/home-state.js';
+import { createHomeState, createCipherFiles, updateHomeState } from '../../src/home-state.js';
 import { createInbox, inboxLines, INBOX_PAGE_BUDGET } from '../../src/inbox.js';
 import { acquireHomeLock, atomicPrivateWrite } from '../../src/protected-files.js';
 import { localStatus, readInbox } from '../../src/runtime.js';
 import { saveSecrets } from '../../src/secrets.js';
+import { MAX_RETRY_AFTER_S } from '../../src/transport-time.js';
 import { fixture, identity, keys, messageId } from '../support/thin-home.js';
 
 const record = { seq: 1, from: 'm_dev_1', kind: 'control', type: 'future',
@@ -34,6 +35,39 @@ function check(command, result) {
     assert.deepEqual(result.outbox, { pending: 1, sent: 0, failed: 0 });
   } else assert.deepEqual(result.records, [{ ...record, cursor: 1 }]);
 }
+
+test('status only reports a future next poll time', t => {
+  const home = setup(t), at = Date.parse(record.received_at), due = at + 1000;
+  updateHomeState(home, s => { s.transport.next_poll_at = due; });
+  const status = now => localStatus(home, { status: () => ({}) }, now).transport;
+  assert.equal(status(at).next_poll_at, due);
+  assert.equal(status(due + 1).next_poll_at, undefined);
+});
+
+test('status clears oversized receive and send waits without changing the saved state or receipts', t => {
+  const home = setup(t), at = Date.parse(record.received_at), due = at + MAX_RETRY_AFTER_S * 1000, huge = at + 2 * MAX_RETRY_AFTER_S * 1000;
+  updateHomeState(home, s => Object.assign(s.transport, {
+    poll_retry_at: huge, poll_retry_after_until: huge, ack_retry_at: huge, commands_retry_at: String(huge),
+    send_lanes: { data: due, control: huge, 'marker:test': huge },
+  }));
+  const queue = createCipherFiles(home, 'outbox');
+  queue.update(messageId(1), { next_attempt_at: huge, retry_after_until: huge });
+  queue.put({ msg_id: messageId(2), kind: 'control', body: 'sealed', state: 'pending', next_attempt_at: new Date(huge).toISOString(), retry_after_until: due });
+  queue.put({ msg_id: messageId(3), kind: 'data', body: 'sealed', state: 'pending', next_attempt_at: due, retry_after_until: due });
+  const paths = [join(home, 'state.json'), ...[1, 2, 3].map(n => join(home, 'outbox', `${messageId(n)}.json`))];
+  const before = paths.map(path => fs.readFileSync(path));
+  const rename = t.mock.method(fs, 'renameSync', () => assert.fail('status attempted a write'));
+  const status = () => localStatus(home, { status: () => ({}) }, at);
+  try {
+    const result = status();
+    assert.equal(result.transport.poll_retry_at, 0);
+    assert.equal(result.transport.poll_retry_after_until, 0);
+    assert.equal(result.transport.ack_retry_at, 0);
+    assert.deepEqual(result.transport.send_lanes, { data: due, control: 0, 'marker:test': 0 });
+    assert.deepEqual(result.sends.map(e => [e.next_attempt_at, e.retry_after_until]), [[0, 0], [0, due], [due, due]]);
+    assert.deepEqual(paths.map(path => fs.readFileSync(path)), before);
+  } finally { rename.mock.restore(); }
+});
 
 for (const command of ['status', 'inbox']) test(`${command} reads beside a persistent ownerless state lock`, t => {
   const home = setup(t), lock = join(home, '.state.lock');

@@ -59,8 +59,8 @@ export function inboxMetadata(home, options = {}) {
   }
   return out;
 }
-export function createInboxAdmission({ legacy = false } = {}) {
-  return { indexes: null, legacyOrder: legacy, high: -1, legacy: -1, searched: false };
+export function createInboxAdmission({ legacy = false, usesReplayState = false } = {}) {
+  return { indexes: null, legacyOrder: legacy, high: -1, legacy: -1, searched: false, usesReplayState };
 }
 function collectAdmissionIndexes(home, view, names, stats, { fs = nodeFs } = {}) {
   const indexes = new Map();
@@ -198,6 +198,9 @@ export function validInboxReplay(transport) {
   };
   if (transport.inbox_seen_floor !== undefined && (!object(transport.inbox_seen_floor)
     || !Object.entries(transport.inbox_seen_floor).every(([binding, floor]) => bindingValid(binding) && Number.isSafeInteger(floor) && floor >= 0))) return false;
+  if (transport.inbox_seen_ahead !== undefined && (!object(transport.inbox_seen_ahead)
+    || !Object.entries(transport.inbox_seen_ahead).every(([binding, range]) => bindingValid(binding) && Array.isArray(range) && range.length === 2
+      && Number.isSafeInteger(range[0]) && Number.isSafeInteger(range[1]) && range[0] >= 0 && range[0] <= range[1]))) return false;
   if (transport.inbox_seen === undefined) return true;
   return object(transport.inbox_seen) && Object.entries(transport.inbox_seen).every(([binding, ids]) => {
     return bindingValid(binding) && object(ids)
@@ -206,11 +209,12 @@ export function validInboxReplay(transport) {
 }
 
 export function checkInboxSequence(record, lines) {
-  const existing = lines.find(l => l.record.seq === record.seq);
+  const existing = lines.find(({ record: old }) => record.msg_id === undefined
+    ? old.seq === record.seq
+    : old.msg_id === record.msg_id && old.from === record.from && old.public_key === record.public_key);
   if (existing) {
     const old = existing.record;
-    if ((old.msg_id !== undefined && (old.msg_id !== record.msg_id || old.public_key !== record.public_key))
-      || old.from !== record.from || old.kind !== record.kind || old.type !== record.type || JSON.stringify(old.inner) !== JSON.stringify(record.inner)) {
+    if ((record.msg_id === undefined && old.msg_id !== undefined) || old.from !== record.from || old.kind !== record.kind || old.type !== record.type || JSON.stringify(old.inner) !== JSON.stringify(record.inner)) {
       throw new LocalStateError("invalid_state", "inbox sequence conflict");
     }
   }
@@ -218,8 +222,9 @@ export function checkInboxSequence(record, lines) {
 }
 
 export function findInboxSequence(home, record, options = {}) {
-  for (const line of iterateInbox(home, { ...options, seq: record.seq })) {
-    checkInboxSequence(record, [line]); return line;
+  const seq = record.msg_id === undefined || options.view?.usesReplayState ? record.seq : undefined;
+  for (const line of iterateInbox(home, { ...options, seq })) {
+    if (checkInboxSequence(record, [line])) return line;
   }
 }
 
@@ -265,7 +270,9 @@ export function appendInboxLocked(home, record, { fs = nodeFs, innerText, view }
     prior = privateStat(path, { fs, optional: true });
   }
   const index = prior ? view.indexes.get(name) : { version: 2, end: 0, legacy: -1, blocks: [] };
-  const prefix = JSON.stringify({ seq, cursor, from, kind, type, received_at, msg_id, public_key, accepted_at });
+  const late = type === "card_event" && (accepted_at ?? Date.parse(received_at)) >= inner.expires_at * 1000;
+  const dropped = late ? { dropped: "expired" } : {};
+  const prefix = JSON.stringify({ seq, cursor, from, kind, type, received_at, msg_id, public_key, accepted_at, ...dropped });
   const bytes = Buffer.from(prefix.slice(0, -1) + ',"inner":' + text.replace(/[\r\n]/g, " ") + "}\n");
   if (prior && prior.size !== index.end) {
     replaceInboxFile(path, write => write(bytes), { fs, prefixBytes: index.end });
@@ -284,7 +291,7 @@ export function appendInboxLocked(home, record, { fs = nodeFs, innerText, view }
   index.file = signature(st);
   saveIndex(home, name, index, options);
   view.indexes.set(name, index); view.high = Math.max(view.high, cursor); view.legacy = Math.max(view.legacy, index.legacy); view.searched = false;
-  return { inserted: true, seq, record: { ...record, cursor, inner } };
+  return { inserted: true, seq, record: { ...record, ...dropped, cursor, inner } };
 }
 
 export function createInbox(home, { fs = nodeFs, pageBudget = INBOX_PAGE_BUDGET } = {}) {

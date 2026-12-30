@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { acquireHomeLock, atomicPrivateWrite, openPrivateAppend, privateDirectory, privateStat, receiverLockHeld, removePrivateFile } from "../../src/protected-files.js";
 import { createProcessIdentity } from "../../src/process-identity.js";
 import { createHomeState, readHomeState, updateHomeState, detectLegacyFiles, cipherEntries, createCipherFiles, forgetThinMember } from "../../src/home-state.js";
 import { createInbox } from "../../src/inbox.js";
+import { errorDetail } from "../../src/config.js";
+import { errorHint } from "../../src/error-guidance.js";
 import { fixture, identity, keys, messageId, diskFailure, syncTrace } from "../support/thin-home.js";
 import { setup } from '../support/thin-transport.js';
 import { scopedRequest, pairingId } from '../support/pairing-scope.js';
@@ -170,7 +172,8 @@ test("receiver lease excludes another receiver while state locks serialize other
   const refused = spawnSync(process.execPath, ["--input-type=module", "-e", `import { acquireHomeLock } from ${JSON.stringify(module)}; try { acquireHomeLock(process.argv[1], 'state'); process.exit(9); } catch(e) { process.exit(e.code === 'home_locked' ? 0 : 8); }`, home]);
   assert.equal(refused.status, 0); locked.release();
   fs.mkdirSync(join(home, ".state.lock"), { mode: 0o700 });
-  assert.throws(() => acquireHomeLock(home, "state"), { code: "home_locked" });
+  fs.utimesSync(join(home, ".state.lock"), 1800000000, 1800000000);
+  assert.throws(() => acquireHomeLock(home, "state", { now: () => 1800000000000 }), { code: "home_locked" });
   fs.rmdirSync(join(home, ".state.lock"));
 });
 
@@ -266,9 +269,9 @@ test("state locks share the receiver's boot identity judgment", t => {
   assert.equal(fs.existsSync(file), false); lease.release();
 });
 
-for (const code of ["ESRCH", "EPERM"]) test(`${code} proves a lock stale even when identity cannot be read`, t => {
+test("ESRCH proves a lock stale even when identity cannot be read", t => {
   const { home, file } = identityLock(t, {});
-  const options = { kill() { throw Object.assign(new Error("probe"), { code }); }, processIdentity() { throw new Error("identity unavailable"); } };
+  const options = { kill() { throw Object.assign(new Error("probe"), { code: "ESRCH" }); }, processIdentity() { throw new Error("identity unavailable"); } };
   assert.equal(receiverLockHeld(home, options), false);
   assert.equal(fs.existsSync(file), true);
   acquireHomeLock(home, "receiver", options).release();
@@ -348,14 +351,14 @@ for (const name of ["receiver", "state"]) test(`${name} held cache expires so a 
   lease.release();
 });
 
-for (const code of ["ESRCH", "EPERM"]) test(`cached held owners clear immediately after ${code} before reading identity`, t => {
+test("cached held owners clear immediately after ESRCH before reading identity", t => {
   const { home, file } = identityLock(t, { bootId: "boot", startTime: 10000 });
   let signalError, reads = 0, startTime = 10000;
   const options = { now: () => 0, processIdentity() { reads++; return { bootId: "boot", startTime }; },
     kill() { if (signalError) throw Object.assign(new Error("probe"), { code: signalError }); },
   };
   assert.equal(receiverLockHeld(home, options), true);
-  signalError = code;
+  signalError = "ESRCH";
   assert.equal(receiverLockHeld(home, options), false);
   assert.equal(reads, 1); assert.equal(fs.existsSync(file), true);
   signalError = undefined; startTime = 20000;
@@ -363,6 +366,68 @@ for (const code of ["ESRCH", "EPERM"]) test(`cached held owners clear immediatel
   assert.equal(reads, 2); assert.equal(fs.existsSync(file), true);
   acquireHomeLock(home, "receiver", options).release();
   assert.equal(fs.existsSync(file), false);
+});
+
+const refuseSignal = () => { throw Object.assign(new Error("probe"), { code: "EPERM" }); };
+for (const [label, processIdentity, held] of [
+  ["the same process", () => ({ bootId: "boot", startTime: 10000 }), true],
+  ["an unreadable start time", () => ({ bootId: "boot" }), true],
+  ["no readable identity", () => { throw new Error("unreadable"); }, true],
+  ["an earlier boot without a start time", () => ({ bootId: "new-boot" }), false],
+  ["a reused pid", () => ({ bootId: "boot", startTime: 20000 }), false],
+]) for (const name of ["receiver", "state"]) test(`a refused signal to the ${name} lock owner decides by identity: ${label}`, t => {
+  const { home, file } = identityLock(t, { bootId: "boot", startTime: 10000 }, undefined, name);
+  const options = { kill: refuseSignal, processIdentity };
+  if (name === "receiver") assert.equal(receiverLockHeld(home, options), held);
+  if (held) assert.throws(() => acquireHomeLock(home, name, options), { code: "home_locked" });
+  else acquireHomeLock(home, name, options).release();
+  assert.equal(fs.existsSync(file), held);
+});
+
+test("releasing a lock that another process reclaimed succeeds and keeps the next owner", t => {
+  const home = fixture(t), directory = join(home, ".state.lock");
+  const lost = acquireHomeLock(home, "state");
+  fs.unlinkSync(join(directory, fs.readdirSync(directory)[0])); fs.rmdirSync(directory);
+  const next = acquireHomeLock(home, "state"), owners = fs.readdirSync(directory);
+  lost.release();
+  assert.deepEqual(fs.readdirSync(directory), owners);
+  assert.throws(() => acquireHomeLock(home, "state"), { code: "home_locked" });
+  next.release(); lost.release();
+  assert.equal(fs.existsSync(directory), false);
+});
+
+test("a failed release other than a missing owner file is still reported", t => {
+  const home = fixture(t);
+  const io = { ...fs, unlinkSync(path) { if (/\.state\.lock\/\d+-[a-f0-9]+\.json$/.test(path)) throw Object.assign(new Error("disk"), { code: "EIO" }); return fs.unlinkSync(path); } };
+  const lease = acquireHomeLock(home, "state", { fs: io });
+  assert.throws(() => lease.release(), { code: "EIO" });
+});
+
+test("a held lock names its owner and since when; a lock without an owner file names only the time", t => {
+  const { home, directory, file } = identityLock(t, { bootId: "boot", startTime: 10000 });
+  const options = { kill() {}, processIdentity: () => ({ bootId: "boot", startTime: 10000 }) };
+  const failure = () => { try { acquireHomeLock(home, "receiver", options); } catch (error) { return error; } };
+  const since = new Date(1800000000000).toISOString(), held = errorDetail(failure());
+  assert.deepEqual(held, { detail: "lock_held", lock: { pid: process.pid, role: "receiver", since } });
+  const hint = errorHint("home_locked", held.detail, held);
+  assert.ok(hint.includes(String(process.pid)) && hint.includes(since));
+  fs.unlinkSync(file); fs.utimesSync(directory, 1800000000, 1800000000);
+  options.now = () => Date.parse(since);
+  assert.deepEqual(errorDetail(failure()), { detail: "lock_held", lock: { since } });
+});
+
+test("processes that may not signal each other lose no state change", { timeout: 60000 }, async t => {
+  const { home } = setup(t), rounds = 40, src = new URL("../../src/", import.meta.url).href;
+  const script = `import { updateHomeState } from "${src}home-state.js"; import { retryHomeLock } from "${src}thin-lock.js";
+    process.kill = () => { throw Object.assign(new Error("refused"), { code: "EPERM" }); };
+    for (let i = 0; i < ${rounds}; i++) await retryHomeLock(() => updateHomeState(process.argv[1], s => { s.transport.last_data_send_at = (s.transport.last_data_send_at ?? 0) + 1; }));`;
+  const results = await Promise.all(Array.from({ length: 3 }, () => new Promise(resolve => {
+    const child = spawn(process.execPath, ["--input-type=module", "-e", script, home], { stdio: ["ignore", "ignore", "pipe"] });
+    let stderr = ""; child.stderr.on("data", chunk => { stderr += chunk; });
+    child.on("close", code => resolve({ code, stderr }));
+  })));
+  assert.deepEqual(results, results.map(() => ({ code: 0, stderr: "" })));
+  assert.equal(readHomeState(home).transport.last_data_send_at, 3 * rounds);
 });
 
 test("stale observations are never cached across probes", t => {
@@ -399,13 +464,11 @@ for (const change of ["contents", "inode", "mtime"]) test(`held cache is invalid
   assert.equal(reads, 2); assert.deepEqual(fs.readFileSync(file), updated);
 });
 
-test("unknown identity can be written and once leases preserve their probe semantics", t => {
+test("an unavailable process identity leaves only PID and role in the owner file", t => {
   const home = fixture(t), options = { role: "once", processIdentity() { throw new Error("unsupported"); } };
   const lease = acquireHomeLock(home, "receiver", options), directory = join(home, ".receiver.lock");
   const owner = JSON.parse(fs.readFileSync(join(directory, fs.readdirSync(directory)[0])));
   assert.deepEqual(owner, { pid: process.pid, role: "once" });
-  assert.equal(receiverLockHeld(home, options), false);
-  assert.throws(() => acquireHomeLock(home, "receiver", options), { code: "home_locked" });
   lease.release();
 });
 
@@ -421,7 +484,8 @@ test('receiver probe observes live and dead owners without creating, deleting or
   assert.equal(receiverLockHeld(home), false); assert.deepEqual(fs.readdirSync(directory), files);
   const live = acquireHomeLock(home, 'receiver'); live.release();
   fs.mkdirSync(directory, { mode: 0o700 });
-  assert.equal(receiverLockHeld(home), true);
+  fs.utimesSync(directory, 1800000000, 1800000000);
+  assert.equal(receiverLockHeld(home, { now: () => 1800000000000 }), true);
   fs.rmdirSync(directory);
   fs.mkdirSync(directory, { mode: 0o700 });
   assert.equal(receiverLockHeld(home, { fs: { ...fs, readdirSync() { throw Object.assign(Error('unreadable'), { code: 'EACCES' }); } } }), true);
@@ -704,4 +768,37 @@ test("ciphertext scans are read-only and tolerate a receipt removed during a sca
   createCipherFiles(home, "outbox").put(entry);
   const opening = { ...fs, openSync(name, ...args) { if (name === path) fs.unlinkSync(path); return fs.openSync(name, ...args); } };
   assert.deepEqual(cipherEntries(home, "outbox", { fs: opening }), []);
+});
+
+test("a stored phone report that this version does not know is dropped, and the agent starts", t => {
+  const { home } = setup(t), path = join(home, "state.json"), phone = keys.dev1.member_id;
+  const valid = { schema: 1, blocks: ["value", "text"], chart_styles: ["line"], links: true, answers: true };
+  const load = fields => {
+    const state = JSON.parse(fs.readFileSync(path, "utf8"));
+    const { cards, card_live, card_pages, card_limits, home_stacks, target_ids, agent_name_shown, agent_name_sent, ...rest } = state.members[phone];
+    state.members[phone] = { ...rest, actions: ["card"], actions_seq: 1, ...fields };
+    fs.writeFileSync(path, JSON.stringify(state));
+    return readHomeState(home).members[phone];
+  };
+  const prototype = load({ cards: { ...valid, blocks: ["value", "image"], events: true, video: ["webrtc"] }, card_live: { state: "on" } });
+  assert.equal(prototype.cards, undefined);
+  assert.deepEqual([prototype.state, prototype.actions, prototype.card_live], ["confirmed", ["card"], { state: "on" }]);
+  assert.equal(load({ actions_msg_id: messageId(1) }).actions_msg_id, messageId(1));
+  assert.equal(load({ actions_msg_id: "invalid" }).actions_msg_id, undefined);
+  const damaged = load({ cards: valid, card_live: "on", card_pages: { max: 6, style: "dots" }, card_limits: { card_bytes: "invalid" } });
+  assert.deepEqual([damaged.cards, damaged.card_live, damaged.card_pages, damaged.card_limits], [valid, undefined, undefined, undefined]);
+  assert.equal(load({ actions: ["home"], cards: valid }).cards, undefined);
+  const stacks = { max_widgets: 8, max_stacks: 6, intervals: [0, 10], orders: ["in_turn", "smart"], show: true };
+  assert.deepEqual(load({ actions: ["home"], home_stacks: stacks }).home_stacks, stacks);
+  assert.equal(load({ actions: ["home"], home_stacks: { ...stacks, show: "yes" } }).home_stacks, undefined);
+  assert.equal(load({ actions: ["card"], home_stacks: stacks }).home_stacks, undefined);
+  const action_targets = { reminder: { default: "Errands", allowed: ["Errands"] } }, ids = [{ id: "a".repeat(32), name: "Errands" }];
+  const sent = { rev: 5, tries: 1, next_at: 10 };
+  const named = load({ action_targets, target_ids: { reminder: ids }, agent_name_shown: 5, agent_name_sent: sent });
+  assert.deepEqual([named.target_ids, named.agent_name_shown, named.agent_name_sent], [{ reminder: ids }, 5, sent]);
+  const later = load({ action_targets, target_ids: { reminder: "a" }, agent_name_shown: "5", agent_name_sent: { rev: 5 } });
+  assert.deepEqual([later.action_targets, later.target_ids, later.agent_name_shown, later.agent_name_sent], [action_targets, undefined, undefined, undefined]);
+  updateHomeState(home, s => { s.transport.cursor = 1; });
+  assert.equal(readHomeState(home).transport.cursor, 1);
+  assert.throws(() => load({ actions: "card", cards: valid }), { code: "corrupt_state" });
 });

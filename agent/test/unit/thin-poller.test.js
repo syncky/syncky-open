@@ -4,11 +4,15 @@ import { waitFor } from "../support/helpers.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createGenericSender } from "../../src/send.js";
-import { createThinPoller } from "../../src/thin-poller.js";
+import { createThinInbound } from "../../src/thin-inbound.js";
+import { createThinPoller, FAST_POLL_S } from "../../src/thin-poller.js";
 import { createRelayClient } from "../../src/relay-client.js";
 import { createInbox } from "../../src/inbox.js";
 import { createCipherFiles, readHomeState, updateHomeState } from "../../src/home-state.js";
 import fs from "node:fs";
+import { createServer } from "node:http";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { diskFailure } from "../support/thin-home.js";
 import { fixture } from "../support/thin-home.js";
 import { createHomeState } from "../../src/home-state.js";
@@ -16,12 +20,16 @@ import { createThinTransport } from "../../src/thin-transport.js";
 import { createThinPairing } from "../../src/thin-pairing.js";
 import { createPairingService, readPairingFile } from "../../src/pairing.js";
 import { createOutbox } from "../../src/outbox.js";
+import { CONFIG_DEFAULTS, POLL_INTERVAL_MIN_S } from "../../src/config.js";
+import { V1_ACCESS_TTL_MS } from "../../src/pairing-access.js";
+import { diagnosticsFixture } from "../support/diagnostics.js";
 import { activateResponseWaits, completeResponseWaits, RESPONSE_WAIT_MS } from "../../src/response-waits.js";
 import { acquireHomeLock } from "../../src/protected-files.js";
 import { pairProof } from "../../src/pair-code.js";
 import { b64uDecode, formatTimestamp } from "../../src/encoding.js";
 import { createRelaySocket } from "../../src/relay-socket.js";
 import { fakeSockets, socketClock, stepSleep } from "../support/relay-socket.js";
+import { MAX_RETRY_AFTER_S, MAX_MESSAGE_SEQ } from "../../src/transport-time.js";
 import { setup, delivery, self, now, identity, keys, messageId, tablePath } from "../support/thin-transport.js";
 
 function receiverFixture(t, relay, homeFixture = setup(t), extra = {}) {
@@ -69,7 +77,7 @@ test('awaiting wait polls at 300 s and opens no socket after the window', async 
 
 test('subscription and hints wake the single cursor owner after ACK, including hints during pagination', async t => {
   const homeFixture = setup(t), calls = [];
-  const deliveryRow = await delivery(homeFixture.transport, 6);
+  const deliveryRow = await delivery(homeFixture.transport, 6), pendingRow = await delivery(homeFixture.transport, 5);
   const ackStarted = Promise.withResolvers(), acked = Promise.withResolvers();
   const fetchStarted = Promise.withResolvers(), firstPage = Promise.withResolvers();
   const relay = {
@@ -79,38 +87,39 @@ test('subscription and hints wake the single cursor owner after ACK, including h
     },
     async getMessages({ after }) {
       calls.push(`get:${after}`);
-      if (after !== 5) return { messages: [] };
+      if (calls.length === 1) return { messages: [pendingRow], next_after: 5, has_more: true };
+      if (calls.length !== 3) return { messages: [] };
       fetchStarted.resolve();
       return firstPage.promise;
     },
   };
   const { home, clock, steps, sockets, poller } = receiverFixture(t, relay, homeFixture);
-  updateHomeState(home, s => Object.assign(s.transport, { last_poll_at: clock.now(), cursor: 5, pending_ack: { up_to_seq: 5 } }));
+  updateHomeState(home, s => Object.assign(s.transport, { last_poll_at: clock.now(), cursor: 5, pagination_after: 5, pending_ack: { up_to_seq: 5 } }));
   await poller.startFastPoll(keys.dev1.member_id, clock.now() + 900000);
   const loop = poller.start();
   try {
     await ackStarted.promise;
     sockets[0].open();
-    assert.deepEqual(calls, ['ack:5']);
+    assert.deepEqual(calls, ['get:undefined', 'ack:5']);
     acked.resolve();
     await fetchStarted.promise;
     sockets[0].message('changed');
     sockets[0].message('changed');
-    assert.deepEqual(calls, ['ack:5', 'get:5']);
+    assert.deepEqual(calls, ['get:undefined', 'ack:5', 'get:5']);
     firstPage.resolve({ messages: [deliveryRow], next_after: 6, has_more: true });
     await steps.next();
-    assert.deepEqual(calls, ['ack:5', 'get:5', 'ack:6', 'get:6', 'get:6']);
+    assert.deepEqual(calls, ['get:undefined', 'ack:5', 'get:5', 'ack:6', 'get:6', 'get:undefined']);
     assert.equal(readHomeState(home).transport.acked_seq, 6);
     const hintedAt = clock.now();
     sockets[0].message('changed');
     let paused = await steps.next();
-    assert.equal(calls.length, 5, 'a second hint within the gap waits');
-    for (let i = 0; i < 10 && calls.length === 5; i++) {
+    assert.equal(calls.length, 6, 'a second hint within the gap waits');
+    for (let i = 0; i < 10 && calls.length === 6; i++) {
       clock.advance(paused.ms);
       paused.resume();
       paused = await steps.next();
     }
-    assert.deepEqual(calls, ['ack:5', 'get:5', 'ack:6', 'get:6', 'get:6', 'get:6']);
+    assert.deepEqual(calls, ['get:undefined', 'ack:5', 'get:5', 'ack:6', 'get:6', 'get:undefined', 'get:undefined']);
     assert.ok(clock.now() - hintedAt >= 3000 && clock.now() - hintedAt <= 4000);
   } finally {
     acked.resolve();
@@ -128,9 +137,9 @@ for (const retryAfterS of [4, undefined]) test(`a refused early poll respects ${
     return { messages: [] };
   } };
   const { home, clock, steps, sockets, poller } = receiverFixture(t, relay);
-  const at = clock.now(), last = at - 300000, retryMs = (retryAfterS ?? 1) * 1000;
+  const at = clock.now(), retryMs = (retryAfterS ?? 1) * 1000;
   updateHomeState(home, s => {
-    s.transport.last_poll_at = s.transport.poll_attempt_at = last;
+    s.transport.last_poll_at = s.transport.poll_attempt_at = at - 1;
     s.pairings[pairingId] = { pairing_id: pairingId, status: 'pending', expires_at: new Date(at + 60000).toISOString() };
   });
   const loop = poller.start();
@@ -141,7 +150,7 @@ for (const retryAfterS of [4, undefined]) test(`a refused early poll respects ${
     await steps.next();
     assert.deepEqual(polls, [at]);
     const checkpoint = readHomeState(home).transport;
-    assert.equal(checkpoint.poll_attempt_at, last);
+    assert.equal(checkpoint.poll_attempt_at, at - 1);
     assert.equal(checkpoint.poll_retry_at, at + retryMs);
     assert.equal(checkpoint.poll_retry_after_until, retryAfterS === undefined ? 0 : at + retryMs);
     sockets[0].message('changed');
@@ -260,13 +269,14 @@ test('a fresh Pro hint delivers after a transient fetch failure without waiting 
     link.message('pong');
     await steps.next();
     assert.deepEqual(polls, [at]);
-
+    updateHomeState(home, s => { delete s.transport.poll_retry_due; });
     link.message('changed');
     const blocked = await steps.next();
     clock.advance(999);
     blocked.resume();
     const edge = await steps.next();
     assert.deepEqual(polls, [at]);
+    assert.equal(edge.ms, 1);
     clock.advance(1);
     edge.resume();
     await steps.next();
@@ -283,7 +293,7 @@ test('Pro catch-up resumes a rate-limited second page at Retry-After without ano
   const relay = {
     async getMessages({ after }) {
       calls.push(['get', after, clock.now()]);
-      if (after === 0) return { messages: [rows[0]], next_after: 1, has_more: true };
+      if (after === undefined && !refused) return { messages: [rows[0]], next_after: 1, has_more: true };
       if (!refused) { refused = true; throw { status: 429, retryAfterS: 18 }; }
       return { messages: [rows[1]], next_after: 2 };
     },
@@ -298,7 +308,7 @@ test('Pro catch-up resumes a rate-limited second page at Retry-After without ano
     sockets[0].open();
     sockets[0].message('pong');
     const blocked = await steps.next();
-    const firstPage = [['get', 0, at], ['ack', 1], ['get', 1, at]];
+    const firstPage = [['get', undefined, at], ['ack', 1], ['get', 1, at]];
     assert.deepEqual(calls, firstPage);
 
     clock.advance(17_999);
@@ -308,7 +318,7 @@ test('Pro catch-up resumes a rate-limited second page at Retry-After without ano
     clock.advance(1);
     edge.resume();
     await steps.next();
-    assert.deepEqual(calls, [...firstPage, ['get', 1, at + 18_000], ['ack', 2]]);
+    assert.deepEqual(calls, [...firstPage, ['get', undefined, at + 18_000], ['ack', 2]]);
     assert.equal(readHomeState(home).transport.acked_seq, 2);
   } finally { await loop.stop(); }
 });
@@ -444,6 +454,111 @@ test('a phone in its first sync moves a healthy renewable connection to the boun
     }
     assert.deepEqual(kinds, ['renewable', 'bounded'], 'a poll that allows the renewable connection must not end the first sync\'s pass-through');
   } finally { await loop.stop(); }
+});
+
+async function withRefusedReceiver(t, { reason = 'agent_poll_floor', refusals = 1, held, before = [], homeFixture = setup(t), prepare }, check) {
+  const row = await delivery(homeFixture.transport, 9), polls = [];
+  const relay = { async getMessages() {
+    const call = polls.push(clock.now());
+    if (call <= before.length) return before[call - 1];
+    if (call <= before.length + refusals) { await held; throw { status: 429, retryAfterS: 290, details: { reason } }; }
+    return { messages: [row], next_after: row.seq };
+  }, async ack() {} };
+  const { home, clock, steps, sockets, poller } = receiverFixture(t, relay, homeFixture, { alwaysOn: true });
+  const start = clock.now();
+  updateHomeState(home, s => { s.transport.last_poll_at = s.transport.poll_attempt_at = start; prepare?.(s, start); });
+  const loop = poller.start();
+  try {
+    await steps.next();
+    sockets[0].open();
+    sockets[0].message('pong');
+    await check({ home, clock, sockets, polls, start, advanceTo: target => advanceTo(clock, steps, target) });
+  } finally { await loop.stop(); }
+}
+
+test('new data after a poll-floor refusal is received within seconds, not after its Retry-After', async t => {
+  await withRefusedReceiver(t, {}, async f => {
+    await f.advanceTo(f.start + 10_000);
+    assert.deepEqual(f.polls, [f.start]);
+    f.sockets[0].message('changed');
+    await f.advanceTo(f.start + 12_000);
+    assert.deepEqual(f.polls, [f.start, f.start + 10_000]);
+    assert.equal(readHomeState(f.home).transport.acked_seq, 9);
+  });
+});
+
+test('new data that arrives while the relay is still refusing a poll is received within seconds', async t => {
+  const response = Promise.withResolvers();
+  await withRefusedReceiver(t, { held: response.promise }, async f => {
+    await waitFor(() => f.polls.length === 1, { what: 'the refused poll' });
+    f.clock.advance(1000);
+    f.sockets[0].message('changed');
+    response.resolve();
+    await f.advanceTo(f.start + 5000);
+    assert.equal(f.polls.length, 2);
+    assert.equal(readHomeState(f.home).transport.acked_seq, 9);
+  });
+});
+
+test('a reconnect without new data does not shorten a poll-floor refusal', async t => {
+  await withRefusedReceiver(t, {}, async f => {
+    await f.advanceTo(f.start + 10_000);
+    f.sockets[0].message('changed');
+    f.sockets[0].peerClose(1006);
+    await f.advanceTo(f.start + 12_000);
+    f.sockets[1].open();
+    f.sockets[1].message('pong');
+    await f.advanceTo(f.start + 289_999);
+    assert.deepEqual(f.polls, [f.start]);
+    await f.advanceTo(f.start + 291_000);
+    assert.deepEqual(f.polls, [f.start, f.start + 290_000]);
+  });
+});
+
+test('new data does not shorten the Retry-After of the token rate limit', async t => {
+  await withRefusedReceiver(t, { reason: 'token_rate' }, async f => {
+    await f.advanceTo(f.start + 10_000);
+    f.sockets[0].message('changed');
+    await f.advanceTo(f.start + 289_999);
+    assert.deepEqual(f.polls, [f.start]);
+    await f.advanceTo(f.start + 291_000);
+    assert.deepEqual(f.polls, [f.start, f.start + 290_000]);
+  });
+});
+
+test('each hint asks a refusing relay once, at most every three seconds', async t => {
+  await withRefusedReceiver(t, { refusals: 3 }, async f => {
+    await f.advanceTo(f.start + 10_000);
+    f.sockets[0].message('changed');
+    await f.advanceTo(f.start + 11_000);
+    assert.deepEqual(f.polls, [f.start, f.start + 10_000]);
+    f.sockets[0].message('changed');
+    await f.advanceTo(f.start + 12_999);
+    assert.equal(f.polls.length, 2);
+    await f.advanceTo(f.start + 200_000);
+    assert.equal(f.polls.length, 3);
+    assert.ok(f.polls[2] - f.polls[1] >= 3000 && f.polls[2] - f.polls[1] <= 4000);
+  });
+});
+
+test('data that follows an answered command is received within seconds although the poll between them was refused', async t => {
+  const homeFixture = setup(t), answer = await delivery(homeFixture.transport, 1, { v: 1, type: 'sync', device: keys.dev1.member_id, samples: [], deleted: [],
+    acks: [{ command_id: 'one', version: 1, status: 'applied' }], more: false });
+  await withRefusedReceiver(t, { homeFixture, before: [{ messages: [answer], next_after: 1 }], prepare(s, at) {
+    activateResponseWaits(s, [{ state: 'sent', sent_at: new Date(at).toISOString(), response_waits: [{ kind: 'command',
+      member_id: keys.dev1.member_id, public_key: keys.dev1.pk, command_id: 'one', version: 1, opened_at: at, expires_at: null }] }], at);
+  } }, async f => {
+    await f.advanceTo(f.start + 5000);
+    assert.equal(readHomeState(f.home).transport.acked_seq, 1);
+    assert.deepEqual(f.polls, [f.start]);
+    f.sockets[0].message('changed');
+    await f.advanceTo(f.start + 10_000);
+    assert.deepEqual(f.polls, [f.start, f.start + 5000]);
+    f.sockets[0].message('changed');
+    await f.advanceTo(f.start + 12_000);
+    assert.deepEqual(f.polls, [f.start, f.start + 5000, f.start + 10_000]);
+    assert.equal(readHomeState(f.home).transport.acked_seq, 9);
+  });
 });
 
 test('a burst of queue hints polls at most once every three seconds', async t => {
@@ -591,7 +706,7 @@ test('a hinted poll refused with Retry-After retries when it ends instead of at 
   const { home, clock, steps, sockets, poller } = receiverFixture(t, relay);
   const at = clock.now();
   updateHomeState(home, s => {
-    s.transport.last_poll_at = s.transport.poll_attempt_at = at - 300000;
+    s.transport.last_poll_at = s.transport.poll_attempt_at = at;
     s.pairings[pairingId] = { pairing_id: pairingId, status: 'pending', expires_at: new Date(at + 600000).toISOString() };
   });
   const loop = poller.start();
@@ -605,7 +720,7 @@ test('a hinted poll refused with Retry-After retries when it ends instead of at 
   } finally { await loop.stop(); }
 });
 
-test('a refused follow-up page is retried from its page marker when the Retry-After ends', async t => {
+test('a refused follow-up page is retried from the current relay mark when the Retry-After ends', async t => {
   const homeFixture = setup(t), message = await delivery(homeFixture.transport, 1), gets = [];
   const relay = { async getMessages({ after }) {
     gets.push([after, clock.now()]);
@@ -619,7 +734,7 @@ test('a refused follow-up page is retried from its page marker when the Retry-Af
   const loop = poller.start();
   try {
     await advanceTo(clock, steps, at + 20000);
-    assert.deepEqual(gets, [[0, at], [1, at], [1, at + 19000]]);
+    assert.deepEqual(gets, [[undefined, at], [1, at], [undefined, at + 19000]]);
   } finally { await loop.stop(); }
 });
 
@@ -662,9 +777,9 @@ test('a follow-up page lost to a network error retries at its backoff after fast
   const loop = poller.start();
   try {
     await advanceTo(clock, steps, at + 24999);
-    assert.deepEqual(gets, [[0, at], [1, at]]);
+    assert.deepEqual(gets, [[undefined, at], [1, at]]);
     await advanceTo(clock, steps, at + 26000);
-    assert.deepEqual(gets, [[0, at], [1, at], [1, at + 25000]]);
+    assert.deepEqual(gets, [[undefined, at], [1, at], [undefined, at + 25000]]);
   } finally { await loop.stop(); }
 });
 
@@ -677,7 +792,7 @@ test('a hinted poll refused with Retry-After still retries when it ends after th
   const { home, clock, steps, sockets, poller } = receiverFixture(t, relay);
   const at = clock.now();
   updateHomeState(home, s => {
-    s.transport.last_poll_at = s.transport.poll_attempt_at = at - 300000;
+    s.transport.last_poll_at = s.transport.poll_attempt_at = at;
     s.pairings[pairingId] = { pairing_id: pairingId, status: 'pending', expires_at: new Date(at + 10000).toISOString() };
   });
   const loop = poller.start();
@@ -701,7 +816,7 @@ test('a hinted poll refused without Retry-After waits for a new hint instead of 
   const { home, clock, steps, sockets, poller } = receiverFixture(t, relay);
   const at = clock.now();
   updateHomeState(home, s => {
-    s.transport.last_poll_at = s.transport.poll_attempt_at = at - 300000;
+    s.transport.last_poll_at = s.transport.poll_attempt_at = at;
     s.pairings[pairingId] = { pairing_id: pairingId, status: 'pending', expires_at: new Date(at + 600000).toISOString() };
   });
   const loop = poller.start();
@@ -710,6 +825,9 @@ test('a hinted poll refused without Retry-After waits for a new hint instead of 
     sockets[0].open();
     await advanceTo(clock, steps, at + 10000);
     assert.deepEqual(polls, [at]);
+    sockets[0].message('changed');
+    await steps.next();
+    assert.deepEqual(polls, [at, at + 10000]);
   } finally { await loop.stop(); }
 });
 
@@ -732,14 +850,14 @@ test('a retry interrupted by shutdown keeps its early retry for the restarted re
   const advancing = advanceTo(clock, steps, at + 25000).catch(() => {});
   await fetching.promise;
   await first.stop(); await advancing;
-  assert.deepEqual(gets, [[0, at], [1, at], [1, at + 25000]]);
+  assert.deepEqual(gets, [[undefined, at], [1, at], [undefined, at + 25000]]);
   const retryAt = readHomeState(home).transport.poll_retry_at;
   assert.ok(retryAt < at + 300000);
   const restarted = createThinPoller({ home, transport: homeFixture.transport, self, relay, now: () => new Date(clock.now()),
     intervalS: 1800, sleep: steps.sleep, timers: clock.timers }).start();
   try {
     await advanceTo(clock, steps, retryAt + 1000);
-    assert.deepEqual(gets.slice(3), [[1, retryAt]]);
+    assert.deepEqual(gets.slice(3), [[undefined, retryAt]]);
   } finally { await restarted.stop(); }
 });
 
@@ -1298,7 +1416,7 @@ test("continuous receive waits after a malformed page even with an expired next 
   assert.equal(gets, 1); assert.equal(slept, 1000);
 });
 
-test("durable data/poison checkpoints precede ACK; restart retries ACK before polling", async t => {
+test("durable data/poison checkpoints precede ACK; restart refetches before retrying ACK", async t => {
   const { home, transport } = setup(t), valid = await delivery(transport, 2);
   let fail = true, at = now().getTime(); const calls = [];
   const relay = { getMessages: async () => { calls.push("get"); return { messages: [{ seq: 1, msg_id: "bad", kind: "data" }, valid], next_after: 2 }; }, ack: async seq => {
@@ -1308,7 +1426,8 @@ test("durable data/poison checkpoints precede ACK; restart retries ACK before po
   const create = () => createThinPoller({ home, transport, self, relay, now: () => new Date(at) });
   await assert.rejects(create().once()); assert.equal(readHomeState(home).transport.pending_ack.up_to_seq, 2);
   await create().once(); assert.equal(calls.length, 2);
-  at += 1000; await create().once(); assert.deepEqual(calls.slice(0, 3), ["get", "ack2", "ack2"]);
+  at += 1000; assert.equal((await create().once()).deferred, true); assert.equal(calls.length, 2);
+  at += 299000; await create().once(); assert.deepEqual(calls, ["get", "ack2", "get", "ack2"]);
   assert.equal(readHomeState(home).transport.acked_seq, 2);
   await assert.rejects(create().ack(3), { code: "unsafe_ack" });
 });
@@ -1340,6 +1459,158 @@ test("E11 Retry-After persists across restart and explicit ACK cannot bypass it"
   at++; assert.deepEqual(await create().ack(1), { acked_up_to: 1 }); assert.equal(acks, 1);
 });
 
+for (const seconds of [MAX_RETRY_AFTER_S, MAX_RETRY_AFTER_S * 1000]) {
+  test(`poll retries at the one-day limit after restart (relay wait ${seconds}s)`, async t => {
+    const { home, transport } = setup(t);
+    let at = now().getTime(), polls = 0;
+    const relay = { getMessages: async () => {
+      if (++polls === 1) throw { status: 429, retryAfterS: seconds };
+      return { messages: [] };
+    } };
+    const create = () => createThinPoller({ home, transport, self, relay, now: () => new Date(at) });
+    const due = at + MAX_RETRY_AFTER_S * 1000;
+    await assert.rejects(create().once(), { status: 429 });
+    const saved = readHomeState(home).transport;
+    assert.equal(saved.poll_retry_at, due);
+    assert.equal(saved.poll_retry_after_until, due);
+    at -= POLL_INTERVAL_MIN_S * 1000;
+    assert.equal((await create().once()).next_poll_at, due);
+    at = due - 1; assert.equal((await create().once()).next_poll_at, due);
+    assert.equal(polls, 1);
+    at = due; await create().once(); assert.equal(polls, 2);
+  });
+
+  test(`ACK retries at the one-day limit after restart (relay wait ${seconds}s)`, async t => {
+    const { home, transport } = setup(t);
+    let at = now().getTime(), acks = 0;
+    updateHomeState(home, s => { s.transport.cursor = 1; });
+    const relay = { ack: async () => { if (++acks === 1) throw { status: 429, retryAfterS: seconds }; } };
+    const create = () => createThinPoller({ home, transport, self, relay, now: () => new Date(at) });
+    const due = at + MAX_RETRY_AFTER_S * 1000;
+    await assert.rejects(create().ack(1), { status: 429 });
+    const saved = readHomeState(home).transport;
+    assert.equal(saved.ack_retry_at, due);
+    assert.equal(saved.ack_retry_after_until, due);
+    at = due - 1; assert.equal((await create().ack(1)).next_poll_at, due);
+    assert.equal(acks, 1);
+    at = due; assert.deepEqual(await create().ack(1), { acked_up_to: 1 }); assert.equal(acks, 2);
+  });
+}
+
+for (const mode of ["once", "receiver", "ack"]) test(`${mode} recovers oversized saved relay waits and follows the fresh refusal`, async t => {
+  const { home, transport } = setup(t);
+  const clock = socketClock(now().getTime()), steps = stepSleep(), { sockets, connect } = fakeSockets();
+  const at = clock.now(), huge = at + MAX_RETRY_AFTER_S * 1000 * 1000, seconds = 120, due = at + seconds * 1000;
+  updateHomeState(home, s => Object.assign(s.transport, {
+    cursor: 1, poll_retry_at: huge, poll_retry_after_until: huge, ack_retry_at: huge, ack_retry_after_until: huge,
+    retry_after_until: huge, next_poll_at: huge, poll_progress: { retry_at: huge, retry_after_until: huge, next_poll_at: huge },
+  }));
+  let attempts = 0;
+  const attempt = () => { if (++attempts === 1) throw { status: 429, retryAfterS: seconds }; };
+  const relay = { getMessages: async () => { attempt(); return { messages: [] }; }, ack: async () => attempt() };
+  const create = () => createThinPoller({ home, transport, self, relay, now: () => new Date(clock.now()),
+    sleep: steps.sleep, timers: clock.timers, alwaysOn: true,
+    pairingSocket: options => createRelaySocket({ ...options, connect, now: clock.now, timers: clock.timers, random: () => 0.5 }),
+  });
+  const run = () => mode === "ack" ? create().ack(1) : create().once();
+  if (mode === "receiver") {
+    const receiver = create().start();
+    try {
+      await steps.next();
+      assert.equal(sockets.length, 1);
+      assert.equal(attempts, 1);
+    } finally { await receiver.stop(); }
+  } else {
+    await assert.rejects(run(), { status: 429 });
+  }
+  const saved = readHomeState(home).transport;
+  assert.equal(saved.retry_after_until, 0);
+  assert.deepEqual(saved.poll_progress, { retry_at: 0, retry_after_until: 0, next_poll_at: 0 });
+  assert.ok((saved.next_poll_at ?? 0) <= at);
+  assert.equal(saved.poll_retry_after_until, mode === "ack" ? 0 : due);
+  assert.equal(saved.ack_retry_after_until, mode === "ack" ? due : 0);
+  assert.equal(saved.poll_retry_at, mode === "ack" ? 0 : due);
+  assert.equal(saved.ack_retry_at, mode === "ack" ? due : 0);
+  clock.advance(seconds * 1000 - 1);
+  assert.equal((await run()).next_poll_at, due);
+  assert.equal(attempts, 1);
+  clock.advance(1);
+  await run();
+  assert.equal(attempts, 2);
+});
+
+test("a full-day local polling backoff remains in effect after restart", async t => {
+  const { home, transport } = setup(t);
+  let at = now().getTime(), polls = 0;
+  const relay = { getMessages: async () => {
+    if (++polls === 1) throw { status: 503 };
+    return { messages: [] };
+  } };
+  const create = () => createThinPoller({ home, transport, self, relay, intervalS: MAX_RETRY_AFTER_S, now: () => new Date(at) });
+  const due = at + MAX_RETRY_AFTER_S * 1000;
+  await assert.rejects(create().once({ operator: false }), { status: 503 });
+  assert.equal(readHomeState(home).transport.poll_retry_at, due);
+  at = due - 1;
+  assert.deepEqual(await create().once({ operator: false }), { deferred: true, reason: "backoff", next_poll_at: due });
+  assert.equal(polls, 1);
+  at = due; await create().once({ operator: false }); assert.equal(polls, 2);
+});
+
+test("the receiver does not keep rewriting its saved cadence after the computer clock steps back two days", async t => {
+  let polls = 0, writes = 0;
+  const io = new Proxy(fs, { get(target, key) {
+    if (key !== 'renameSync') return target[key];
+    return (from, to) => {
+      if (String(to).endsWith('/state.json')) writes++;
+      return target.renameSync(from, to);
+    };
+  } });
+  const relay = { getMessages: async () => { polls++; return { messages: [] }; } };
+  const { home, clock, steps, poller } = receiverFixture(t, relay, setup(t), { fs: io });
+  const receiver = poller.start();
+  try {
+    let paused = await steps.next();
+    assert.equal(polls, 1);
+    const saved = readHomeState(home).transport;
+    assert.ok(saved.next_poll_at > saved.last_poll_at);
+    updateHomeState(home, s => { s.transport.poll_progress = { last_poll_at: saved.last_poll_at, next_poll_at: saved.next_poll_at }; });
+    clock.advance(-2 * MAX_RETRY_AFTER_S * 1000);
+    paused.resume();
+    paused = await steps.next();
+    assert.equal(readHomeState(home).transport.poll_progress.next_poll_at, 0);
+    const afterCleanup = writes;
+    for (let i = 0; i < 3; i++) {
+      clock.advance(paused.ms);
+      paused.resume();
+      paused = await steps.next();
+      assert.equal(writes, afterCleanup);
+    }
+    assert.equal(polls, 1);
+    assert.equal(readHomeState(home).transport.next_poll_at, saved.next_poll_at);
+  } finally { await receiver.stop(); }
+});
+
+test("a previously blocked follow-up page resumes at the current relay mark and bounds a new refusal", async t => {
+  const { home, transport } = setup(t), message = await delivery(transport, 1);
+  let at = now().getTime();
+  const gets = [], huge = at + MAX_RETRY_AFTER_S * 1000 * 1000, due = at + MAX_RETRY_AFTER_S * 1000;
+  const relay = { getMessages: async ({ after }) => {
+    gets.push(after);
+    if (gets.length === 1) return { messages: [message], next_after: 1, has_more: true };
+    if (gets.length === 2) throw { status: 429, retryAfterS: MAX_RETRY_AFTER_S * 1000 };
+    return { messages: [] };
+  }, ack: async () => {} };
+  const create = maxPages => createThinPoller({ home, transport, self, relay, maxPages, now: () => new Date(at) });
+  assert.equal((await create(1).once()).capped, true);
+  updateHomeState(home, s => Object.assign(s.transport, { poll_retry_at: huge, poll_retry_after_until: huge, next_poll_at: huge }));
+  await assert.rejects(create().once(), { status: 429 });
+  assert.deepEqual(gets, [undefined, undefined]);
+  assert.equal(readHomeState(home).transport.poll_retry_after_until, due);
+  at = due - 1; assert.equal((await create().once()).next_poll_at, due);
+  assert.deepEqual(gets, [undefined, undefined]);
+  at = due; await create().once(); assert.deepEqual(gets, [undefined, undefined, undefined]);
+});
+
 for (const intervalS of [300, 1800, 25]) test(`ACK timeout preserves successful fetch cadence ${intervalS} across restart`, async t => {
   const { home, transport } = setup(t), message = await delivery(transport, 1);
   let at = now().getTime(), gets = 0, acks = 0;
@@ -1352,16 +1623,16 @@ for (const intervalS of [300, 1800, 25]) test(`ACK timeout preserves successful 
   assert.equal(checkpoint.last_poll_at, fetchedAt);
   assert.equal(checkpoint.next_poll_at, fetchedAt + intervalS * 1000);
   at += 1000; assert.equal((await create().once({ operator: false })).deferred, true);
-  assert.equal(acks, 2); assert.equal(gets, 1);
+  assert.equal(acks, 1); assert.equal(gets, 1);
   at = fetchedAt + intervalS * 1000 - 1; await create().once({ operator: false }); assert.equal(gets, 1);
-  at++; await create().once({ operator: false }); assert.equal(gets, 2);
+  at++; await create().once({ operator: false }); assert.equal(gets, 2); assert.equal(acks, 2);
 });
 
 for (const restart of [false, true]) for (const [failure, retryMs] of [
   [{ status: 0, code: "timeout" }, 1000], [{ status: 429, retryAfterS: 120 }, 120000],
-]) test(`continuous ACK ${failure.status === 429 ? "Retry-After" : "timeout"} retry wakes before the next poll${restart ? " after restart" : ""}`, async t => {
+]) test(`continuous ACK ${failure.status === 429 ? "Retry-After" : "timeout"} retry waits for the next eligible poll${restart ? " after restart" : ""}`, async t => {
   const { home, transport } = setup(t), message = await delivery(transport, 1);
-  const fetchedAt = now().getTime(), retryDue = fetchedAt + retryMs, acks = [];
+  const fetchedAt = now().getTime(), retryDue = fetchedAt + Math.max(retryMs, (restart ? 300 : 1800) * 1000), acks = [];
   let at = fetchedAt, gets = 0, reached;
   const waiting = new Promise(resolve => { reached = resolve; });
   const relay = { getMessages: async () => { gets++; return { messages: [message], next_after: 1 }; },
@@ -1376,10 +1647,10 @@ for (const restart of [false, true]) for (const [failure, retryMs] of [
   try {
     await Promise.race([waiting, loop.done]);
     assert.deepEqual(acks, [fetchedAt, retryDue]);
-    assert.equal(gets, 1);
+    assert.equal(gets, 2);
     const checkpoint = readHomeState(home).transport;
     assert.equal(checkpoint.pending_ack, null); assert.equal(checkpoint.acked_seq, 1);
-    assert.equal(checkpoint.next_poll_at, fetchedAt + 1800000);
+    assert.equal(checkpoint.next_poll_at, retryDue + 1800 * 1000);
   } finally { await loop.stop(); }
 });
 
@@ -1443,7 +1714,7 @@ test("receiver lease, advertised first-sync cadence, heartbeat hook and shutdown
 
 for (const [operation, count, pattern] of [["writeSync", 2, /\.state\.json\./], ["fsyncSync", 2, /\.state\.json\./], ["renameSync", 3, /\.state\.json\./], ["fsyncSync", 3, /\.state\.json\./], ["writeSync", 4, /\.state\.json\./], ["fsyncSync", 4, /\.state\.json\./], ["renameSync", 4, /\.state\.json\./]]) test(`checkpoint/ACK intent ${operation} ${count} failure is retryable`, async t => {
   const { home, transport } = setup(t), message = await delivery(transport, 1); let acked = 0, at = now().getTime();
-  const relay = { getMessages: async () => ({ messages: [message], next_after: 1 }), ack: async () => { acked++; } };
+  const relay = { getMessages: async () => acked ? { messages: [], next_after: 1 } : { messages: [message], next_after: 1 }, ack: async () => { acked++; } };
   await assert.rejects(createThinPoller({ home, transport, self, relay, now, fs: diskFailure(operation, count, pattern) }).once());
   assert.equal(acked, 0);
   at += 300000;
@@ -1451,13 +1722,14 @@ for (const [operation, count, pattern] of [["writeSync", 2, /\.state\.json\./], 
   assert.equal(acked, 1); assert.equal(createInbox(home).read().length, 1);
 });
 
-test("successful remote ACK with failed local commit retries the same checkpoint after restart", async t => {
+test("successful remote ACK with failed local commit settles on an empty page after restart", async t => {
   const { home, transport } = setup(t), message = await delivery(transport, 1); const acks = [];
-  const relay = { getMessages: async () => ({ messages: [message], next_after: 1 }), ack: async seq => { acks.push(seq); } };
+  const relay = { getMessages: async () => acks.length ? { messages: [], next_after: 1 } : { messages: [message], next_after: 1 }, ack: async seq => { acks.push(seq); } };
   await assert.rejects(createThinPoller({ home, transport, self, relay, now, fs: diskFailure("renameSync", 5, /\.state\.json\./) }).once());
   assert.deepEqual(acks, [1]); assert.equal(readHomeState(home).transport.pending_ack.up_to_seq, 1);
-  await createThinPoller({ home, transport, self, relay, now }).once();
-  assert.deepEqual(acks, [1, 1]); assert.equal(createInbox(home).read().length, 1);
+  await createThinPoller({ home, transport, self, relay, now: () => new Date(now().getTime() + 300000) }).once();
+  assert.deepEqual(acks, [1]); assert.equal(createInbox(home).read().length, 1);
+  assert.equal(readHomeState(home).transport.pending_ack, null); assert.equal(readHomeState(home).transport.acked_seq, 1);
 });
 
 test("encrypted hold failure prevents ACK; replay keeps the first durable receive timestamp", async t => {
@@ -1581,12 +1853,29 @@ test("migrated system reconciliation retains its ciphertext and Retry-After acro
   held.put({ msg_id: messageId(1), seq: 1, from: "relay", kind: "system", legacy_state: "new", body: JSON.stringify(message) });
   updateHomeState(home, s => { s.transport.cursor = 1; s.transport.pending_ack = { up_to_seq: 1 }; });
   const relay = { listMembers: async () => { if (++lists === 1) throw { status: 429, retryAfterS: 120 }; return { members: [] }; },
-    getMessages: async () => ({ messages: [] }), ack: async () => { acks++; assert.equal(held.list().length, 0); } };
+    getMessages: async () => ({ messages: [message], next_after: 1 }), ack: async () => { acks++; assert.equal(held.list().length, 0); } };
   const create = () => createThinPoller({ home, transport, self, relay, now: () => new Date(at) });
   await assert.rejects(create().once()); assert.equal(held.list().length, 1);
   assert.equal((await create().once()).deferred, true); assert.equal(lists, 1); assert.equal(acks, 0);
-  at += 120000; await create().once(); assert.equal(lists, 2); assert.equal(acks, 1);
+  at += 120000; await create().once(); assert.equal(lists, 3); assert.equal(acks, 1);
+  assert.equal(readHomeState(home).transport.pending_ack, null); assert.equal(readHomeState(home).transport.acked_seq, 1);
   assert.equal(readHomeState(home).members.m_dev_1.state, "revoked");
+});
+
+test("a refused reconciliation of a held system message waits for the poll interval", async t => {
+  const { home, transport } = setup(t), held = createCipherFiles(home, "held"), intervalS = CONFIG_DEFAULTS.poll_interval_s;
+  let at = now().getTime(), lists = 0;
+  const message = { seq: 1, kind: "system", event: "member_revoked", body: { member_id: "m_dev_1" } };
+  held.put({ msg_id: messageId(1), seq: 1, from: "relay", kind: "system", legacy_state: "new", body: JSON.stringify(message) });
+  updateHomeState(home, s => { s.transport.cursor = 1; });
+  const relay = { listMembers: async () => { if (++lists === 1) throw { status: 403, code: "forbidden" }; return { members: [] }; },
+    getMessages: async () => ({ messages: [] }), ack: async () => {} };
+  const create = () => createThinPoller({ home, transport, self, relay, intervalS, now: () => new Date(at) });
+  await assert.rejects(create().once({ operator: false }), { code: "forbidden" });
+  at += 1000;
+  assert.equal((await create().once({ operator: false })).deferred, true); assert.equal(lists, 1);
+  at += intervalS * 1000;
+  await create().once({ operator: false }); assert.equal(lists, 2);
 });
 
 test("malformed envelopes make progress while an unexplained cursor jump cannot be ACKed", async t => {
@@ -1597,6 +1886,11 @@ test("malformed envelopes make progress while an unexplained cursor jump cannot 
   await createThinPoller({ home, transport, self, relay, now: clock }).once();
   assert.equal(acks, 1); assert.equal(createInbox(home).read().length, 1);
   assert.ok(readHomeState(home).transport.events.some(e => e.status === "poison" && e.code === "malformed" && e.count === 2));
+  at += 300000;
+  const { seq: _, ...unnumbered } = await delivery(transport, 3);
+  relay.getMessages = async () => ({ messages: [unnumbered, await delivery(transport, 4)], next_after: 4 });
+  await assert.rejects(createThinPoller({ home, transport, self, relay, now: clock }).once(), { code: "invalid_response" });
+  assert.equal(acks, 1); assert.equal(readHomeState(home).transport.cursor, 2);
   at += 300000;
   relay.getMessages = async () => ({ messages: [await delivery(transport, 3)], next_after: 100 });
   await assert.rejects(createThinPoller({ home, transport, self, relay, now: clock }).once(), { code: "invalid_response" });
@@ -1616,7 +1910,7 @@ test("migrated retry deadlines protect explicit ACK as well as polling", async t
   assert.equal(acks, 1);
 });
 
-test("migrated next poll defers E11 across restart without delaying a durable ACK or background work", async t => {
+test("migrated next poll defers E11 across restart without delaying background work", async t => {
   const { home, transport } = setup(t); let at = now().getTime(), beats = 0, sends = 0;
   const due = at + 120000, calls = [];
   updateHomeState(home, s => {
@@ -1627,11 +1921,12 @@ test("migrated next poll defers E11 across restart without delaying a durable AC
   const create = () => createThinPoller({ home, transport, self, relay, now: () => new Date(at),
     heartbeat: async () => { beats++; }, outbox: { flush: async () => { sends++; } } });
   assert.equal((await create().once()).deferred, true);
-  assert.deepEqual(calls, ["ack"]); assert.equal(beats, 1); assert.equal(sends, 1);
-  at = due - 1; assert.equal((await create().once()).deferred, true); assert.deepEqual(calls, ["ack"]);
-  at = due; await create().once(); assert.deepEqual(calls, ["ack", "get"]);
-  at++; assert.equal((await create().once()).deferred, true); assert.equal(calls.length, 2);
-  at = due + 300000; await create().once(); assert.equal(calls.length, 3);
+  assert.deepEqual(calls, []); assert.equal(beats, 1); assert.equal(sends, 1);
+  at = due - 1; assert.equal((await create().once()).deferred, true); assert.deepEqual(calls, []);
+  at = due; await create().once(); assert.deepEqual(calls, ["get"]);
+  assert.equal(readHomeState(home).transport.acked_seq, 5);
+  at++; assert.equal((await create().once()).deferred, true); assert.equal(calls.length, 1);
+  at = due + 300000; await create().once(); assert.equal(calls.length, 2);
 });
 
 test("continuous receive sleeps until the migrated first poll deadline", async t => {
@@ -1661,7 +1956,8 @@ for (const retry of ["retry_after_until", "poll_retry_at", "ack_retry_at", "poll
   assert.equal((await create().once()).deferred, true);
   assert.deepEqual(calls, []); assert.equal(readHomeState(home).transport.pending_ack.up_to_seq, 5);
   at += 120000; await create().once();
-  assert.deepEqual(calls, ["ack5", "get"]);
+  assert.deepEqual(calls, ["get"]);
+  assert.equal(readHomeState(home).transport.acked_seq, 5);
 });
 
 test("a page without a sequence checkpoint cannot advance or ACK", async t => {
@@ -1732,7 +2028,262 @@ for (const intervalS of [300, 1800]) test(`operator once uses the real floor ind
   assert.equal(readHomeState(home).transport.next_poll_at, at + intervalS * 1000);
 });
 
-test('response activation brings background cadence forward and expiry restores it without polling early', async t => {
+const restartFloorMs = POLL_INTERVAL_MIN_S * 1000;
+const restartIntervalS = CONFIG_DEFAULTS.poll_interval_s;
+
+for (const [title, elapsed, retryField] of [
+  ['a restarted receiver delivers a waiting message immediately after the poll floor has passed', restartFloorMs + 1],
+  ['a restarted receiver delivers a waiting message at the poll floor without an early refusal', restartFloorMs / 2],
+  ['a restarted receiver delivers a waiting message when the server Retry-After expires', restartFloorMs + 1, 'poll_retry_after_until'],
+  ['a restarted receiver delivers a waiting message without cutting short a transient backoff', restartFloorMs + 1, 'poll_retry_at'],
+]) test(title, async t => {
+  const { home, transport } = setup(t), message = await delivery(transport, 1);
+  const lastPoll = now().getTime(), clock = socketClock(lastPoll + elapsed), steps = stepSleep();
+  const start = clock.now(), expected = retryField ? lastPoll + 2 * restartFloorMs : Math.max(start, lastPoll + restartFloorMs);
+  const polls = [];
+  updateHomeState(home, s => {
+    Object.assign(s.transport, { last_poll_at: lastPoll, poll_attempt_at: lastPoll, next_poll_at: lastPoll + restartIntervalS * 1000 });
+    if (retryField) {
+      s.transport.poll_retry_after_until ??= 0;
+      s.transport[retryField] = expected;
+    }
+  });
+  const relay = {
+    async getMessages() {
+      polls.push(clock.now());
+      return { messages: [message], next_after: message.seq };
+    },
+    ack: async () => {},
+  };
+  const receiver = createThinPoller({ home, transport, self, relay, intervalS: restartIntervalS, now: () => new Date(clock.now()),
+    sleep: steps.sleep, timers: clock.timers }).start();
+  try {
+    if (expected > start) {
+      await advanceTo(clock, steps, expected - 1);
+      assert.deepEqual(polls, []);
+      const checkpoint = readHomeState(home).transport;
+      assert.equal(checkpoint.next_poll_at, lastPoll + restartFloorMs);
+      if (retryField) assert.equal(checkpoint[retryField], expected);
+      await advanceTo(clock, steps, expected);
+    }
+    await steps.next();
+    assert.deepEqual(polls, [expected]);
+    assert.equal(createInbox(home).read()[0]?.seq, message.seq);
+    assert.equal(readHomeState(home).transport.next_poll_at, expected + restartIntervalS * 1000);
+  } finally { await receiver.stop(); }
+});
+
+test('a relay floor refusal at restart delays the waiting message only until Retry-After', async t => {
+  const { home, transport } = setup(t), message = await delivery(transport, 1);
+  const start = now().getTime(), clock = socketClock(start), steps = stepSleep(), polls = [];
+  const retryAfterS = 2, retry = start + retryAfterS * 1000;
+  updateHomeState(home, s => {
+    s.transport.last_poll_at = start - restartFloorMs;
+    s.transport.next_poll_at = s.transport.last_poll_at + restartIntervalS * 1000;
+  });
+  const relay = {
+    async getMessages() {
+      polls.push(clock.now());
+      if (polls.length === 1) throw { status: 429, retryAfterS, details: { reason: 'agent_poll_floor' } };
+      return { messages: [message], next_after: message.seq };
+    },
+    ack: async () => {},
+  };
+  const receiver = createThinPoller({ home, transport, self, relay, intervalS: restartIntervalS, now: () => new Date(clock.now()),
+    sleep: steps.sleep, timers: clock.timers }).start();
+  try {
+    await advanceTo(clock, steps, retry - 1);
+    assert.deepEqual(polls, [start]);
+    await advanceTo(clock, steps, retry);
+    await steps.next();
+    assert.deepEqual(polls, [start, retry]);
+    assert.equal(createInbox(home).read()[0]?.seq, message.seq);
+    assert.equal(readHomeState(home).transport.next_poll_at, retry + restartIntervalS * 1000);
+  } finally { await receiver.stop(); }
+});
+
+test('a receiver that starts before the network is up delivers the waiting message at the poll floor, not after the configured interval', async t => {
+  const { home, transport } = setup(t), message = await delivery(transport, 1);
+  const start = now().getTime(), clock = socketClock(start), steps = stepSleep(), polls = [];
+  const retry = start + restartFloorMs;
+  updateHomeState(home, s => {
+    s.transport.last_poll_at = start - restartFloorMs;
+    s.transport.next_poll_at = s.transport.last_poll_at + restartIntervalS * 1000;
+  });
+  const relay = {
+    async getMessages() {
+      polls.push(clock.now());
+      if (polls.length === 1) throw { status: 0 };
+      return { messages: [message], next_after: message.seq };
+    },
+    ack: async () => {},
+  };
+  const poller = createThinPoller({ home, transport, self, relay, intervalS: restartIntervalS, now: () => new Date(clock.now()),
+    sleep: steps.sleep, timers: clock.timers });
+  const first = poller.start();
+  try {
+    const waiting = await steps.next();
+    assert.deepEqual(polls, [start]);
+    assert.equal(readHomeState(home).transport.poll_retry_at, retry);
+    clock.advance(restartFloorMs - 1);
+    waiting.resume();
+    assert.equal((await steps.next()).ms, 1);
+  } finally { await first.stop(); }
+
+  const restarted = poller.start();
+  try {
+    const waiting = await steps.next();
+    assert.deepEqual(polls, [start]);
+    assert.equal(waiting.ms, 1);
+    clock.advance(waiting.ms);
+    waiting.resume();
+    await steps.next();
+    assert.deepEqual(polls, [start, retry]);
+    assert.equal(createInbox(home).read()[0]?.seq, message.seq);
+    assert.equal(readHomeState(home).transport.next_poll_at, retry + restartIntervalS * 1000);
+  } finally { await restarted.stop(); }
+});
+
+test('stopping the receiver during a request does not delay the waiting message past the poll floor after the restart', async t => {
+  const { home, transport } = setup(t), message = await delivery(transport, 1);
+  const start = now().getTime(), clock = socketClock(start), steps = stepSleep(), polls = [];
+  const inFlight = Promise.withResolvers(), attemptedAt = start + restartIntervalS * 1000;
+  const relay = {
+    async getMessages(_query, { signal }) {
+      polls.push(clock.now());
+      if (polls.length === 1) return { messages: [] };
+      if (polls.length === 2) {
+        inFlight.resolve();
+        return hangUntilAbort(signal);
+      }
+      return { messages: [message], next_after: message.seq };
+    },
+    ack: async () => {},
+  };
+  const poller = createThinPoller({ home, transport, self, relay, intervalS: restartIntervalS, now: () => new Date(clock.now()),
+    sleep: steps.sleep, timers: clock.timers });
+  const first = poller.start();
+  try {
+    const idle = await steps.next();
+    assert.deepEqual(polls, [start]);
+    assert.equal(readHomeState(home).transport.next_poll_at, attemptedAt);
+    clock.advance(attemptedAt - clock.now());
+    idle.resume();
+    await inFlight.promise;
+    clock.advance(FAST_POLL_S * 1000);
+  } finally { await first.stop(); }
+  const stoppedAt = clock.now(), due = stoppedAt + restartFloorMs;
+  const checkpoint = readHomeState(home).transport;
+  assert.equal(checkpoint.poll_attempt_at, stoppedAt);
+  assert.equal(checkpoint.poll_retry_at, due);
+
+  const restarted = poller.start();
+  try {
+    await advanceTo(clock, steps, due - 1);
+    assert.deepEqual(polls, [start, attemptedAt]);
+    await advanceTo(clock, steps, due);
+    await steps.next();
+    assert.deepEqual(polls, [start, attemptedAt, due]);
+    assert.equal(createInbox(home).read()[0]?.seq, message.seq);
+  } finally { await restarted.stop(); }
+});
+
+test('stopping the receiver again and again during a request does not poll before the floor', async t => {
+  const { home, transport } = setup(t), message = await delivery(transport, 1);
+  const start = now().getTime(), clock = socketClock(start), steps = stepSleep(), polls = [];
+  const inFlight = Promise.withResolvers();
+  updateHomeState(home, s => {
+    s.transport.last_poll_at = s.transport.poll_attempt_at = start - 1;
+    s.transport.poll_retry_due = true;
+  });
+  const relay = {
+    async getMessages(_query, { signal }) {
+      polls.push(clock.now());
+      if (polls.length === 1) {
+        inFlight.resolve();
+        return hangUntilAbort(signal);
+      }
+      return { messages: [message], next_after: message.seq };
+    },
+    ack: async () => {},
+  };
+  const poller = createThinPoller({ home, transport, self, relay, intervalS: restartIntervalS, now: () => new Date(clock.now()),
+    sleep: steps.sleep, timers: clock.timers });
+  const first = poller.start();
+  try {
+    await inFlight.promise;
+    clock.advance(FAST_POLL_S * 1000);
+  } finally { await first.stop(); }
+  const stoppedAt = clock.now(), due = stoppedAt + restartFloorMs;
+  const checkpoint = readHomeState(home).transport;
+  assert.equal(checkpoint.poll_retry_due, true);
+  assert.equal(checkpoint.poll_attempt_at, stoppedAt);
+  assert.equal(checkpoint.poll_retry_at, due);
+  for (const elapsed of [restartFloorMs / 4, restartFloorMs / 2, restartFloorMs - 1]) {
+    clock.advance(stoppedAt + elapsed - clock.now());
+    const restarted = poller.start();
+    try {
+      await steps.next();
+      assert.deepEqual(polls, [start]);
+    } finally { await restarted.stop(); }
+  }
+  clock.advance(1);
+  const recovered = poller.start();
+  try {
+    await steps.next();
+    assert.deepEqual(polls, [start, due]);
+    assert.equal(createInbox(home).read()[0]?.seq, message.seq);
+  } finally { await recovered.stop(); }
+});
+
+test('repeated receiver crashes cannot refetch on every restart or delay delivery past the poll floor', async t => {
+  const { home, transport } = setup(t), message = await delivery(transport, 1);
+  const start = now().getTime(), clock = socketClock(start), steps = stepSleep(), polls = [];
+  let canCommit = true;
+  const crashingFs = new Proxy(fs, { get(target, key) {
+    if (key !== 'renameSync') return target[key];
+    return (path, ...args) => {
+      if (!canCommit && /\.state\.json\./.test(path)) throw Object.assign(new Error('fixture disk failure'), { code: 'ENOSPC' });
+      return target.renameSync(path, ...args);
+    };
+  } });
+  updateHomeState(home, s => {
+    s.transport.last_poll_at = start - restartFloorMs;
+    s.transport.next_poll_at = s.transport.last_poll_at + restartIntervalS * 1000;
+  });
+  const relay = {
+    async getMessages() {
+      polls.push(clock.now());
+      if (polls.length === 1) {
+        canCommit = false;
+        return { messages: [] };
+      }
+      return { messages: [message], next_after: message.seq };
+    },
+    ack: async () => {},
+  };
+  const create = extra => createThinPoller({ home, transport, self, relay, intervalS: restartIntervalS, now: () => new Date(clock.now()),
+    sleep: steps.sleep, timers: clock.timers, ...extra });
+  await assert.rejects(create({ fs: crashingFs, sleep: () => assert.fail('startup fetch did not run') }).start().done, { code: 'ENOSPC' });
+  assert.equal(readHomeState(home).transport.poll_attempt_at, start);
+  for (const elapsed of [restartFloorMs / 4, restartFloorMs / 2, restartFloorMs - 1]) {
+    clock.advance(start + elapsed - clock.now());
+    const restarted = create().start();
+    try {
+      await steps.next();
+      assert.deepEqual(polls, [start]);
+    } finally { await restarted.stop(); }
+  }
+  clock.advance(1);
+  const recovered = create().start();
+  try {
+    await steps.next();
+    assert.deepEqual(polls, [start, start + restartFloorMs]);
+    assert.equal(createInbox(home).read()[0]?.seq, message.seq);
+  } finally { await recovered.stop(); }
+});
+
+test('a pending diagnostics request returns to the ordinary floor after the early window, then to the configured cadence at expiry', async t => {
   const { home, transport } = setup(t); let at = now().getTime(), calls = 0;
   const send = createGenericSender({ home, transport, self, now: () => new Date(at) });
   const relay = { getMessages: async () => { calls++; return { messages: [] }; }, postMessage: async () => ({ seq: 1 }) };
@@ -1742,9 +2293,9 @@ test('response activation brings background cadence forward and expiry restores 
   await send({ type: 'diagnostics_request', innerText: JSON.stringify({ v: 1, type: 'diagnostics_request', request_ref: '1'.repeat(32), created_at: now().toISOString(), expires_at: new Date(expiry).toISOString() }) });
   assert.equal((await create().once({ operator: false })).reason, 'poll_floor');
   await createOutbox({ home, relay, now: () => new Date(at) }).flush();
-  at = first + 299999;
-  assert.deepEqual(await create().once({ operator: false }), { deferred: true, reason: 'poll_floor', next_poll_at: first + 300000 });
-  at++; await create().once({ operator: false }); assert.equal(calls, 2);
+  at = first + RESPONSE_WAIT_MS;
+  await create().once({ operator: false }); assert.equal(calls, 2);
+  assert.equal(readHomeState(home).transport.next_poll_at, at + POLL_INTERVAL_MIN_S * 1000);
   at = expiry - 300000;
   await create().once({ operator: false });
   assert.equal(calls, 3);
@@ -1753,6 +2304,31 @@ test('response activation brings background cadence forward and expiry restores 
   assert.deepEqual(await create().once({ operator: false }), { deferred: true, reason: 'cadence', next_poll_at: expiry + 1500000 });
   assert.equal(Object.keys(readHomeState(home).transport.response_waits).length, 0);
 });
+
+for (const retryAfterS of [undefined, CONFIG_DEFAULTS.poll_interval_s * 2]) {
+  test(`a forbidden failed-pair cleanup waits for backoff (${retryAfterS ?? 'cadence'})`, async t => {
+    const { home, transport } = setup(t, { confirmed: false });
+    updateHomeState(home, s => { s.members[keys.dev1.member_id].pick_failed = true; });
+    let at = now().getTime(), calls = 0, polls = 0;
+    const intervalS = CONFIG_DEFAULTS.poll_interval_s;
+    const relay = {
+      async revokeMember() { if (++calls === 1) throw { status: 403, code: 'forbidden', retryAfterS }; },
+      async getMessages() { polls++; return { messages: [] }; },
+    };
+    const create = () => createThinPoller({ home, transport, self, relay, intervalS, now: () => new Date(at) });
+    await assert.rejects(create().once({ operator: false }), { code: 'forbidden' });
+    const retry = at + Math.max(intervalS, retryAfterS ?? 0) * 1000;
+    at += 1000;
+    assert.equal((await create().once({ operator: false })).deferred, true);
+    at = retry - 1000;
+    assert.equal((await create().once({ operator: false })).deferred, true);
+    assert.equal(calls, 1);
+    at = retry;
+    await create().once({ operator: false });
+    assert.equal(calls, 2);
+    assert.equal(polls, 1);
+  });
+}
 
 test('operator bypasses transient backoff after floor but persists authoritative Retry-After beyond it', async t => {
   const { home, transport } = setup(t); let at = now().getTime(), calls = 0;
@@ -1773,7 +2349,7 @@ test('operator reports the poll floor when Retry-After expires sooner', async t 
   const first = now().getTime();
   let at = first, gets = 0, acks = 0;
   const relay = {
-    getMessages: async () => ++gets === 1 ? { messages: [message], next_after: 1 } : { messages: [] },
+    getMessages: async () => { gets++; return { messages: [message], next_after: 1 }; },
     ack: async () => { if (++acks === 1) throw { status: 429, retryAfterS: 60 }; },
   };
   const create = () => createThinPoller({ home, transport, self, relay, intervalS: 1800, now: () => new Date(at) });
@@ -1786,6 +2362,7 @@ test('operator reports the poll floor when Retry-After expires sooner', async t 
   assert.equal((await create().once()).pages, 1);
   assert.equal(gets, 2);
   assert.equal(acks, 2);
+  assert.equal(readHomeState(home).transport.pending_ack, null);
 });
 
 test('operator reports pending ACK eligibility before resuming pagination after reconciliation', async t => {
@@ -1818,7 +2395,7 @@ test('operator reports pending ACK eligibility before resuming pagination after 
   assert.deepEqual(calls, ['list', 'list']);
   at = floor;
   assert.equal((await create().once()).pages, 1);
-  assert.deepEqual(calls, ['list', 'list', 'ack:1', 'get:1']);
+  assert.deepEqual(calls, ['list', 'list', 'get:undefined']);
 });
 
 test('capped pagination resumes after restart without borrowing eligibility from an empty page', async t => {
@@ -1871,7 +2448,7 @@ for (const kind of ['access', 'diagnostics']) test(`recent data keeps a pending 
   const relay = {
     async getMessages({ after }, { commandAck }) {
       polls.push({ at, commandAck });
-      return after === 0 ? { messages: [interim], next_after: 2 } : { messages: [final], next_after: 3 };
+      return polls.length === 1 ? { messages: [interim], next_after: 2 } : { messages: [final], next_after: 3 };
     },
     postMessage: async () => ({ seq: 1 }),
     ack: async () => {},
@@ -1939,22 +2516,65 @@ for (const [name, failure] of [
   } finally { await loop.stop(); }
 });
 
-test('a control-only wait brings an already sleeping receiver forward to the 300-second floor', async t => {
-  const { home, transport } = setup(t); let at = now().getTime(), wake, asleep;
-  const waiting = new Promise(r => { asleep = r; }), polls = [];
-  const relay = { getMessages: async () => { polls.push(at); return { messages: [] }; }, postMessage: async () => ({ seq: 1 }) };
-  const loop = createThinPoller({ home, transport, self, relay, intervalS: 1800, now: () => new Date(at), sleep: () => { asleep(); return new Promise(r => { wake = r; }); } }).start();
+for (const [kind, legacyRelay] of [['access', false], ['diagnostics', false], ['access', true]]) test(
+  legacyRelay ? 'an older relay delivers the Allow answer after Retry-After without repeated early polls'
+    : `Allow for ${kind} reaches a sleeping receiver within one early poll interval without Quick connection`, async t => {
+  const { home, transport } = setup(t), polls = [], steps = stepSleep();
+  const start = now().getTime(), clock = socketClock(start), nowAt = () => new Date(clock.now());
+  const floor = start + POLL_INTERVAL_MIN_S * 1000;
+  const type = `${kind}_request`, { request_ref, read, write } = requestedScope;
+  let interim, reply, acked = 0;
+  const relay = {
+    async getMessages({ after }, { commandAck }) {
+      const at = clock.now();
+      polls.push({ at, commandAck });
+      if (polls.length === 1) return { messages: [] };
+      if (legacyRelay && at < floor) throw { status: 429, retryAfterS: Math.ceil((floor - at) / 1000), details: { reason: 'agent_poll_floor' } };
+      const messages = [interim, reply].filter(row => row && row.seq > (after ?? acked));
+      return { messages, next_after: messages.at(-1)?.seq };
+    },
+    postMessage: async () => ({ seq: 1 }),
+    ack: async seq => { acked = seq; },
+  };
+  const intervalS = CONFIG_DEFAULTS.poll_interval_s;
+  const loop = createThinPoller({ home, transport, self, relay, intervalS, now: nowAt, sleep: steps.sleep, timers: clock.timers, alwaysOn: false }).start();
   try {
-    await waiting;
-    await createGenericSender({ home, transport, self, now })({ type: 'diagnostics_request', innerText: JSON.stringify({ v: 1, type: 'diagnostics_request', request_ref: '1'.repeat(32),
-      created_at: now().toISOString(), expires_at: new Date(at + 86400000).toISOString() }) });
-    await createOutbox({ home, relay, now }).flush();
-    at += 299999; wake();
-    await waitFor(() => readHomeState(home).transport.next_poll_at === now().getTime() + 300000);
-    assert.equal(polls.length, 1);
-    at++; wake();
-    await waitFor(() => polls.length === 2 && readHomeState(home).transport.last_poll_at === at);
-    assert.deepEqual(polls, [now().getTime(), now().getTime() + 300000]);
+    let pause = await steps.next();
+    clock.advance(pause.ms);
+    const sentAt = clock.now(), expires_at = formatTimestamp(sentAt + V1_ACCESS_TTL_MS);
+    await createGenericSender({ home, transport, self, now: nowAt })({ type, innerText: JSON.stringify({ v: 1, type, request_ref,
+      created_at: formatTimestamp(sentAt), expires_at, ...(kind === 'access' && { read, write }) }) });
+    await createOutbox({ home, relay, now: nowAt, timers: clock.timers }).flush();
+    interim = await delivery(transport, 2, { v: 1, type: 'request_status', request: type,
+      request_ref, expires_at, status: 'awaiting_user' });
+    assert.equal(readHomeState(home).transport.last_data_send_at, undefined);
+    pause.resume();
+    pause = await steps.next();
+    assert.deepEqual(polls, [{ at: start, commandAck: false }, { at: sentAt, commandAck: true }]);
+
+    const wait = () => Object.values(readHomeState(home).transport.response_waits).find(row => row.kind === kind);
+    const answer = kind === 'access' ? { ...resolvedReply(), decided_at: formatTimestamp(clock.now()) } : { ...diagnosticsFixture(), request_ref };
+    reply = await delivery(transport, 3, answer);
+    let replyAt;
+    if (legacyRelay) {
+      clock.advance(pause.ms);
+      pause.resume();
+      await steps.next().then(step => step.resume());
+      assert.equal(polls.length, 2);
+      replyAt = floor;
+    } else {
+      assert.equal(wait().state, 'awaiting_user');
+      replyAt = sentAt + FAST_POLL_S * 1000;
+      assert.equal(readHomeState(home).transport.next_poll_at, replyAt);
+      assert.ok(replyAt < floor);
+      pause.resume();
+    }
+    await advanceTo(clock, steps, replyAt);
+    await steps.next();
+    assert.deepEqual(polls.slice(2), [{ at: replyAt, commandAck: true }]);
+    assert.equal(wait().completed_at, replyAt);
+    assert.equal(createInbox(home).read().at(-1).type, answer.type);
+    assert.equal(readHomeState(home).transport.next_poll_at, replyAt + intervalS * 1000);
   } finally { await loop.stop(); }
 });
 
@@ -1967,7 +2587,7 @@ test('scoped one-shot receive holds before proof and learns scope only from an e
     createPairing: async () => ({ pairing_id: pairingId, pairing_token: 'pt_' + 'B'.repeat(43), expires_at: new Date(at + 600000).toISOString(), pairing_scope_stored: true }),
     getPairing: async () => ({ status: 'completed', member_id: member.member_id, public_key: member.public_key, completed_at: member.joined_at }),
     listMembers: async () => ({ members: [member] }),
-    getMessages: async ({ after }) => { const messages = rows.filter(r => r.seq > after); return { messages, next_after: messages.at(-1)?.seq ?? after }; },
+    getMessages: async ({ after }) => { const messages = rows.filter(r => r.seq > (after ?? acked)); return { messages, next_after: messages.at(-1)?.seq ?? after ?? acked }; },
     ack: async seq => { acked = seq; },
   };
   const service = () => createPairingService({ home, relay, publicKey: identity.public_key, agentName: 'Lab', now: clock });
@@ -2029,8 +2649,8 @@ test('a failed join poll cannot retain the join exception after verified grace e
 test('a stale page cannot manufacture another pagination exception', async t => {
   const { home, transport } = setup(t), message = await delivery(transport, 1); let calls = 0;
   const relay = { getMessages: async () => { calls++; return { messages: [message], next_after: 1, has_more: true }; }, ack: async () => {} };
-  const result = await createThinPoller({ home, transport, self, relay, now }).once();
-  assert.equal(calls, 2); assert.equal(result.pages, 2); assert.equal(result.capped, false);
+  await assert.rejects(createThinPoller({ home, transport, self, relay, now }).once(), { code: "invalid_response" });
+  assert.equal(calls, 2);
   assert.equal(readHomeState(home).transport.pagination_after, undefined);
 });
 
@@ -2114,4 +2734,178 @@ test('successful E11 retains its floor when its first response checkpoint fails 
   }
   at++; assert.equal((await create().once()).pages, 1);
   assert.equal(gets, 2); assert.equal(acks, 1); assert.equal(readHomeState(home).transport.cursor, 1);
+});
+
+for (const pending of [false, true]) test(`a lower relay mark resumes delivery${pending ? ' after an ACK repair' : ''}`, async t => {
+  const { home, transport } = setup(t), high = Number.MAX_SAFE_INTEGER;
+  const first = await delivery(transport, 1), second = await delivery(transport, 2);
+  updateHomeState(home, s => Object.assign(s.transport, { cursor: high, acked_seq: high,
+    pagination_after: high, pending_ack: pending ? { up_to_seq: high } : null }));
+  let at = now().getTime(), pages = 0, emitted = 0;
+  const calls = [], relay = {
+    async getMessages({ after }, { commandAck }) {
+      calls.push(['get', after, commandAck]);
+      return ++pages === 1 ? { messages: [first], next_after: 1, has_more: true }
+        : { messages: [{ ...first, seq: 2 }, { ...second, seq: 3 }], next_after: 3 };
+    },
+    async ack(seq) {
+      calls.push(['ack', seq]);
+      if (seq === high) throw { status: 400, code: 'invalid_request', details: { field: 'up_to_seq' } };
+    },
+  };
+  const create = () => createThinPoller({ home, transport, self, relay, now: () => new Date(at), onRecord: () => emitted++ });
+  await create().once();
+  assert.deepEqual(calls, [['get', undefined, false], ['ack', 1], ['get', 1, false], ['ack', 3]]);
+  const state = readHomeState(home).transport;
+  assert.equal(state.cursor, 3); assert.equal(state.acked_seq, 3); assert.equal(state.pending_ack, null);
+  assert.equal(emitted, 2); assert.equal(createInbox(home).read().length, 2);
+  relay.getMessages = async () => ({ messages: [], next_after: 1 });
+  at += 300000; await create().once();
+  assert.equal(readHomeState(home).transport.cursor, 1); assert.equal(readHomeState(home).transport.acked_seq, 1);
+  relay.getMessages = async () => ({ messages: [], next_after: 5 });
+  at += 300000; await create().once();
+  assert.equal(readHomeState(home).transport.cursor, 1);
+});
+
+for (const [label, page] of [['row', { messages: [{ seq: MAX_MESSAGE_SEQ + 1 }], next_after: MAX_MESSAGE_SEQ + 1 }],
+  ...[MAX_MESSAGE_SEQ + 1, -1, 0.5, '1', null].map(seq => [`mixed page ${seq}`, { messages: [{ seq }, { seq: 1 }], next_after: 1 }]), ['empty page', { messages: [], next_after: MAX_MESSAGE_SEQ + 1 }]]) test(`an out-of-range ${label} leaves receive progress unchanged`, async t => {
+  const { home, transport } = setup(t); let acks = 0;
+  const relay = { getMessages: async () => page, ack: async () => acks++ };
+  await assert.rejects(createThinPoller({ home, transport, self, relay, now }).once(), { code: 'invalid_response' });
+  assert.equal(acks, 0); assert.equal(readHomeState(home).transport.cursor, 0);
+});
+
+test('one-shot receive acknowledges its page although an earlier acknowledgement waits', async t => {
+  const { home, transport } = setup(t), row = await delivery(transport, 1); let at = now().getTime(), refused = true, acks = 0;
+  const relay = { getMessages: async () => ({ messages: [row], next_after: 1 }),
+    ack: async () => { if (refused) throw { status: 400, code: 'invalid_request', details: { field: 'other' } }; acks++; } };
+  const create = () => createThinPoller({ home, transport, self, relay, intervalS: 1800, now: () => new Date(at) });
+  await assert.rejects(create().once(), { status: 400 });
+  refused = false; at += 300_000;
+  await create().once();
+  assert.equal(acks, 1); assert.equal(readHomeState(home).transport.acked_seq, 1);
+});
+
+for (const [label, failure] of [['a timeout', { status: 0, code: 'timeout' }], ['a server error', { status: 503, code: 'internal' }]]) for (const has_more of [false, true])
+  test(`acknowledgements that fail for an hour with ${label} cause one fetch per poll and one effect per message${has_more ? ' while more pages wait' : ''}`, async t => {
+    const { home, transport } = setup(t), rows = [await delivery(transport, 1), await delivery(transport, 2)];
+    const start = now().getTime(), end = start + 3600_000, fetches = [], emitted = [];
+    let at = start, failing = true, reached;
+    const waiting = new Promise(resolve => { reached = resolve; });
+    const relay = { getMessages: async () => { fetches.push(at); return { messages: rows, next_after: 2, has_more: failing && has_more }; },
+      ack: async () => { if (failing) throw failure; } };
+    const create = () => createThinPoller({ home, transport, self, relay, intervalS: 300, now: () => new Date(at), onRecord: r => emitted.push(r.msg_id),
+      sleep: async ms => { if (at < end) { at += ms; return; } reached(); return new Promise(() => {}); } });
+    const loop = create().start();
+    try { await Promise.race([waiting, loop.done]); } finally { await loop.stop(); }
+    assert.ok(fetches.length > 1 && fetches.length <= (end - start) / 300_000 + 1);
+    assert.ok(fetches.slice(1).every((time, i) => time - fetches[i] >= 300_000));
+    assert.deepEqual(emitted, rows.map(row => row.msg_id));
+    failing = false; at = end + 3600_000;
+    await create().once();
+    assert.equal(readHomeState(home).transport.acked_seq, 2);
+    assert.deepEqual(createInbox(home).read().map(r => r.msg_id), rows.map(row => row.msg_id));
+  });
+
+for (const arrived of [false, true]) test(`a saved acknowledgement from an earlier version ${arrived ? 'that had arrived' : 'that never left'} loses and repeats nothing`, async t => {
+  const { home, transport } = setup(t), rows = [];
+  for (let seq = 1; seq <= 3; seq++) rows.push(await delivery(transport, seq));
+  const inbound = createThinInbound({ home, transport, self, now });
+  await inbound.receive(rows[0]); await inbound.receive(rows[1]);
+  updateHomeState(home, s => Object.assign(s.transport, { cursor: 2, acked_seq: 0, pagination_after: 2, pending_ack: { up_to_seq: 2 } }));
+  let mark = arrived ? 2 : 0;
+  const emitted = [], calls = [], relay = {
+    getMessages: async ({ after }) => {
+      calls.push('get');
+      const messages = rows.filter(row => row.seq > (after ?? mark));
+      return { messages, next_after: messages.at(-1)?.seq ?? after ?? mark };
+    },
+    ack: async seq => { calls.push(`ack${seq}`); mark = Math.max(mark, seq); },
+  };
+  await createThinPoller({ home, transport, self, relay, now, onRecord: r => emitted.push(r.msg_id) }).once();
+  assert.deepEqual(calls, ['get', 'ack3']);
+  assert.deepEqual(emitted, [rows[2].msg_id]);
+  assert.deepEqual(createInbox(home).read().map(r => r.msg_id), rows.map(row => row.msg_id));
+  assert.equal(mark, 3); assert.equal(readHomeState(home).transport.pending_ack, null);
+});
+
+test('an unrelated ACK refusal retains a lower durable checkpoint for retry', async t => {
+  const { home, transport } = setup(t), high = Number.MAX_SAFE_INTEGER;
+  updateHomeState(home, s => Object.assign(s.transport, { cursor: high, acked_seq: high }));
+  const message = await delivery(transport, 2), calls = [];
+  let at = now().getTime();
+  const relay = {
+    getMessages: async () => ({ messages: [message], next_after: 2 }),
+    ack: async seq => {
+      calls.push(seq);
+      if (calls.length === 1) throw { status: 400, code: 'invalid_request', details: { field: 'other' } };
+    },
+  };
+  const create = () => createThinPoller({ home, transport, self, relay, now: () => new Date(at) });
+  await assert.rejects(create().once(), { status: 400 });
+  let saved = readHomeState(home).transport;
+  assert.equal(saved.cursor, 2); assert.ok(saved.acked_seq < 2); assert.deepEqual(saved.pending_ack, { up_to_seq: 2 });
+  at += 300000; await create().once(); saved = readHomeState(home).transport;
+  assert.deepEqual(calls, [2, 2]); assert.equal(saved.acked_seq, 2); assert.equal(saved.pending_ack, null);
+  assert.equal(createInbox(home).read().length, 1);
+});
+
+test('a restored relay delivers new rows at reused sequence numbers before ACK', async t => {
+  const { home, transport } = setup(t), first = await delivery(transport, 5), second = await delivery(transport, 6);
+  let at = now().getTime(), queue = [first], refused = true;
+  const calls = [], relay = {
+    async getMessages({ after }) {
+      calls.push(['get', after]);
+      const available = queue.filter(row => row.seq > (after ?? -1)), messages = available.slice(0, 1);
+      return { messages, next_after: messages.at(-1)?.seq, has_more: available.length > 1 || refused };
+    },
+    async ack(seq) {
+      calls.push(['ack', seq]);
+      if (refused) throw { status: 0, code: 'timeout' };
+      queue = queue.filter(row => row.seq > seq);
+    },
+  };
+  const create = () => createThinPoller({ home, transport, self, relay, now: () => new Date(at) });
+  await assert.rejects(create().once(), { code: 'timeout' });
+  assert.deepEqual(readHomeState(home).transport.pending_ack, { up_to_seq: 5 });
+  assert.equal(readHomeState(home).transport.pagination_after, undefined);
+  refused = false; queue = [{ ...first, seq: 1 }, { ...second, seq: 5 }];
+  at += 300000;
+  await create().once();
+  assert.deepEqual(calls, [['get', undefined], ['ack', 5], ['get', undefined], ['ack', 1], ['get', 1], ['ack', 5]]);
+  assert.deepEqual(queue, []);
+  assert.deepEqual(createInbox(home).read().map(row => row.msg_id), [first.msg_id, second.msg_id]);
+  assert.equal(readHomeState(home).transport.pending_ack, null);
+});
+
+test('an answer that stops halfway ends at the request limit and leaves the receiver free', { timeout: 20000 }, async t => {
+  setFlagsFromString('--expose-gc');
+  const collect = runInNewContext('gc');
+  const { home, transport } = setup(t), message = await delivery(transport, 1);
+  const page = JSON.stringify({ messages: [message], next_after: 1, has_more: false });
+  let asked = 0;
+  const server = createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    if (!req.url.startsWith('/v1/messages')) return res.end('{}');
+    if (++asked === 1) return res.write(page.slice(0, 20));
+    res.end(page);
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+  let at = now().getTime(), reachLimit, answerStarted;
+  const started = new Promise(resolve => { answerStarted = resolve; });
+  const relay = createRelayClient({ baseUrl: `http://127.0.0.1:${server.address().port}`, token: 'fixture', now: () => at,
+    timers: { setTimeout: limit => { reachLimit = limit; }, clearTimeout() {} },
+    fetch: async (...request) => { const answer = await fetch(...request); answerStarted(); return answer; } });
+  const poller = createThinPoller({ home, transport, self, relay, now: () => new Date(at) });
+  const ended = assert.rejects(poller.once(), { code: 'timeout' });
+  await started;
+  for (let round = 0; round < 20; round++) { await new Promise(resolve => setImmediate(resolve)); collect(); }
+  reachLimit();
+  await ended;
+  acquireHomeLock(home, 'receiver').release();
+  at += 600000;
+  await poller.once();
+  assert.equal(asked, 2);
+  assert.deepEqual(createInbox(home).read().map(({ seq }) => seq), [1]);
 });

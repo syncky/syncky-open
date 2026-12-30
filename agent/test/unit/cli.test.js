@@ -8,13 +8,14 @@ import { main, parseArgs, commandNames } from '../../src/cli.js';
 import { runCli, tempHome } from '../support/helpers.js';
 import { setup, identity, keys } from '../support/thin-transport.js';
 import { saveSecrets } from '../../src/secrets.js';
-import { saveConfig, LocalStateError } from '../../src/config.js';
+import { saveConfig, LocalStateError, POLL_INTERVAL_MIN_S } from '../../src/config.js';
 import { ERROR_GUIDANCE, errorHint } from '../../src/error-guidance.js';
 import { RelayError } from '../../src/relay-client.js';
 import fs from 'node:fs';
 import { startLegacyPairing } from '../support/legacy-pairing.js';
 import { pairingWaitHome } from '../support/relay-socket.js';
 import { RESPONSE_WAIT_MS } from '../../src/response-waits.js';
+import { FAST_POLL_S } from '../../src/thin-poller.js';
 import { acquireHomeLock } from '../../src/protected-files.js';
 import { b64uDecode } from '../../src/encoding.js';
 import { updateHomeState } from '../../src/home-state.js';
@@ -431,6 +432,22 @@ test('read calendar asks the phone for one shared calendar and read result joins
     type: 'calendar_events', parts: 2, truncated: false, events: [first, second] });
 });
 
+test('read calendar reaches one of two calendars with the same name by its id', async t => {
+  const phone = commandReceiveHome(t);
+  const ids = [{ id: 'a'.repeat(32), name: 'Work' }, { id: 'b'.repeat(32), name: 'Work' }];
+  await phone.deliverInner(1, readingSync({ target_ids: { calendar_read: ids } }));
+  await phone.receive();
+  assert.deepEqual((await readJson(phone, ['targets'])).out.calendar.ids, ids);
+  phone.advance(1000);
+  const read = id => readJson(phone, ['calendar', '--from', '2026-11-05T00:00:00Z', '--until', '2026-11-12T00:00:00Z', '--calendar', id]);
+  assert.equal((await read(ids[1].id)).out.state, 'sent');
+  const { inner } = await phone.transport.receive({ envelope: phone.posts.at(-1), hubId: identity.hub_id,
+    self: { memberId: keys.dev1.member_id, privateKey: b64uDecode(keys.dev1.sk) }, senderKeyOf: () => b64uDecode(keys.agent.pk) });
+  assert.equal(inner.commands[0].calendar, ids[1].id);
+  assert.equal(inner.commands[0].target_set, readSet);
+  assert.notEqual((await read('c'.repeat(32))).code, 0);
+});
+
 test('read result finds an answer after more than a page of other calendar answers', async t => {
   const phone = commandReceiveHome(t);
   const items = [event(1, 1793872800)];
@@ -664,21 +681,24 @@ for (const reason of ['agent_poll_floor', undefined]) test(
   },
 );
 
-for (const kind of ['access', 'diagnostics']) test(`a control-only ${kind} wait makes no early GET against the relay floor`, async t => {
+for (const kind of ['access', 'diagnostics']) test(`a control-only ${kind} request enables early receive on the relay`, async t => {
   const phone = commandReceiveHome(t, { enforceFloor: true });
   await phone.receive();
   phone.advance(1000);
   await phone.sendControl(kind);
-  assert.equal((await phone.receive()).reason, 'poll_floor');
-  assert.deepEqual(phone.queries, [null]);
-  phone.advance(299_000);
   assert.equal((await phone.receive()).pages, 1);
-  assert.deepEqual(phone.queries, [null, null]);
+  phone.advance(1000);
+  await phone.sendControl(kind, 'b');
+  assert.equal((await phone.receive()).reason, 'poll_floor');
+  assert.deepEqual(phone.queries, [null, '1']);
+  phone.advance((FAST_POLL_S - 1) * 1000);
+  assert.equal((await phone.receive()).pages, 1);
+  assert.deepEqual(phone.queries, [null, '1', '1']);
 });
 
-test('a relay floor refusal exits zero and a second control send cannot poll during its Retry-After', async t => {
-  const phone = commandReceiveHome(t, { enforceFloor: true });
-  const deadline = phone.relayPolledAt() + 300_000;
+for (const kind of ['access', 'diagnostics']) test(`an older relay refuses one early GET and a second ${kind} request honors Retry-After`, async t => {
+  const phone = commandReceiveHome(t, { enforceFloor: true, legacyRelay: true });
+  const deadline = phone.relayPolledAt() + POLL_INTERVAL_MIN_S * 1000;
   phone.advance(1000);
   await phone.sendControl('access');
   const refused = await phone.receive();
@@ -686,14 +706,17 @@ test('a relay floor refusal exits zero and a second control send cannot poll dur
   assert.equal(refused.reason, 'poll_floor');
   assert.equal(refused.next_poll_at, deadline);
   phone.advance(1000);
-  await phone.sendControl('diagnostics', 'b');
+  await phone.sendControl(kind, 'b');
   const deferred = await phone.receive();
   assert.equal(deferred.reason, 'retry_after');
   assert.equal(deferred.next_poll_at, deadline);
-  assert.deepEqual(phone.queries, [null]);
-  phone.advance(298_000);
+  assert.deepEqual(phone.queries, ['1']);
+  phone.advance((POLL_INTERVAL_MIN_S - 2) * 1000 - 1);
+  assert.equal((await phone.receive()).reason, 'retry_after');
+  assert.deepEqual(phone.queries, ['1']);
+  phone.advance(1);
   assert.equal((await phone.receive()).pages, 1);
-  assert.deepEqual(phone.queries, [null, null]);
+  assert.deepEqual(phone.queries, ['1', '1']);
 });
 
 test('an accepted data send enables fast access polling without a second control send restarting the cadence', async t => {
@@ -708,7 +731,10 @@ test('an accepted data send enables fast access polling without a second control
   await phone.sendControl('access', 'b');
   assert.equal((await phone.receive()).reason, 'poll_floor');
   assert.deepEqual(phone.queries, [null, '1']);
-  phone.advance(24_000);
+  phone.advance((FAST_POLL_S - 1) * 1000 - 1);
+  assert.equal((await phone.receive()).reason, 'poll_floor');
+  assert.deepEqual(phone.queries, [null, '1']);
+  phone.advance(1);
   assert.equal((await phone.receive()).pages, 1);
   assert.deepEqual(phone.queries, [null, '1', '1']);
 });

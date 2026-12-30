@@ -29,6 +29,7 @@
               { "$ref": "#/$defs/command_action_reminder_read" },
               { "$ref": "#/$defs/command_action_clipboard_read" },
               { "$ref": "#/$defs/command_action_card" },
+              { "$ref": "#/$defs/command_action_card_signal" },
               { "$ref": "#/$defs/command_action_home" }
             ]
           }
@@ -42,7 +43,7 @@
             "contains": {
               "type": "object",
               "required": ["op", "type"],
-              "properties": { "op": { "const": "action" }, "type": { "enum": ["card", "home"] } }
+              "properties": { "op": { "const": "action" }, "type": { "enum": ["card", "card_signal", "home"] } }
             }
           }
         }
@@ -165,13 +166,13 @@
         "title": { "$ref": "#/$defs/action_title" },
         "body": { "$ref": "#/$defs/action_text" },
         "expires_at": {
-          "description": "Whole Unix seconds after deliver_at and within 30 days of receipt. Expires at the earlier of this deadline and 24 hours after delivery time (or envelope time, falling back to receipt).",
+          "description": "Whole Unix seconds after deliver_at and in the future. Expires at the earlier of this deadline and 24 hours after delivery time (or envelope time, falling back to receipt).",
           "type": "integer",
           "minimum": -9007199254740991,
           "maximum": 9007199254740991
         },
         "deliver_at": {
-          "description": "Whole Unix epoch seconds. The phone checks that the time is at most 30 days ahead of its clock at receipt. An absent or past time means now at application.",
+          "description": "Whole Unix epoch seconds. An absent or past time means now at application.",
           "type": "integer",
           "minimum": -9007199254740991,
           "maximum": 9007199254740991
@@ -210,7 +211,7 @@
           "required": ["remove"]
         },
         {
-          "description": "An edit of the item a read answer named: only the fields present change. The phone holds it for the owner's confirmation unless this agent created the item.",
+          "description": "An edit of the item a read answer named: only the fields present change. The phone holds it for the owner's confirmation unless this agent created the item or the owner turned on Don't ask.",
           "type": "object",
           "properties": { "item": true, "remove": false, "list": true, "target_set": true },
           "required": ["item"],
@@ -226,7 +227,7 @@
       ]
     },
     "command_action_calendar_event": {
-      "description": "For a timed event the phone requires end_at to be after start_at and limits the span to 30 days.",
+      "description": "For a timed event the phone requires end_at to be after start_at.",
       "type": "object",
       "additionalProperties": false,
       "required": ["command_id", "version", "op", "type"],
@@ -267,7 +268,7 @@
           "required": ["remove"]
         },
         {
-          "description": "An edit of the item a read answer named: only the fields present change, start_at and end_at come together. The phone holds it for the owner's confirmation unless this agent created the item.",
+          "description": "An edit of the item a read answer named: only the fields present change, start_at and end_at come together. The phone holds it for the owner's confirmation unless this agent created the item or the owner turned on Don't ask.",
           "type": "object",
           "properties": { "item": true, "remove": false, "calendar": true, "target_set": true, "alert_offset_seconds": false },
           "required": ["item"],
@@ -332,7 +333,7 @@
       }
     },
     "command_action_calendar_read": {
-      "description": "Asks for the events of a period in the calendars the owner allowed this agent to read. The phone requires to after from, a period of at most 92 days, no earlier than 366 days before and no later than 732 days after its clock. The answer arrives as calendar_events messages.",
+      "description": "Asks for the events of a period in the calendars the owner allowed this agent to read. The phone requires to after from, a period of at most 92 days. The answer arrives as calendar_events messages.",
       "type": "object",
       "additionalProperties": false,
       "required": ["command_id", "version", "op", "type", "from", "to"],
@@ -349,7 +350,7 @@
       "dependentRequired": { "calendar": ["target_set"], "target_set": ["calendar"] }
     },
     "command_action_calendar_busy": {
-      "description": "Asks for busy intervals without event text for a period in the calendars the owner allowed this agent to read. The phone requires to after from, a period of at most 92 days, no earlier than 366 days before and no later than 732 days after its clock. The answer arrives as one calendar_busy message. Use envelope feature calendar_read and read_targets.calendar_read.",
+      "description": "Asks for busy intervals without event text for a period in the calendars the owner allowed this agent to read. The phone requires to after from, a period of at most 92 days. The answer arrives as one calendar_busy message. Use envelope feature calendar_read and read_targets.calendar_read.",
       "type": "object",
       "additionalProperties": false,
       "required": ["command_id", "version", "op", "type", "from", "to"],
@@ -418,6 +419,62 @@
         { "type": "object", "properties": { "remove": true }, "required": ["remove"] }
       ]
     },
+    "command_action_card_signal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command_id", "version", "op", "type", "signal"],
+      "properties": {
+        "command_id": { "$ref": "#/$defs/command_id" },
+        "version": { "type": "integer", "const": 1 },
+        "op": { "type": "string", "const": "action" },
+        "type": { "type": "string", "const": "card_signal" },
+        "signal": {
+          "description": "The serialized data is at most 12000 UTF-8 bytes; implementations check that limit.",
+          "type": "object",
+          "required": ["card", "block", "kind"],
+          "properties": {
+            "card": { "$ref": "#/$defs/card_id" },
+            "block": { "$ref": "#/$defs/card_id" },
+            "kind": { "enum": ["live_answer", "live_ice", "live_end", "event_result"] }
+          },
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["session"],
+              "properties": {
+                "card": true,
+                "block": true,
+                "kind": { "enum": ["live_answer", "live_ice", "live_end"] },
+                "session": { "$ref": "#/$defs/card_token" },
+                "data": { "type": "object" }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["data"],
+              "properties": {
+                "card": true,
+                "block": true,
+                "kind": { "const": "event_result" },
+                "data": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["event_id", "ok"],
+                  "properties": {
+                    "event_id": { "$ref": "#/$defs/card_token" },
+                    "ok": { "type": "boolean" },
+                    "text": { "type": "string", "maxLength": 80, "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*(?!\\s|\\S)" }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "card_token": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}(?!\\s|\\S)" },
     "card_id": { "type": "string", "pattern": "^[a-z0-9_-]{1,40}(?!\\s|\\S)" },
     "card_revision": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
     "card_tint": { "enum": ["orange", "teal", "violet", "berry", "blue", "amber", "green", "slate"] },
@@ -427,7 +484,7 @@
       "properties": {
         "name": { "type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9]+(?:\\.[A-Za-z0-9]+)*(?!\\s|\\S)" },
         "mode": { "enum": ["monochrome", "hierarchical", "palette", "multicolor"], "default": "monochrome" },
-        "tints": { "type": "array", "minItems": 1, "maxItems": 3, "items": { "$ref": "#/$defs/card_tint" } },
+        "tints": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/card_tint" } },
         "background": {
           "type": "object",
           "required": ["shape"],
@@ -439,9 +496,7 @@
         "border": { "type": "boolean", "default": false },
         "label": { "type": "string", "pattern": "^(?=.*[\\S\\uFEFF])(?:[^\\u0000-\\u001F\\u007F-\\u009F\\u2028\\u2029\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])+(?!\\s|\\S)" },
         "variable_value": { "type": "number", "minimum": 0, "maximum": 1 }
-      },
-      "if": { "type": "object", "required": ["mode"], "properties": { "mode": { "const": "palette" } } },
-      "else": { "type": "object", "properties": { "tints": { "type": "array", "maxItems": 1 } } }
+      }
     },
     "card_removal": {
       "type": "object",
@@ -472,7 +527,10 @@
         "large": { "$ref": "#/$defs/card_surface" },
         "detail": { "$ref": "#/$defs/card_surface" },
         "answers": { "$ref": "#/$defs/card_answers" },
-        "links": { "type": "array", "items": { "$ref": "#/$defs/card_link" } }
+        "links": { "type": "array", "items": { "$ref": "#/$defs/card_link" } },
+        "documents": { "type": "array", "items": { "$ref": "#/$defs/card_document" }, "description": "The documents that buttons in links open. Each id occurs once in the card." },
+        "vars": { "$ref": "#/$defs/card_values", "description": "The variables of the card, each with its first value. They live on the phone; the agent gets no message when a value changes." },
+        "vars_reset": { "type": "boolean", "description": "true puts every variable to its first value when this revision arrives. Without it a variable keeps its present value while its first value has the same type." }
       },
       "anyOf": [
         { "type": "object", "properties": { "compact": true }, "required": ["compact"] },
@@ -495,12 +553,263 @@
     },
     "card_link": {
       "type": "object",
-      "required": ["label", "url"],
-      "properties": { "label": { "type": "string" }, "url": { "type": "string" } }
+      "required": ["label"],
+      "properties": { "label": { "type": "string" }, "url": { "type": "string" }, "document": { "$ref": "#/$defs/card_document_id" } },
+      "oneOf": [
+        { "type": "object", "properties": { "url": true }, "required": ["url"] },
+        { "type": "object", "properties": { "document": true }, "required": ["document"] }
+      ]
+    },
+    "card_document_id": { "$ref": "#/$defs/card_id" },
+    "card_document": {
+      "type": "object",
+      "required": ["id", "format"],
+      "properties": {
+        "id": { "$ref": "#/$defs/card_document_id" },
+        "format": { "type": "string", "description": "One of the formats in sync.card_documents. A phone leaves out the button of a document in another format." },
+        "text": { "type": "string", "minLength": 1, "description": "The body. A phone leaves out the button of a document without it." }
+      }
     },
     "card_surface": {
       "type": "array",
-      "items": { "oneOf": [{ "$ref": "#/$defs/card_leaf" }, { "$ref": "#/$defs/card_row" }, { "$ref": "#/$defs/card_table" }] }
+      "items": { "oneOf": [{ "$ref": "#/$defs/card_block" }, { "$ref": "#/$defs/card_if" }, { "$ref": "#/$defs/card_frames" }, { "$ref": "#/$defs/card_pages" }] }
+    },
+    "card_var_value": { "anyOf": [{ "type": "boolean" }, { "$ref": "#/$defs/card_id" }] },
+    "card_values": {
+      "description": "Values by the name of the variable. A name has the form of a card id.",
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/card_var_value" }
+    },
+    "card_if": {
+      "description": "Shows the blocks of then while the variable has the value of is, otherwise the blocks of else.",
+      "type": "object",
+      "required": ["t", "var", "is", "then"],
+      "properties": {
+        "t": { "const": "if" },
+        "var": { "$ref": "#/$defs/card_id" },
+        "is": { "$ref": "#/$defs/card_var_value" },
+        "then": { "$ref": "#/$defs/card_branch" },
+        "else": { "$ref": "#/$defs/card_branch" }
+      }
+    },
+    "card_branch": {
+      "type": "array",
+      "items": { "oneOf": [{ "$ref": "#/$defs/card_block" }, { "$ref": "#/$defs/card_if" }] }
+    },
+    "card_block": {
+      "oneOf": [
+        { "$ref": "#/$defs/card_leaf" }, { "$ref": "#/$defs/card_row" }, { "$ref": "#/$defs/card_table" },
+        { "$ref": "#/$defs/card_image" }, { "$ref": "#/$defs/card_toggle" }, { "$ref": "#/$defs/card_timer" }, { "$ref": "#/$defs/card_video" },
+        { "$ref": "#/$defs/card_map" }
+      ]
+    },
+    "card_map": {
+      "type": "object",
+      "required": ["t", "places"],
+      "properties": {
+        "t": { "const": "map" },
+        "places": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/card_map_place" } },
+        "route": { "type": "array", "minItems": 2, "items": { "$ref": "#/$defs/card_map_point" } },
+        "alt": { "type": "string", "minLength": 1 },
+        "fallback": { "type": "string" }
+      }
+    },
+    "card_map_place": {
+      "type": "object",
+      "required": ["lat", "lon"],
+      "properties": {
+        "lat": { "$ref": "#/$defs/card_map_latitude" },
+        "lon": { "$ref": "#/$defs/card_map_longitude" },
+        "label": { "type": "string" }
+      }
+    },
+    "card_map_point": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "prefixItems": [{ "$ref": "#/$defs/card_map_latitude" }, { "$ref": "#/$defs/card_map_longitude" }]
+    },
+    "card_map_latitude": { "type": "number", "minimum": -90, "maximum": 90 },
+    "card_map_longitude": { "type": "number", "minimum": -180, "maximum": 180 },
+    "card_image": {
+      "type": "object",
+      "required": ["t"],
+      "properties": { "t": { "const": "image" }, "fallback": { "type": "string" } },
+      "allOf": [{ "$ref": "#/$defs/card_picture" }]
+    },
+    "card_picture": {
+      "type": "object",
+      "required": ["mime", "w", "h"],
+      "properties": {
+        "mime": { "enum": ["image/jpeg", "image/png", "image/heic"] },
+        "w": { "type": "integer", "minimum": 1, "maximum": 4096 },
+        "h": { "type": "integer", "minimum": 1, "maximum": 4096 },
+        "data": { "type": "string", "minLength": 24, "pattern": "^[A-Za-z0-9+/]+={0,2}(?!\\s|\\S)", "description": "Standard base64 with padding. The bytes must match mime." },
+        "blob": { "$ref": "#/$defs/card_blob" },
+        "alt": { "type": "string", "minLength": 1 },
+        "decorative": { "type": "boolean" },
+        "fit": { "enum": ["cover", "contain"] },
+        "caption": { "type": "string" }
+      },
+      "oneOf": [
+        { "type": "object", "properties": { "data": true }, "required": ["data"] },
+        { "type": "object", "properties": { "blob": true }, "required": ["blob"] }
+      ]
+    },
+    "card_blob": {
+      "type": "object",
+      "required": ["id", "key", "size"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}(?!\\s|\\S)" },
+        "key": { "type": "string", "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048](?!\\s|\\S)" },
+        "size": { "type": "integer", "minimum": 29, "maximum": 8388608 }
+      }
+    },
+    "card_wait": { "type": "integer", "minimum": 5, "maximum": 900 },
+    "card_button": {
+      "type": "object",
+      "required": ["t", "id", "label"],
+      "properties": {
+        "t": { "const": "button" },
+        "id": { "$ref": "#/$defs/card_id" },
+        "label": { "type": "string", "minLength": 1 },
+        "symbol": { "$ref": "#/$defs/card_symbol" },
+        "style": { "enum": ["plain", "primary"] },
+        "wait_s": { "$ref": "#/$defs/card_wait" },
+        "set": { "$ref": "#/$defs/card_set", "description": "The values that count as soon as the phone takes the press." }
+      }
+    },
+    "card_set": { "allOf": [{ "$ref": "#/$defs/card_values" }, { "type": "object", "minProperties": 1 }] },
+    "card_set_button": {
+      "description": "Puts values on the phone. The agent gets no event. Send no fallback, so a phone that does not know the block leaves it out.",
+      "type": "object",
+      "required": ["t", "label", "set"],
+      "properties": {
+        "t": { "const": "set" },
+        "label": { "type": "string", "minLength": 1 },
+        "symbol": { "$ref": "#/$defs/card_symbol" },
+        "style": { "enum": ["plain", "primary"] },
+        "set": { "$ref": "#/$defs/card_set" }
+      }
+    },
+    "card_call_button": {
+      "description": "Sends one call from the phone straight to a public server of the agent. Send no fallback, so a phone that does not know the block leaves it out.",
+      "type": "object",
+      "required": ["t", "id", "label", "url"],
+      "properties": {
+        "t": { "const": "call" },
+        "id": { "$ref": "#/$defs/card_id" },
+        "label": { "type": "string", "minLength": 1 },
+        "symbol": { "$ref": "#/$defs/card_symbol" },
+        "style": { "enum": ["plain", "primary"] },
+        "url": { "type": "string", "maxLength": 2048, "pattern": "^[Hh][Tt][Tt][Pp][Ss]://", "description": "A public https address with a host name, without user name and fragment." },
+        "key": { "type": "string", "pattern": "^whsec_[A-Za-z0-9_-]{43}(?!\\s|\\S)", "description": "Signs the call. The phone never sends it." },
+        "set": { "$ref": "#/$defs/card_set", "description": "The values that count as soon as the call starts." }
+      }
+    },
+    "card_toggle": {
+      "type": "object",
+      "required": ["t", "id", "label", "on"],
+      "properties": {
+        "t": { "const": "toggle" },
+        "fallback": { "type": "string" },
+        "id": { "$ref": "#/$defs/card_id" },
+        "label": { "type": "string", "minLength": 1 },
+        "on": { "type": "boolean" },
+        "detail": { "type": "string", "maxLength": 60 },
+        "symbol": { "$ref": "#/$defs/card_symbol" },
+        "wait_s": { "$ref": "#/$defs/card_wait" }
+      }
+    },
+    "card_timer": {
+      "type": "object",
+      "required": ["t"],
+      "properties": {
+        "t": { "const": "timer" },
+        "fallback": { "type": "string" },
+        "end": { "$ref": "#/$defs/card_timestamp" },
+        "start": { "$ref": "#/$defs/card_timestamp" },
+        "label": { "type": "string" },
+        "done": { "type": "string", "maxLength": 60 },
+        "style": { "enum": ["large", "inline"] }
+      },
+      "oneOf": [
+        { "type": "object", "properties": { "end": true }, "required": ["end"] },
+        { "type": "object", "properties": { "start": true }, "required": ["start"] }
+      ]
+    },
+    "card_video": {
+      "type": "object",
+      "required": ["t", "id", "source"],
+      "properties": {
+        "t": { "const": "video" },
+        "fallback": { "type": "string" },
+        "id": { "$ref": "#/$defs/card_id" },
+        "source": { "$ref": "#/$defs/card_video_source" },
+        "poster": { "allOf": [{ "$ref": "#/$defs/card_picture" }, { "type": "object", "properties": { "data": true }, "required": ["data"] }] },
+        "label": { "type": "string" }
+      }
+    },
+    "card_video_source": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["kind", "blob", "mime", "duration_s"],
+          "properties": {
+            "kind": { "const": "clip" },
+            "blob": { "$ref": "#/$defs/card_blob" },
+            "mime": { "const": "video/mp4" },
+            "duration_s": { "type": "number", "exclusiveMinimum": 0, "maximum": 15 }
+          }
+        },
+        { "type": "object", "required": ["kind"], "properties": { "kind": { "const": "webrtc" } } },
+        { "type": "object", "required": ["kind", "url"], "properties": { "kind": { "const": "hls" }, "url": { "type": "string" } } }
+      ]
+    },
+    "card_frames": {
+      "type": "object",
+      "required": ["t", "frames"],
+      "properties": {
+        "t": { "const": "frames" },
+        "fallback": { "type": "string" },
+        "frames": {
+          "type": "array", "minItems": 1, "maxItems": 48,
+          "items": {
+            "type": "object",
+            "required": ["at", "blocks"],
+            "properties": {
+              "at": { "$ref": "#/$defs/card_timestamp" },
+              "label": { "type": "string" },
+              "blocks": { "type": "array", "items": { "$ref": "#/$defs/card_block" } }
+            }
+          }
+        },
+        "repeat": {
+          "anyOf": [
+            { "const": "daily" },
+            { "type": "object", "required": ["every_s"], "properties": { "every_s": { "type": "integer", "minimum": 10, "maximum": 2147483647 } } }
+          ]
+        },
+        "tz": { "type": "string", "pattern": "^(?:device|UTC|(?=[^/]*/)[A-Za-z0-9_+/-]{1,64})(?!\\s|\\S)" },
+        "until": { "$ref": "#/$defs/card_timestamp" },
+        "transition": { "enum": ["fade", "slide", "none"] }
+      },
+      "if": { "type": "object", "properties": { "repeat": { "const": "daily" } }, "required": ["repeat"] },
+      "then": { "type": "object", "properties": { "tz": true }, "required": ["tz"] }
+    },
+    "card_pages": {
+      "type": "object",
+      "required": ["t", "pages"],
+      "properties": {
+        "t": { "const": "pages" },
+        "fallback": { "type": "string" },
+        "pages": { "type": "array", "minItems": 2, "items": { "$ref": "#/$defs/card_page" } }
+      }
+    },
+    "card_page": {
+      "type": "object",
+      "required": ["blocks"],
+      "properties": { "blocks": { "allOf": [{ "$ref": "#/$defs/card_branch" }, { "type": "array", "minItems": 1 }] } }
     },
     "card_leaf": {
       "type": "object",
@@ -514,7 +823,10 @@
         { "$ref": "#/$defs/card_progress" },
         { "$ref": "#/$defs/card_chart" },
         { "$ref": "#/$defs/card_segments" },
-        { "type": "object", "properties": { "t": { "not": { "enum": ["value", "text", "list", "row", "gauge", "progress", "chart", "segments", "table"] } } } }
+        { "$ref": "#/$defs/card_button" },
+        { "$ref": "#/$defs/card_set_button" },
+        { "$ref": "#/$defs/card_call_button" },
+        { "type": "object", "properties": { "t": { "not": { "enum": ["if", "set", "call", "value", "text", "list", "row", "gauge", "progress", "chart", "segments", "table", "pages", "image", "button", "toggle", "timer", "frames", "video", "map"] } } } }
       ]
     },
     "card_value": {
@@ -544,8 +856,9 @@
             "required": ["text"],
             "properties": {
               "text": { "type": "string" }, "value": { "type": "string" }, "symbol": { "$ref": "#/$defs/card_symbol" },
-              "url": { "type": "string" }
-            }
+              "url": { "type": "string" }, "document": { "$ref": "#/$defs/card_document_id" }
+            },
+            "not": { "type": "object", "properties": { "url": true, "document": true }, "required": ["url", "document"] }
           }
         }
       }
@@ -555,8 +868,23 @@
       "required": ["t", "items"],
       "properties": {
         "t": { "const": "row" }, "fallback": { "type": "string" }, "symbol": { "$ref": "#/$defs/card_symbol" },
-        "items": { "type": "array", "minItems": 2, "items": { "$ref": "#/$defs/card_leaf" } }
+        "items": { "type": "array", "minItems": 2, "items": { "$ref": "#/$defs/card_row_child" } }
       }
+    },
+    "card_row_child": { "oneOf": [{ "$ref": "#/$defs/card_leaf" }, { "$ref": "#/$defs/card_row_if" }] },
+    "card_row_if": {
+      "type": "object",
+      "properties": { "t": { "const": "if" } },
+      "allOf": [
+        { "$ref": "#/$defs/card_if" },
+        {
+          "type": "object",
+          "properties": {
+            "then": { "type": "array", "items": { "$ref": "#/$defs/card_row_child" } },
+            "else": { "type": "array", "items": { "$ref": "#/$defs/card_row_child" } }
+          }
+        }
+      ]
     },
     "card_gauge": {
       "type": "object",
@@ -626,9 +954,9 @@
         "t": { "const": "table" },
         "fallback": { "type": "string" },
         "title": { "type": "string" },
-        "columns": { "type": "array", "minItems": 2, "maxItems": 4, "items": { "$ref": "#/$defs/card_table_cell" } },
-        "align": { "type": "array", "minItems": 2, "maxItems": 4, "items": { "enum": ["start", "end"] } },
-        "rows": { "type": "array", "items": { "type": "array", "minItems": 2, "maxItems": 4, "items": { "$ref": "#/$defs/card_table_cell" } } }
+        "columns": { "type": "array", "minItems": 2, "items": { "$ref": "#/$defs/card_table_cell" } },
+        "align": { "type": "array", "minItems": 2, "items": { "enum": ["start", "end"] } },
+        "rows": { "type": "array", "items": { "type": "array", "minItems": 2, "items": { "$ref": "#/$defs/card_table_cell" } } }
       }
     },
     "card_table_cell": { "anyOf": [{ "type": "string" }, { "type": "number" }] },
@@ -697,7 +1025,11 @@
         "type": { "type": "string", "const": "home" },
         "changes": { "type": "array", "minItems": 1, "maxItems": 50, "items": { "$ref": "#/$defs/home_change" } },
         "reason": { "type": "string", "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*(?!\\s|\\S)" },
-        "if_revision": { "$ref": "#/$defs/home_revision" }
+        "if_revision": { "$ref": "#/$defs/home_revision" },
+        "accepts": {
+          "type": "array", "maxItems": 16, "uniqueItems": true, "items": { "$ref": "#/$defs/home_layout_id" },
+          "description": "Optional snapshot keys this agent reads, such as stacks. The phone ignores names it does not know. Send it only to a phone that reports home_stacks; an older phone refuses the command."
+        }
       },
       "if": { "type": "object", "properties": { "changes": { "type": "array", "contains": { "$ref": "#/$defs/home_change_status" } } }, "required": ["changes"] },
       "then": { "type": "object", "properties": { "changes": { "type": "array", "maxItems": 1 } } }
@@ -709,8 +1041,9 @@
           "connections", "today", "recent_activity", "whats_new", "files", "plan_info", "feature_guide",
           "activity", "activity_rings", "active_energy", "resting_energy", "steps", "daylight",
           "weight", "body_composition", "nutrition", "calories", "protein", "fat", "carbs", "cholesterol",
-          "saturated_fat", "sugar", "fiber", "caffeine",
-          "overnight", "daytime", "heart_rate", "resting_heart_rate", "hrv", "cardio_recovery", "sleep", "calendar", "reminders"
+          "saturated_fat", "sugar", "fiber", "caffeine", "water", "agent_status",
+          "overnight", "daytime", "heart_rate", "resting_heart_rate", "hrv", "recovery_hrv", "cardio_recovery", "cardio_fitness",
+          "sleep", "calendar", "reminders", "map"
         ] },
         { "type": "string", "pattern": "^card:[a-z0-9_-]{1,40}(?!\\s|\\S)" }
       ]
@@ -738,6 +1071,9 @@
         { "$ref": "#/$defs/home_change_layout_save" }, { "$ref": "#/$defs/home_change_layout_set" },
         { "$ref": "#/$defs/home_change_layout_remove" }, { "$ref": "#/$defs/home_change_rule_set" },
         { "$ref": "#/$defs/home_change_rule_remove" }, { "$ref": "#/$defs/home_change_schedule" },
+        { "$ref": "#/$defs/home_change_stack_set" },
+        { "$ref": "#/$defs/home_change_stack_remove" },
+        { "$ref": "#/$defs/home_change_stack_show" },
         { "$ref": "#/$defs/home_change_status" }
       ]
     },
@@ -878,6 +1214,31 @@
       "type": "object", "additionalProperties": false, "required": ["op"], "minProperties": 2,
       "properties": {
         "op": { "const": "schedule" }, "on": { "type": "boolean" }, "default": { "$ref": "#/$defs/home_layout_id" }
+      }
+    },
+    "home_change_stack_set": {
+      "type": "object", "additionalProperties": false, "required": ["op", "widgets"],
+      "properties": {
+        "op": { "const": "stack_set" },
+        "stack": { "$ref": "#/$defs/home_layout_id", "description": "An existing stack to change. Without it the phone makes a new stack and assigns its ID." },
+        "widgets": { "type": "array", "minItems": 2, "maxItems": 20, "uniqueItems": true, "items": { "$ref": "#/$defs/home_widget" } },
+        "size": { "$ref": "#/$defs/home_size" },
+        "interval_s": { "type": "integer", "minimum": 0, "description": "Seconds between tiles, one of the intervals the phone reports in home_stacks. 0 turns the change over time off." },
+        "order": { "type": "string", "enum": ["in_turn", "smart"] },
+        "allow_show": { "type": "boolean", "const": true, "description": "Asks the owner to let this agent bring a tile of the stack to the front. Without it, an earlier answer stays." }
+      }
+    },
+    "home_change_stack_remove": {
+      "type": "object", "additionalProperties": false, "required": ["op", "stack"],
+      "properties": { "op": { "const": "stack_remove" }, "stack": { "$ref": "#/$defs/home_layout_id" } }
+    },
+    "home_change_stack_show": {
+      "type": "object", "additionalProperties": false, "required": ["op", "stack", "widget"],
+      "description": "Brings one tile of a stack to the front for a time. Send it only to a phone whose home_stacks reports show.",
+      "properties": {
+        "op": { "const": "stack_show" }, "stack": { "$ref": "#/$defs/home_layout_id" }, "widget": { "$ref": "#/$defs/home_widget" },
+        "reason": { "type": "string", "maxLength": 80, "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]*(?!\\s|\\S)", "description": "One line that the phone shows under the tile with the name of the agent." },
+        "for_s": { "type": "integer", "minimum": 60, "maximum": 86400, "description": "Seconds until the usual order returns. The phone has a default." }
       }
     },
     "home_change_status": {

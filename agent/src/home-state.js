@@ -1,16 +1,18 @@
 import nodeFs from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { LocalStateError } from "./config.js";
-import { isHubId, isMemberId, isPairingId, isUuidV7 } from "./ids.js";
+import { isHubId, isMemberId, isPairingId, isUuidV7, uuidv7Timestamp } from "./ids.js";
 import { isB64u } from "./encoding.js";
 import { isPairChoice } from "./pair-code.js";
 import { atomicPrivateWrite, parsePrivateJson, privateDirectory, privateStat, readPrivateFile, removePrivateFile, syncDirectory, syncPrivateFile, withHomeLock } from "./protected-files.js";
 import { rewriteInbox, iterateInbox, inboxMetadata, inboxCursor, validInboxReplay } from "./inbox.js";
 import { validPairingAccess, validV1Intent } from './pairing-access.js';
 import { validScopeRelease } from './scope-release.js';
-import { validCardsCapability, validReportedActions } from './action-availability.js';
-import { isHomeAction } from './home-cards.js';
-import { validResponseCorrelation, validResponseWaits, validCommandWaitDeadlines, maintainResponseWaits, RESPONSE_WAIT_MS, commandWaitExpiry, requestWaitExpiry } from "./response-waits.js";
+import { reportedTargetIds, validCardDocumentsCapability, validCardVarsCapability, validCardCallCapability, validCardLive, validCardLimitsCapability, validCardPagesCapability, validCardsCapability, validHomeStacksCapability, validReportedActions } from './action-availability.js';
+import { isNameRevision, validNameSent, validPendingAgentName } from './agent-name.js';
+import { isCardId, isHomeAction, isHomeCommandId } from './home-cards.js';
+import { validResponseCorrelation, validResponseWaits, validCommandWaitDeadlines, maintainResponseWaits, RESPONSE_WAIT_MS, responseWaitKey, commandWaitExpiry, requestWaitExpiry } from "./response-waits.js";
 
 export const STATE_FILE = "state.json";
 export const MIGRATION_FILE = "migration.json";
@@ -23,6 +25,56 @@ export function detectLegacyFiles(home, { fs = nodeFs } = {}) {
   return LEGACY_FILES.filter(n => {
     try { fs.lstatSync(join(home, n)); return true; } catch (e) { if (e.code === "ENOENT") return false; throw e; }
   });
+}
+
+const phoneReports = {
+  actions_msg_id: [null, isUuidV7],
+  cards: ["card", validCardsCapability], card_live: ["card", validCardLive], card_pages: ["card", validCardPagesCapability],
+  card_documents: ["card", validCardDocumentsCapability], card_vars: ["card", validCardVarsCapability], card_call: ["card", validCardCallCapability], card_limits: ["card", validCardLimitsCapability],
+  home_stacks: ["home", validHomeStacksCapability],
+  target_ids: [null, (ids, member) => isDeepStrictEqual(reportedTargetIds(ids, member), ids)],
+  removed_cards: [null, rows => Array.isArray(rows) && rows.every(row => object(row) && isCardId(row.id)
+    && [row.removals, row.sent_again].every(ids => Array.isArray(ids) && ids.every(isHomeCommandId)))],
+  agent_name_shown: [null, value => isNameRevision(value)], agent_name_sent: [null, value => validNameSent(value)],
+};
+const validPhoneReport = (member, field, [action, valid] = phoneReports[field]) => member[field] === undefined
+  || ((action === null || (Array.isArray(member.actions) && member.actions.includes(action))) && valid(member[field], member));
+
+const MAX_REMOVED_CARDS = 100, MAX_CARD_COMMANDS = 10;
+
+// The phone answers a card removal without a Home snapshot, so the last one can still list the tile.
+export function recordCardRemovals(state, member, commands) {
+  const { member_id, public_key } = member;
+  const applied = command_id => state.transport.command_wait_deadlines?.[
+    responseWaitKey({ kind: "command", command_id, version: 1, member_id, public_key })]?.outcome?.status === "applied";
+  let rows = (member.removed_cards ?? []).filter(row => !row.sent_again.some(applied));
+  for (const { op, type, command_id, remove, card } of commands) {
+    if (op !== "action" || type !== "card") continue;
+    const id = (remove ?? card)?.id, row = rows.find(row => row.id === id);
+    if (!row && !remove) continue;
+    const { removals = [], sent_again = [] } = row ?? {};
+    // The phone refuses a repeated removal of the same revision, so an earlier one still counts.
+    const next = !remove ? { id, removals, sent_again: [...sent_again, command_id].slice(-MAX_CARD_COMMANDS) }
+      : { id, removals: [...(sent_again.length ? [] : removals), command_id].slice(-MAX_CARD_COMMANDS), sent_again: [] };
+    rows = [...rows.filter(other => other !== row), next];
+  }
+  if (rows.length) member.removed_cards = rows.slice(-MAX_REMOVED_CARDS);
+  else delete member.removed_cards;
+}
+
+// Homes of 1.1.0 test builds can still hold this field.
+function dropCardPlacements(state) {
+  for (const member of Object.values(state.members)) delete member.card_placements;
+}
+
+// A phone report is only a cache, and another agent version may have written a form that this one does not know. The phone reports again after an agent version change.
+function dropUnknownPhoneReports(state) {
+  if (!object(state) || !object(state.members)) return state;
+  if (object(state.transport) && !validPendingAgentName(state.transport.agent_name_request)) delete state.transport.agent_name_request;
+  for (const member of Object.values(state.members).filter(object)) {
+    for (const field of Object.keys(phoneReports)) if (!validPhoneReport(member, field)) delete member[field];
+  }
+  return state;
 }
 
 export function validateHomeState(state) {
@@ -42,7 +94,7 @@ export function validateHomeState(state) {
     if (!validScopeRelease(member.scope_release)) throw corrupt();
     if ((member.actions !== undefined || member.actions_seq !== undefined) &&
       (member.role !== "device" || !validReportedActions(member.actions) || !Number.isSafeInteger(member.actions_seq) || member.actions_seq < 0)) throw corrupt();
-    if (member.cards !== undefined && (!member.actions?.includes("card") || !validCardsCapability(member.cards))) throw corrupt();
+    if (Object.keys(phoneReports).some(field => !validPhoneReport(member, field))) throw corrupt();
     if (member.confirmation != null && (!object(member.confirmation) || !isUuidV7(member.confirmation.msg_id)
       || typeof member.confirmation.created_at !== "string" || !Number.isFinite(Date.parse(member.confirmation.created_at)))) throw corrupt();
   }
@@ -189,9 +241,10 @@ function restoreHomeCommandWaits(state) {
 
 export function writeHomeState(home, state, options) {
   validateHomeState(state);
+  dropCardPlacements(state);
   // The names a phone shared must not outlive the hub, whichever path learned that it ended.
   if ([true, "1"].includes(state.transport?.hub_revoked) || [true, "1"].includes(state.transport?.hub_deleted)) {
-    for (const member of Object.values(state.members ?? {})) { delete member.action_targets; delete member.read_targets; delete member.cards; }
+    for (const member of Object.values(state.members ?? {})) { delete member.action_targets; delete member.read_targets; delete member.target_ids; delete member.cards; delete member.card_live; delete member.card_pages; delete member.card_documents; delete member.card_vars; delete member.card_call; delete member.card_limits; delete member.home_stacks; delete member.removed_cards; }
   }
   const transport = { ...state.transport }, extensions = {}, holdExtensions = {}, requestExtensions = {}, homeWaits = {};
   for (const field of waitFields) {
@@ -244,9 +297,11 @@ export function writeHomeState(home, state, options) {
 }
 
 export function readHomeState(home, { fs = nodeFs } = {}) {
+  if (!privateStat(home, { fs, directory: true, optional: true })) throw new LocalStateError("not_initialized", "agent home does not exist");
   const bytes = readPrivateFile(join(home, STATE_FILE), { fs, optional: true });
   if (!bytes) throw new LocalStateError(detectLegacyFiles(home, { fs }).length ? "migration_required" : "not_initialized", "thin home state is required");
-  const state = validateHomeState(restoreHomeCommandWaits(restoreRequestWaits(restoreCommandHolds(parsePrivateJson(bytes)))));
+  const state = validateHomeState(dropUnknownPhoneReports(restoreHomeCommandWaits(restoreRequestWaits(restoreCommandHolds(parsePrivateJson(bytes))))));
+  dropCardPlacements(state);
   if (state.migration) {
     const marker = readPrivateFile(join(home, MIGRATION_FILE), { fs, optional: true });
     if (!marker) throw new LocalStateError("migration_required", "offline migration has not activated");
@@ -328,7 +383,9 @@ export function cipherEntries(home, area, { fs = nodeFs } = {}) {
     const entry = decodeCipher(bytes, area);
     if (`${entry.msg_id}.json` !== n) throw corrupt();
     return entry;
-  }).filter(Boolean).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+  }).filter(Boolean).sort(area === "held"
+    ? (a, b) => (Date.parse(a.received_at) || uuidv7Timestamp(a.msg_id)) - (Date.parse(b.received_at) || uuidv7Timestamp(b.msg_id))
+    : (a, b) => (a.seq ?? 0) - (b.seq ?? 0));
 }
 
 export function createCipherFiles(home, area, { fs = nodeFs } = {}) {
@@ -397,7 +454,7 @@ export function forgetThinMember(home, memberId, { yes = false, fs = nodeFs } = 
     for (const { record } of iterateInbox(home, { fs })) if (record.from === memberId) inbox++;
     const counts = { inbox, held: held.filter(belongs).length, outbox: outbox.filter(belongs).length };
     if (!yes) return counts;
-    member.state = "revoked"; member.pair_code = null; member.pair_proof = null; delete member.action_targets; delete member.read_targets; delete member.cards;
+    member.state = "revoked"; member.pair_code = null; member.pair_proof = null; delete member.action_targets; delete member.read_targets; delete member.target_ids; delete member.cards; delete member.card_live; delete member.card_pages; delete member.card_documents; delete member.card_vars; delete member.card_call; delete member.card_limits; delete member.home_stacks; delete member.removed_cards;
     maintainResponseWaits(state, Date.now());
     writeHomeState(home, state, { fs });
     rewriteInbox(home, l => l.record.from !== memberId, { fs });

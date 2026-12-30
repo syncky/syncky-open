@@ -13,13 +13,17 @@ const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0,
 
 function homeWaiters(homes) {
   const { COLUMNS, PS_PERSONALITY, COMMAND_MODE, ...env } = process.env;
+  const options = { encoding: "utf8", timeout: 30_000, maxBuffer: 64 * 1024 * 1024, env };
+  const columns = ["-ww", "-o", "pid=,args="];
   let listed;
   for (const ps of ["/bin/ps", "/usr/bin/ps", "ps"]) {
-    listed = spawnSync(ps, ["-A", "-ww", "-o", "pid=,args="], { encoding: "utf8", timeout: 5000, env });
-    if (listed.error?.code !== "ENOENT") break;
+    listed = spawnSync(ps, ["-U", String(process.getuid()), ...columns], options);
+    if (listed.error?.code === "ENOENT") continue;
+    if (!listed.error && listed.status !== 0) listed = spawnSync(ps, ["-A", ...columns], options);
+    break;
   }
   if (listed.error?.code === "ENOENT") return [];
-  if (listed.status !== 0) throw new Error("cannot list processes to stop pair waiters");
+  if (listed.status !== 0) throw new Error(`cannot list processes to stop pair waiters (${listed.error?.code ?? listed.signal ?? listed.status})`);
   return listed.stdout.split("\n").flatMap(line => {
     const match = /^\s*(\d+)\s+(.*)$/.exec(line);
     if (!match) return [];
@@ -46,15 +50,16 @@ function homeSpellings(home) {
 // `pair` starts a detached pair waiter that keeps writing into the home, so removing the home under it races (ENOTEMPTY).
 export function stopPairWaiters(home, timeoutMs = 5000) {
   const homes = homeSpellings(home);
+  let pids = homeWaiters(homes);
   for (const signal of ["SIGTERM", "SIGKILL"]) {
     const deadline = Date.now() + timeoutMs;
-    for (let pids = homeWaiters(homes); pids.length; pids = homeWaiters(homes)) {
-      if (Date.now() > deadline) break;
+    while (pids.length && Date.now() <= deadline) {
       for (const pid of pids) { try { process.kill(pid, signal); } catch {} }
       pause(50);
+      pids = homeWaiters(homes);
     }
   }
-  if (homeWaiters(homes).length) throw new Error(`pair waiter still running in ${home}`);
+  if (pids.length) throw new Error(`pair waiter still running in ${home}`);
 }
 
 export function tempHome() {

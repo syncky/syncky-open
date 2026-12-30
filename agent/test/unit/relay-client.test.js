@@ -7,6 +7,7 @@ import { pollClock } from "../support/poll-clock.js";
 
 import { createLogger } from "../../src/log.js";
 import { CLIENT_KIND_REPORTING_FROM_MS, createRelayClient, JSON_CONTENT_TYPE, MAX_PAGE_RESPONSE_BYTES, MAX_RESPONSE_BYTES, RelayError, RETRY_POLICY } from "../../src/relay-client.js";
+import { MAX_RETRY_AFTER_S, MAX_MESSAGE_SEQ } from "../../src/transport-time.js";
 
 const BASE = "https://relay.test";
 const TOKEN = `sk_hub_${"A".repeat(22)}_${"B".repeat(40)}`;
@@ -342,6 +343,24 @@ describe("relay client retry policy", () => {
     });
     await client.listMembers();
     assert.deepEqual(delays, [5000]);
+  });
+
+  it("relay retry seconds, dates and details cannot advertise a wait beyond one day", async () => {
+    const nowMs = Date.UTC(2026, 9, 12, 12, 0, 0);
+    for (const seconds of [7, MAX_RETRY_AFTER_S, MAX_RETRY_AFTER_S * 1000]) {
+      for (const [header, details] of [
+        [String(seconds), undefined],
+        [new Date(nowMs + seconds * 1000).toUTCString(), undefined],
+        [undefined, { retry_after_s: seconds }],
+      ]) {
+        const { client } = harness([jsonResponse(429, errorBody("rate_limited", details), header === undefined ? {} : { "Retry-After": header })], { now: () => nowMs });
+        await assert.rejects(client.postMessage("{}", { attempts: 1 }), { retryAfterS: Math.min(seconds, MAX_RETRY_AFTER_S) });
+      }
+    }
+    for (const [header, retryAfterS] of [["9".repeat(400), MAX_RETRY_AFTER_S], ["00000002027", 2027]]) {
+      const { client } = harness([jsonResponse(429, errorBody("rate_limited"), { "Retry-After": header })], { now: () => nowMs });
+      await assert.rejects(client.postMessage("{}", { attempts: 1 }), { retryAfterS });
+    }
   });
 
   it("ignores a garbage Retry-After and uses backoff", async () => {
@@ -699,4 +718,24 @@ it('all relay methods disable redirects, including auth:false registration', asy
   const client = createRelayClient({ baseUrl: BASE, token: TOKEN, fetch: async (url, init) => { calls.push(init); return Response.json(url.includes('/v1/messages?') ? { messages: [] } : {}); } });
   await client.health(); await client.register({ invite: INVITE }); await client.listMembers(); await client.getMessages(); await client.ack(1);
   assert.ok(calls.every(c => c.redirect === 'error'));
+});
+
+it("rejects unsafe TURN credential fields and projects the validated response", async () => {
+  const expires_at = new Date(Date.now() + 60_000).toISOString();
+  const server = { urls: ["turn:relay.test:3478"], username: "user", credential: "credential" };
+  const body = { ice_servers: [server], expires_at, ttl_s: 60 };
+  const { client } = harness([
+    jsonResponse(200, { ...body, ice_servers: [{ ...server, credential: "bad\nvalue" }] }),
+    jsonResponse(200, { ...body, extra: "unrecognized", ice_servers: [{ ...server, extra: "unrecognized" }] }),
+  ]);
+  await assert.rejects(client.turnCredentials(), { code: "invalid_response" });
+  assert.deepEqual(await client.turnCredentials(), body);
+});
+
+it('rejects relay pages with numbers outside the message range', async () => {
+  const high = MAX_MESSAGE_SEQ + 1;
+  for (const page of [...[high, -1, 0.5, "1", null].map(seq => ({ messages: [{ seq }, { seq: 1 }], next_after: 1 })), { messages: [], next_after: high }]) {
+    const { client } = harness([jsonResponse(200, page)]);
+    await assert.rejects(client.getMessages(), { code: 'invalid_response' });
+  }
 });

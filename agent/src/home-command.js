@@ -1,11 +1,32 @@
 import { LocalStateError } from './config.js';
-import { homeGoalOptionsProblem, homeLayoutChangeProblem, homeSourceKind, homeSourceNamesProblem, isHomeRevision } from './home-cards.js';
+import { homeGoalOptionsProblem, homeLayoutChangeProblem, homeSourceKind, homeSourceNamesProblem, homeStackChangeProblem, isHomeRevision, supportsLargeHomeWidget } from './home-cards.js';
 
 const invalid = () => new LocalStateError('invalid_input', 'invalid Home command');
 const anchors = ['after', 'before', 'first', 'last'];
 const numeric = /^(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 const goalValueFlags = ['unit', 'kind', 'start', 'start-date'];
 const layoutFlags = ['name', 'widgets', 'layout', 'from', 'until', 'days', 'default'];
+const stackFlags = ['interval', 'order', 'allow-show', 'for'];
+
+function stackShow(stack, widget, flags) {
+  const { reason, for: seconds } = flags;
+  if (widget === undefined || ['size', 'interval', 'order', 'allow-show', 'if-revision', ...layoutFlags].some(key => flags[key] !== undefined)
+      || (seconds !== undefined && !/^\d+$/.test(seconds))) throw invalid();
+  return { op: 'stack_show', stack, widget, ...(reason !== undefined && { reason }), ...(seconds !== undefined && { for_s: Number(seconds) }) };
+}
+
+function stackChange(subcommand, id, flags, member) {
+  if (subcommand === 'show') return stackShow(id, member, flags);
+  if (member !== undefined || flags.for !== undefined || flags.reason !== undefined) throw invalid();
+  const { widgets, size, interval, order, 'allow-show': allowShow } = flags;
+  const allowed = { set: ['widgets'], remove: [] }[subcommand];
+  if (!allowed || layoutFlags.some(key => flags[key] !== undefined && !allowed.includes(key))
+      || (subcommand === 'remove' && [size, interval, order, allowShow].some(value => value !== undefined))
+      || (interval !== undefined && !/^\d+$/.test(interval))) throw invalid();
+  if (subcommand === 'remove') return { op: 'stack_remove', stack: id };
+  return { op: 'stack_set', ...(id !== undefined && { stack: id }), widgets: widgets?.split(','), ...(size !== undefined && { size }),
+    ...(interval !== undefined && { interval_s: Number(interval) }), ...(order !== undefined && { order }), ...(allowShow && { allow_show: true }) };
+}
 
 function layoutChange(operation, subcommand, id, flags) {
   const { name, widgets, layout, from, until, days, default: defaultLayout } = flags;
@@ -36,7 +57,8 @@ function layoutChange(operation, subcommand, id, flags) {
   }
 }
 
-export async function homeCommand([operation, widget, option], flags, readInput) {
+export async function homeCommand([operation, widget, option, member], flags, readInput) {
+  if (member !== undefined && operation !== 'stack') throw invalid();
   const revision = flags['if-revision'];
   if (revision !== undefined && !isHomeRevision(revision)) throw invalid();
   const ifRevision = revision === undefined ? {} : { if_revision: revision };
@@ -44,10 +66,11 @@ export async function homeCommand([operation, widget, option], flags, readInput)
   const anchorKeys = anchors.filter(key => flags[key] !== undefined);
   const hasGoalValueFlags = goalValueFlags.some(key => flags[key] !== undefined);
   if (anchorKeys.length > 1 || (anchorKeys.length && !['add', 'move'].includes(operation))
-      || (flags.size !== undefined && operation !== 'add') || (flags.reason !== undefined && operation !== 'apply')
+      || (flags.size !== undefined && !['add', 'stack'].includes(operation)) || (flags.reason !== undefined && !['apply', 'stack'].includes(operation))
       || ((hasGoalValueFlags || flags.clear) && operation !== 'goal')
       || ((flags.calendar !== undefined || flags.list !== undefined) && operation !== 'source')
-      || (!layoutCommand && layoutFlags.some(key => flags[key] !== undefined))) throw invalid();
+      || (operation !== 'stack' && stackFlags.some(key => flags[key] !== undefined))
+      || (!layoutCommand && operation !== 'stack' && layoutFlags.some(key => flags[key] !== undefined))) throw invalid();
   if (operation === 'apply') {
     if (widget !== undefined || typeof flags.json !== 'string') throw invalid();
     const text = await readInput(flags.json);
@@ -68,6 +91,11 @@ export async function homeCommand([operation, widget, option], flags, readInput)
     return { body: { changes: [change], ...ifRevision } };
   }
   if (!widget || typeof flags.json === 'string') throw invalid();
+  if (operation === 'stack') {
+    const change = stackChange(widget, option, flags, member);
+    if (homeStackChangeProblem(change, null)) throw invalid();
+    return { body: { changes: [change], ...ifRevision } };
+  }
   if (operation === 'result') {
     if (option !== undefined || flags.wait !== undefined || revision !== undefined) throw invalid();
     return { resultId: widget };
@@ -89,7 +117,7 @@ export async function homeCommand([operation, widget, option], flags, readInput)
     change = { op: operation, widget };
   } else if (operation === 'move' && option === undefined && anchorKeys.length === 1) {
     change = { op: operation, widget, ...anchor };
-  } else if (operation === 'resize' && (['compact', 'expanded'].includes(option) || (option === 'large' && widget.startsWith('card:')))) {
+  } else if (operation === 'resize' && (['compact', 'expanded'].includes(option) || (option === 'large' && supportsLargeHomeWidget(widget)))) {
     change = { op: operation, widget, size: option };
   } else if (operation === 'goal') {
     const { unit, kind, start, 'start-date': startDate } = flags;

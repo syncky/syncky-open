@@ -1,0 +1,38 @@
+{
+  "plain": {
+    "code": 0,
+    "stdout": "{\"msg_id\":\"<id>\",\"kind\":\"data\",\"type\":\"commands\",\"to\":[\"m_dev_1\"],\"state\":\"sent\",\"seq\":2,\"attempts\":1,\"next_attempt_at\":0,\"code\":null,\"confirm_number\":\"<number>\",\"command_id\":\"<id>\",\"version\":1}\n"
+  },
+  "plain_json": {
+    "code": 0,
+    "stdout": "{\"msg_id\":\"<id>\",\"kind\":\"data\",\"type\":\"commands\",\"to\":[\"m_dev_1\"],\"state\":\"sent\",\"seq\":2,\"attempts\":1,\"next_attempt_at\":0,\"code\":null,\"confirm_number\":\"<number>\",\"command_id\":\"<id>\",\"version\":1}\n"
+  },
+  "option": {
+    "code": 0,
+    "stdout": "answer: option 2 \"Green\"\n"
+  },
+  "option_json": {
+    "code": 0,
+    "stdout": "{\"msg_id\":\"<id>\",\"kind\":\"data\",\"type\":\"commands\",\"to\":[\"m_dev_1\"],\"state\":\"answered\",\"seq\":2,\"attempts\":1,\"next_attempt_at\":0,\"code\":null,\"confirm_number\":\"<number>\",\"command_id\":\"<id>\",\"version\":1,\"answer\":{\"v\":1,\"type\":\"question_answer\",\"command_id\":\"<id>\",\"version\":1,\"answered_at\":1793880000,\"option\":{\"index\":2,\"label\":\"Green\"}},\"outcome\":{\"status\":\"applied\"}}\n"
+  },
+  "text": {
+    "code": 0,
+    "stdout": "answer: text \"Neither\"\n"
+  },
+  "text_json": {
+    "code": 0,
+    "stdout": "{\"msg_id\":\"<id>\",\"kind\":\"data\",\"type\":\"commands\",\"to\":[\"m_dev_1\"],\"state\":\"answered\",\"seq\":2,\"attempts\":1,\"next_attempt_at\":0,\"code\":null,\"confirm_number\":\"<number>\",\"command_id\":\"<id>\",\"version\":1,\"answer\":{\"v\":1,\"type\":\"question_answer\",\"command_id\":\"<id>\",\"version\":1,\"answered_at\":1793880000,\"text\":\"Neither\"},\"outcome\":{\"status\":\"applied\"}}\n"
+  },
+  "cut": {
+    "code": 0,
+    "stdout": "answer: text \"Neither\" (truncated)\n"
+  },
+  "expired": {
+    "code": 0,
+    "stdout": "expired\n"
+  },
+  "expired_json": {
+    "code": 0,
+    "stdout": "{\"msg_id\":\"<id>\",\"kind\":\"data\",\"type\":\"commands\",\"to\":[\"m_dev_1\"],\"state\":\"expired\",\"seq\":2,\"attempts\":1,\"next_attempt_at\":0,\"code\":null,\"confirm_number\":\"<number>\",\"command_id\":\"<id>\",\"version\":1,\"outcome\":{\"status\":\"rejected\",\"reason\":\"invalid\",\"detail\":\"expired\"}}\n"
+  }
+}

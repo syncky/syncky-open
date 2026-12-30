@@ -1,10 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import { maintainResponseWaits, responseWaitView } from "./response-waits.js";
+import { deferredReceipt, safeErrorCode } from './error-guidance.js';
 import { LocalStateError, loadConfig, PRODUCTION_RELAY_URL, relayOrigin, skillUpdatesEnabled } from './config.js';
 import { loadSecrets } from './secrets.js';
 import { readHomeState, detectLegacyFiles, cipherEntries } from './home-state.js';
 import { createInbox } from './inbox.js';
-import { createThinTransport } from './thin-transport.js';
+import { createThinTransport, parseRawInner } from './thin-transport.js';
 import { createThinInbound } from './thin-inbound.js';
 import { createThinPoller } from './thin-poller.js';
 import { createGenericSender, queueV1Access, validateSendInput } from './send.js';
@@ -22,7 +23,10 @@ import { maintainPairingAccess, pairingAccessView } from './pairing-access.js';
 import { scopeReleaseView } from './scope-release.js';
 import { deviceName } from './encoding.js';
 import { withConfirmNumbers } from './confirm-number.js';
+import { renameRequest, saveAgentName, savedAgentName } from './agent-name.js';
+import { withHomeLock } from './protected-files.js';
 import { homeSkill } from './embedded-skill.js';
+import { clearOversizedRetryDeadlines, oversizedRetryDeadline } from './transport-time.js';
 
 export const AGENT_VERSION = metadata.version;
 export const INBOX_MAX_BYTES = 1048576;
@@ -38,8 +42,22 @@ async function localSchemas(updater) {
   return Object.values((await retryHomeLock(() => updater.read())).document.schemas).map(text => JSON.parse(text));
 }
 
-export async function validateSend(home, { type, inner, innerText = JSON.stringify(inner) }, { env = process.env } = {}) {
-  return validateSendInput({ type, innerText }, await localSchemas(createSkillUpdater({ home, enabled: skillUpdatesEnabled(home, { env }) })));
+export async function validateSend(home, { type, inner, innerText = JSON.stringify(inner), to }, { env = process.env } = {}) {
+  if (renameRequest({ type, inner, innerText }) !== undefined) return { valid: true };
+  let phone;
+  const commands = type === 'commands' ? parseRawInner(innerText).inner.commands : undefined;
+  if (Array.isArray(commands) && commands.some(command => command?.op === 'action' && command.type === 'card')) {
+    try {
+      const state = await retryHomeLock(() => readHomeState(home));
+      const candidates = to === undefined ? Object.values(state.members) : [state.members[to]];
+      const targets = candidates.filter(target => target?.role === 'device' && target.state === 'confirmed' && target.unpair_reason == null);
+      if (targets.length === 1 && ![true, '1'].includes(state.transport.hub_revoked)
+          && ![true, '1'].includes(state.transport.hub_deleted)) phone = targets[0];
+    } catch (error) {
+      if (!['ENOENT', 'not_initialized', 'migration_required'].includes(error.code)) throw error;
+    }
+  }
+  return validateSendInput({ type, innerText, phone }, await localSchemas(createSkillUpdater({ home, enabled: skillUpdatesEnabled(home, { env }) })));
 }
 
 export async function readSkill(updater, { diff = false } = {}) {
@@ -78,20 +96,27 @@ export function localStatus(home, updater, at = Date.now(), { heartbeat = 'on', 
   const state = readHomeState(home), entries = cipherEntries(home, 'outbox'), transport = state.transport;
   maintainPairingAccess(state, at);
   maintainResponseWaits(state, at);
+  clearOversizedRetryDeadlines(transport, ['poll_retry_at', 'poll_retry_after_until', 'ack_retry_at', 'commands_retry_at'], at);
   const sendLanes = { ...transport.send_lanes };
+  clearOversizedRetryDeadlines(sendLanes, Object.keys(sendLanes), at);
   if (Number(transport.commands_retry_at) > 0) sendLanes.data = Math.max(sendLanes.data ?? 0, Number(transport.commands_retry_at));
+  for (const entry of entries) {
+    const nextAttempt = typeof entry.next_attempt_at === 'string' ? Date.parse(entry.next_attempt_at) : entry.next_attempt_at;
+    if (oversizedRetryDeadline(nextAttempt, at)) entry.next_attempt_at = 0;
+    clearOversizedRetryDeadlines(entry, ['retry_after_until'], at);
+  }
   const members = Object.values(state.members).map(m => ({ member_id: m.member_id, role: m.role, name: deviceName(m.name ?? m.device_name),
     state: m.state, fingerprint: m.fingerprint ?? null, confirmation_method: m.confirmation_method ?? null,
     code_check: Boolean(m.pair_proof) || m.proof_invalidated === true || (m.state === 'joined' && Boolean(state.pairings[m.pairing_id]?.pick_answer)),
     pairing_id: m.pairing_id ?? null, scope: m.scope ?? null, unpair_reason: m.unpair_reason ?? null,
-    ...(m.state === 'confirmed' && !m.unpair_reason && m.actions !== undefined && { actions: m.actions, ...(m.action_targets && { action_targets: m.action_targets }), ...(m.read_targets && { read_targets: m.read_targets }), ...(m.cards && { cards: m.cards }) }),
+    ...(m.state === 'confirmed' && !m.unpair_reason && m.actions !== undefined && { actions: m.actions, ...(m.action_targets && { action_targets: m.action_targets }), ...(m.read_targets && { read_targets: m.read_targets }), ...(m.target_ids && { target_ids: m.target_ids }), ...(m.cards && { cards: m.cards }), ...(m.card_live && { card_live: m.card_live }), ...(m.card_pages && { card_pages: m.card_pages }), ...(m.card_documents && { card_documents: m.card_documents }), ...(m.card_vars && { card_vars: m.card_vars }), ...(m.card_call && { card_call: m.card_call }), ...(m.card_limits && { card_limits: m.card_limits }), ...(m.home_stacks && { home_stacks: m.home_stacks }) }),
     ...(m.pick_failed && { pick_failed: true }),
     ...(m.scope_release && { scope_release: scopeReleaseView(m, entries) }),
     ...(Object.hasOwn(state.pairings, m.pairing_id) && state.pairings[m.pairing_id]?.requested_scope && { pairing_access: pairingAccessView(state.pairings[m.pairing_id]) }) }));
   const responseWaits = transport.response_waits === undefined ? {} : { response_waits: Object.entries(transport.response_waits)
     .map(([key, w]) => responseWaitView(w, at, transport.if_free_waits?.[key], state.identity)) };
   const notice = activeServiceNotice(home);
-  return { ...state.identity, members, transport: { ...Object.fromEntries(['cursor','acked_seq','pending_ack','last_poll_at','last_ack_at','next_poll_at','poll_interval_s','poll_retry_at','ack_retry_at','heartbeat_day','hub_revoked','hub_deleted','hub_state','hub_state_error','fast_poll','poll_retry_after_until'].filter(k => transport[k] !== undefined).map(k => [k, transport[k]])), ...responseWaits, send_lanes: sendLanes },
+  return { ...state.identity, members, transport: { ...Object.fromEntries(['cursor','acked_seq','pending_ack','last_poll_at','last_ack_at','next_poll_at','poll_interval_s','poll_retry_at','ack_retry_at','heartbeat_day','hub_revoked','hub_deleted','hub_state','hub_state_error','fast_poll','poll_retry_after_until'].filter(k => transport[k] !== undefined && (k !== 'next_poll_at' || transport[k] > at)).map(k => [k, transport[k]])), ...responseWaits, send_lanes: sendLanes },
     operator_notice: transport.hub_revoked ? 'Relay identity refused; tell the owner and retain local history.' :
       transport.hub_state?.state === 'unpaid' ? 'Choose a relay plan on the phone before sending data.' :
       transport.hub_state?.state === 'suspended' ? 'Relay data is paused; review the plan and retention deadline on the phone.' : null,
@@ -174,18 +199,34 @@ export function createRuntime({ home, flags = {}, env = process.env, fetch, WebS
       const reply = await relay.heartbeat({ version: AGENT_VERSION, platform: ['darwin','linux','win32'].includes(process.platform) ? process.platform : 'other' }, { signal, attempts: 1 });
       await retryHomeLock(() => updater.observeHeartbeat(reply));
     }, outbox: { flush: options => Promise.all([outbox.flush(options), updater.tick(options), selfUpdateEnabled ? selfUpdate.tick() : undefined]) } });
+  async function rename(name) {
+    const changed = name !== undefined && await retryHomeLock(() => withHomeLock(home, () => saveAgentName(home, name, { now: now().getTime(), environmentName: config.name })));
+    if (name !== undefined) { await inbound.queueAgentName({}); await outbox.flush().catch(error => logger?.warn('send_deferred', { code: safeErrorCode(error) })); }
+    return retryHomeLock(() => {
+      const { name: saved, rev } = savedAgentName(home);
+      const phones = Object.values(readHomeState(home).members).filter(m => m.role === 'device' && m.state === 'confirmed' && m.unpair_reason == null);
+      return { name: rev === undefined ? config.name : saved, changed, phones: phones.map(m => ({ member_id: m.member_id, shows_name: rev === undefined || m.agent_name_shown === rev })) };
+    });
+  }
   const status = () => localStatus(home, updater, now().getTime(), { heartbeat: config.heartbeat, relayUrl: config.relay_url });
   return { home, self, relay, config, updater, transport, inbound, outbox, poller, pairingSocket, status, selfUpdate,
     inbox: args => readInbox(home, args, state.identity),
     pruneClipboard: msgId => createInbox(home).pruneClipboard(msgId),
     skill: args => readSkill(updater, args),
-    async send({ type, inner, innerText = JSON.stringify(inner), to, validate = false, dependsOn }) {
+    rename,
+    async send({ type, inner, innerText = JSON.stringify(inner), to, validate = false, dependsOn, onQueued, questionCard }) {
+      const newName = renameRequest({ type, inner, innerText });
+      if (newName !== undefined) return { type, ...await rename(newName) };
       const schemas = await localSchemas(updater);
       const homeLinkConfig = { own_hosts: [new URL(config.relay_url).hostname] };
-      const receipt = await createGenericSender({ home, transport, self, now, schemas, homeLinkConfig })({ type, innerText, to, validate, dependsOn });
+      let fault;
+      const onDeferred = error => { fault ??= error; logger?.warn('send_deferred', { code: safeErrorCode(error) }); };
+      const receipt = await createGenericSender({ home, transport, self, now, schemas, homeLinkConfig, onDeferred })({ type, innerText, to, validate, dependsOn, onQueued, questionCard });
       if (receipt.msg_id === undefined) return receipt;
-      await outbox.flush();
-      const delivered = (await retryHomeLock(() => outbox.receipts())).find(e => e.msg_id === receipt.msg_id) ?? receipt;
+      let delivered = receipt;
+      try { await outbox.flush(); } catch (error) { onDeferred(error); }
+      try { delivered = (await retryHomeLock(() => outbox.receipts())).find(e => e.msg_id === receipt.msg_id) ?? receipt; } catch (error) { onDeferred(error); }
+      if (fault) delivered = deferredReceipt(delivered, fault);
       return { ...delivered, ...(receipt.confirm_number !== undefined && { confirm_number: receipt.confirm_number }),
         ...(receipt.confirm_numbers !== undefined && { confirm_numbers: receipt.confirm_numbers }),
         ...(receipt.warning && { warning: receipt.warning }), ...(receipt.warnings && { warnings: receipt.warnings }),

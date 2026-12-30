@@ -238,6 +238,16 @@
       "json": "{\"uploaded\":{\"samples\":0,\"deleted\":0,\"envelopes\":0},\"echo_filtered\":0,\"scope_filtered\":0,\"deleted_by_user\":0,\"received\":{\"messages\":1,\"commands\":0},\"to_apply\":[],\"auto_rejected\":[],\"errors\":[],\"journal_id\":\"01a129f9-d000-7d2c-ad59-c4b3cd3f67ab\",\"resync_from\":\"2026-10-04T08:00:00Z\"}"
     },
     {
+      "name": "sync_outcome_scope_release",
+      "kind": "sync_outcome",
+      "json": "{\"uploaded\":{\"samples\":6,\"deleted\":0,\"envelopes\":1},\"echo_filtered\":0,\"scope_filtered\":2,\"deleted_by_user\":0,\"received\":{\"messages\":0,\"commands\":0},\"to_apply\":[],\"auto_rejected\":[],\"errors\":[],\"journal_id\":\"01a129f9-d000-774b-81d9-ce73bd3a3a1b\",\"scope_dropped_types\":[\"body_mass\",\"workout\"],\"scope_read\":[\"steps\"]}"
+    },
+    {
+      "name": "sync_outcome_scope_release_after_upload",
+      "kind": "sync_outcome",
+      "json": "{\"uploaded\":{\"samples\":6,\"deleted\":0,\"envelopes\":1},\"echo_filtered\":0,\"scope_filtered\":0,\"deleted_by_user\":0,\"received\":{\"messages\":0,\"commands\":0},\"to_apply\":[],\"auto_rejected\":[],\"errors\":[],\"journal_id\":\"01a129f9-d000-774b-81d9-ce73bd3a3a1b\",\"scope_read\":[]}"
+    },
+    {
       "name": "results_applied_and_rejected",
       "kind": "results",
       "json": "{\"results\":[{\"from\":\"m_agent_1\",\"command_id\":\"c_5\",\"version\":1,\"status\":\"applied\"},{\"from\":\"m_agent_1\",\"command_id\":\"c_7\",\"version\":2,\"status\":\"rejected\",\"reason\":\"healthkit_denied\"},{\"from\":\"m_agent_1\",\"command_id\":\"c_8\",\"version\":1,\"status\":\"rejected\",\"reason\":\"invalid\"}]}"

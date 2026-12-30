@@ -198,6 +198,153 @@ test('pathological sender capacity leaves the page unACKed while admitting anoth
   assert.equal(seenCount(home), INBOX_SEEN_MAX_IDS + 1);
 });
 
+test('a full future-minted replay table releases the page without losing replay protection or blocking a corrected phone clock', async t => {
+  const { home, transport } = setup(t); let at = now().getTime(), acked = 0, emitted = 0;
+  const firstMint = at + 24 * horizon, lastMint = firstMint + INBOX_SEEN_MAX_RECENT_IDS - 1;
+  const firstFreed = lastMint - INBOX_SEEN_MAX_IDS;
+  const inbound = () => createThinInbound({ home, transport, self, now: () => new Date(at), onRecord: () => emitted++ });
+  const old = await delivery(transport, 1, sync('all'), { msgId: mintedId(lastMint) });
+  const retained = await delivery(transport, 2, sync('none'), { msgId: mintedId(lastMint - 1) });
+  assert.equal((await inbound().receive(old)).status, 'stored');
+  assert.equal((await inbound().receive(retained)).status, 'stored');
+  assert.equal(readHomeState(home).transport.inbox_seen_ahead, undefined);
+  seedSeen(home, firstMint, INBOX_SEEN_MAX_RECENT_IDS);
+  at += INBOX_SEEN_PROTECTED_MS + 1;
+  assert.equal((await inbound().receive(retained)).status, 'duplicate');
+  const next = await delivery(transport, 3, sync('none'), { msgId: mintedId(lastMint + 1) });
+  const relay = { getMessages: async () => ({ messages: [next], next_after: 3 }), ack: async seq => { acked = seq; } };
+  await createThinPoller({ home, transport, self, relay, now: () => new Date(at), onRecord: () => emitted++ }).once();
+  assert.equal(acked, 3);
+  assert.equal(readHomeState(home).transport.acked_seq, 3);
+  assert.deepEqual(readHomeState(home).transport.inbox_seen_ahead, { [binding]: [firstFreed, lastMint] });
+  assert.equal(seenFloor(home), undefined);
+  assert.equal(seenCount(home), INBOX_SEEN_MAX_RECENT_IDS - INBOX_SEEN_MAX_IDS + 1);
+  assert.equal((await inbound().receive({ ...old, seq: 4 })).code, 'expired');
+  assert.equal((await inbound().receive({ ...retained, seq: 5 })).status, 'duplicate');
+  const corrected = await delivery(transport, 6, sync('none'), { msgId: mintedId(at) });
+  assert.equal((await inbound().receive(corrected)).status, 'stored');
+  assert.equal((await inbound().receive(await delivery(transport, 7, sync('all'), { msgId: mintedId(lastMint - 1, 1) }))).code, 'expired');
+  at = firstFreed;
+  assert.equal((await inbound().receive({ ...old, seq: 8 })).code, 'expired');
+  assert.equal((await inbound().receive({ ...retained, seq: 9 })).status, 'duplicate');
+  at = lastMint + horizon;
+  assert.equal((await inbound().receive({ ...old, seq: 10 })).code, 'expired');
+  assert.equal(readHomeState(home).transport.inbox_seen_ahead, undefined);
+  assert.equal(readHomeState(home).members.m_dev_1.scope.seq, 6);
+  assert.equal(createInbox(home).read().length, 4); assert.equal(emitted, 4);
+});
+
+test('recent future-minted IDs keep the page unacknowledged, then eviction and an interrupted append recover together', async t => {
+  const { home, transport } = setup(t); const start = now().getTime(); let at = start, emitted = 0, acked = 0;
+  const firstMint = start + 24 * horizon, lastMint = firstMint + INBOX_SEEN_MAX_RECENT_IDS - 1;
+  seedSeen(home, firstMint, INBOX_SEEN_MAX_RECENT_IDS);
+  updateHomeState(home, s => {
+    const ids = s.transport.inbox_seen[binding];
+    for (const id of Object.keys(ids)) ids[id] = start;
+  });
+  const message = await delivery(transport, 1, sync('all'), { msgId: mintedId(lastMint + 1) });
+  const relay = { getMessages: async () => ({ messages: [message], next_after: 1 }), ack: async seq => { acked = seq; } };
+  const poller = () => createThinPoller({ home, transport, self, now: () => new Date(at), relay, onRecord: () => emitted++ });
+  at += INBOX_SEEN_PROTECTED_MS;
+  await assert.rejects(poller().once(), { code: 'inbox_seen_limit' });
+  assert.equal(acked, 0); assert.equal(emitted, 0); assert.equal(inboxLines(home).length, 0);
+  assert.equal(readHomeState(home).transport.inbox_seen_ahead, undefined);
+  at++;
+  const inbound = fs => createThinInbound({ home, transport, self, now: () => new Date(at), fs, onRecord: () => emitted++ });
+  await assert.rejects(inbound(diskFailure('renameSync', 1, /\.state\.json\./)).receive(message), { code: 'ENOSPC' });
+  assert.equal(readHomeState(home).transport.inbox_seen_ahead, undefined);
+  assert.equal(seenCount(home), INBOX_SEEN_MAX_RECENT_IDS); assert.equal(inboxLines(home).length, 1);
+  assert.equal(createInbox(home).read().length, 0); assert.equal(emitted, 0);
+  await inbound().reconcile();
+  assert.deepEqual(readHomeState(home).transport.inbox_seen_ahead, { [binding]: [lastMint - INBOX_SEEN_MAX_IDS + 1, lastMint] });
+  assert.equal(seenCount(home), INBOX_SEEN_MAX_RECENT_IDS - INBOX_SEEN_MAX_IDS + 1); assert.equal(emitted, 1);
+  const deferred = await poller().once();
+  at = deferred.next_poll_at;
+  await poller().once();
+  assert.equal(acked, 1); assert.equal(readHomeState(home).members.m_dev_1.scope.seq, 1);
+  assert.equal((await inbound().receive(await delivery(transport, 2, sync('none'), { msgId: mintedId(lastMint) }))).code, 'expired');
+  assert.equal((await inbound().receive({ ...message, seq: 3 })).status, 'duplicate');
+  assert.equal((await inbound().receive(await delivery(transport, 4, sync('none'), { msgId: mintedId(firstMint) }))).status, 'duplicate');
+  assert.equal(createInbox(home).read().length, 1); assert.equal(emitted, 1);
+});
+
+test('a phone clock corrected from sixty days ahead can sync before the evicted mint range without replaying records', async t => {
+  const { home, transport } = setup(t), start = now().getTime(), day = 24 * 60 * 60 * 1000;
+  let at = start, emitted = 0;
+  const firstMint = start + 2 * day, lastMint = start + 60 * day;
+  const mintAt = index => firstMint + Math.floor(index * (lastMint - firstMint) / (INBOX_SEEN_MAX_RECENT_IDS - 1));
+  const inbound = () => createThinInbound({ home, transport, self, now: () => new Date(at), onRecord: () => emitted++ });
+  const near = await delivery(transport, 1, sync('all'), { msgId: mintedId(firstMint) });
+  const far = await delivery(transport, 2, sync('all'), { msgId: mintedId(lastMint) });
+  for (const message of [near, far]) assert.equal((await inbound().receive(message)).status, 'stored');
+  updateHomeState(home, s => {
+    const ids = s.transport.inbox_seen[binding];
+    for (let i = 0; i < INBOX_SEEN_MAX_RECENT_IDS; i++) ids[mintedId(mintAt(i))] = start;
+  });
+  at += INBOX_SEEN_PROTECTED_MS + 1;
+  const corrected = await delivery(transport, 3, sync('none'), { msgId: mintedId(at) });
+  assert.equal((await inbound().receive(corrected)).status, 'stored');
+  const firstFreed = mintAt(INBOX_SEEN_MAX_RECENT_IDS - INBOX_SEEN_MAX_IDS);
+  assert.deepEqual(readHomeState(home).transport.inbox_seen_ahead, { [binding]: [firstFreed, lastMint] });
+  assert.equal(seenCount(home), INBOX_SEEN_MAX_RECENT_IDS - INBOX_SEEN_MAX_IDS + 1);
+  assert.equal((await inbound().receive({ ...near, seq: 4 })).status, 'duplicate');
+  assert.equal((await inbound().receive({ ...far, seq: 5 })).code, 'expired');
+  assert.equal((await inbound().receive({ ...corrected, seq: 6 })).status, 'duplicate');
+  let seq = 7;
+  for (const days of [7, 20, 40]) {
+    at = start + days * day;
+    const message = await delivery(transport, seq++, sync('none'), { msgId: mintedId(at, 1) });
+    assert.equal((await inbound().receive(message)).status, 'stored');
+    assert.equal((await inbound().receive({ ...message, seq: seq++ })).status, 'duplicate');
+  }
+  assert.equal((await inbound().receive({ ...near, seq: seq++ })).code, 'expired');
+  assert.equal((await inbound().receive({ ...far, seq: seq++ })).code, 'expired');
+  assert.equal(readHomeState(home).members.m_dev_1.scope.seq, 11);
+  assert.equal(createInbox(home).read().length, 6); assert.equal(emitted, 6);
+});
+
+test('a new message minted inside the range formed by its own admission is stored and deduplicated', async t => {
+  const { home, transport } = setup(t), start = now().getTime(); let at = start, emitted = 0;
+  const firstMint = at + 24 * horizon, lastMint = firstMint + INBOX_SEEN_MAX_RECENT_IDS - 1;
+  seedSeen(home, firstMint, INBOX_SEEN_MAX_RECENT_IDS);
+  at += INBOX_SEEN_PROTECTED_MS + 1;
+  updateHomeState(home, s => {
+    const ids = s.transport.inbox_seen[binding];
+    for (const id of Object.keys(ids)) ids[id] = at;
+    for (const mint of [lastMint - 3, lastMint - 2, lastMint - 1]) ids[mintedId(mint)] = start;
+  });
+  const inbound = () => createThinInbound({ home, transport, self, now: () => new Date(at), onRecord: () => emitted++ });
+  const message = await delivery(transport, 1, sync('all'), { msgId: mintedId(lastMint - 2, 1) });
+  assert.equal((await inbound().receive(message)).status, 'stored');
+  const saved = readHomeState(home).transport;
+  assert.deepEqual(saved.inbox_seen_ahead, { [binding]: [lastMint - 3, lastMint - 1] });
+  assert.equal(seenCount(home), INBOX_SEEN_MAX_RECENT_IDS - 2);
+  assert.equal(saved.inbox_seen[binding][message.msg_id], at);
+  assert.equal((await inbound().receive({ ...message, seq: 2 })).status, 'duplicate');
+  assert.equal(readHomeState(home).members.m_dev_1.scope.seq, 1);
+  assert.equal(createInbox(home).read().length, 1); assert.equal(emitted, 1);
+});
+
+test('repeated future-mint evictions preserve earlier replay protection until the ordinary floor covers it', async t => {
+  const { home, transport } = setup(t); let at = now().getTime();
+  const firstMint = at + 24 * horizon, lastMint = firstMint + INBOX_SEEN_MAX_RECENT_IDS - 1;
+  const earlierMint = firstMint - INBOX_SEEN_PROTECTED_MS;
+  updateHomeState(home, s => { s.transport.inbox_seen_ahead = { [binding]: [earlierMint, earlierMint] }; });
+  seedSeen(home, firstMint, INBOX_SEEN_MAX_RECENT_IDS);
+  at += INBOX_SEEN_PROTECTED_MS + 1;
+  const inbound = () => createThinInbound({ home, transport, self, now: () => new Date(at) });
+  assert.equal((await inbound().receive(await delivery(transport, 1, sync('none'), { msgId: mintedId(at) }))).status, 'stored');
+  assert.deepEqual(readHomeState(home).transport.inbox_seen_ahead, { [binding]: [earlierMint, lastMint] });
+  assert.equal((await inbound().receive(await delivery(transport, 2, sync('all'), { msgId: mintedId(earlierMint) }))).code, 'expired');
+  at = lastMint + INBOX_SEEN_PROTECTED_MS + INBOX_SEEN_MAX_IDS + 1;
+  seedSeen(home, lastMint + 1);
+  assert.equal((await inbound().receive(await delivery(transport, 3, sync('none'), { msgId: mintedId(at) }))).status, 'stored');
+  assert.equal(seenFloor(home), lastMint + 1);
+  assert.equal(readHomeState(home).transport.inbox_seen_ahead, undefined);
+  assert.equal((await inbound().receive(await delivery(transport, 4, sync('all'), { msgId: mintedId(firstMint) }))).code, 'expired');
+  assert.equal(readHomeState(home).members.m_dev_1.scope.seq, 3);
+});
+
 test('resequenced replay cannot append, emit, roll scope back, settle a release or complete a newer wait', async t => {
   const { home, transport } = setup(t), emitted = [];
   let at = now().getTime();
@@ -483,13 +630,17 @@ test('state directory durability failure after commit suppresses effects and sti
   assert.equal(readHomeState(home).members.m_dev_1.scope.seq, 2); assert.equal(createInbox(home).read().length, 1);
 });
 
-test('same-seq conflicts remain failures even when the incoming ID was already seen', async t => {
+test('a reused relay sequence preserves both messages and a repeated ID has one effect', async t => {
   const { home, transport } = setup(t), inbound = createThinInbound({ home, transport, self, now });
   const first = await delivery(transport, 1), second = await delivery(transport, 2);
   await inbound.receive(first); await inbound.receive(second);
-  await assert.rejects(inbound.receive({ ...first, seq: 2 }), { code: 'invalid_state' });
-  await assert.rejects(inbound.receive(await delivery(transport, 1, { type: 'different' })), { code: 'invalid_state' });
-  assert.equal(createInbox(home).read().length, 2);
+  assert.equal((await inbound.receive({ ...first, seq: 2 })).status, 'duplicate');
+  const third = await delivery(transport, 3, { type: 'different' });
+  assert.equal((await inbound.receive({ ...third, seq: 1 })).status, 'stored');
+  const records = createInbox(home).read();
+  assert.deepEqual(records.map(r => r.msg_id), [first.msg_id, second.msg_id, third.msg_id]);
+  assert.deepEqual(records.map(r => r.seq), [1, 2, 1]);
+  assert.ok(records[2].cursor > records[1].cursor);
 });
 
 test('0.1.4 rows remain readable and seed the committed cursor without reapplying scope', async t => {
@@ -507,6 +658,8 @@ test('replay metadata and authenticated record identity corruption fail closed',
   for (const mutation of [s => { s.transport.inbox_seen = []; }, s => { s.transport.inbox_seen = { invalid: {} }; }, s => { s.transport.inbox_committed_cursor = -2; }, s => { s.transport.inbox_seen_at = -1; },
     ...[-1, 1.5, '1', null, Number.MAX_SAFE_INTEGER + 1].map(floor => s => { s.transport.inbox_seen_floor = { [binding]: floor }; }),
     s => { s.transport.inbox_seen_floor = 1; }, s => { s.transport.inbox_seen_floor = { invalid: 1 }; },
+    ...[null, [], { invalid: [0, 1] }, ...[null, 1, [], [1], [1, 2, 3], [-1, 1], [2, 1], [0, 1.5], ['0', 1], [0, Number.MAX_SAFE_INTEGER + 1]].map(range => ({ [binding]: range }))]
+      .map(ahead => s => { s.transport.inbox_seen_ahead = ahead; }),
     s => { Object.values(s.transport.inbox_seen)[0][messageId(1)] = -1; }]) {
     const state = readHomeState(home); mutation(state); assert.throws(() => validateHomeState(state), { code: 'corrupt_state' });
   }

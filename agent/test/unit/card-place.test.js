@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
+import { runHomeAction } from '../../src/home-action-results.js';
 import { cardPlaceOutput, runCardPlace } from '../../src/card-place.js';
-import { cipherEntries, createCipherFiles, updateHomeState } from '../../src/home-state.js';
+import { cardDiagnosticLines } from '../../src/home-cards.js';
+import { STATE_FILE, cipherEntries, createCipherFiles, readHomeState, updateHomeState } from '../../src/home-state.js';
+import { uuidv7 } from '../../src/ids.js';
 import { createInbox } from '../../src/inbox.js';
 import { createOutbox } from '../../src/outbox.js';
 import { loadVectors } from '../../src/protocol-files.js';
@@ -18,9 +23,16 @@ const snapshot = { revision: 'A'.repeat(22), tiles: [{ widget, size: 'compact' }
 const success = { decided: 'auto', results: [{}] };
 const refusal = reason => ({ failed: { index: 1, reason } });
 const input = object => Readable.from([JSON.stringify(object) + '\n']);
+const updatedCard = { ...card, revision: card.revision + 1 };
+const mcpSet = (card, args = {}) => ({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+  params: { name: 'syncky_card_set', arguments: { card, ...args } } });
+
+function reportActions(home, ...actions) {
+  updateHomeState(home, state => Object.assign(state.members[keys.dev1.member_id], { actions, actions_seq: 1 }));
+}
 
 function phone(t, replies = [], post, acknowledge = true) {
-  const { home, transport } = setup(t);
+  const { home, transport, pairing } = setup(t);
   const { member_id, pk } = keys.dev1;
   let at = now().getTime(), seq = 0, polls = 0;
   const clock = { now: () => new Date(at), sleep: async ms => { at += ms; } };
@@ -32,8 +44,8 @@ function phone(t, replies = [], post, acknowledge = true) {
     return { seq: posts.length };
   } };
   const outbox = createOutbox({ home, relay, now: clock.now });
-  function append(command_id, fields, public_key = pk) {
-    createInbox(home).append({ seq: ++seq, from: member_id, public_key, kind: 'data', type: 'home_result',
+  function append(command_id, fields, public_key = pk, relaySeq = ++seq) {
+    createInbox(home).append({ seq: relaySeq, from: member_id, public_key, kind: 'data', type: 'home_result',
       received_at: clock.now().toISOString(), inner: { v: 1, type: 'home_result', command_id, version: 1, ...fields } });
   }
   const runtime = {
@@ -62,19 +74,191 @@ function phone(t, replies = [], post, acknowledge = true) {
         : { status: 'applied' });
     } },
   };
-  return { commands, posts, append, clock, relay, home,
+  return { commands, posts, append, clock, relay, home, pairing, runtime,
+    set: (flags = {}, value = card) => runCardPlace(runtime, { body: { card: value } }, flags, clock),
     run: flags => runCardPlace(runtime, { body: { card } }, { place: 'after:card:other', wait: '10', ...flags }, clock) };
 }
 
+test('card updates on a home written by 1.0.0 never ask the phone to place the card', async t => {
+  const { run, home, posts } = commandReceiveHome(t);
+  updateHomeState(home, state => Object.assign(state.members[keys.dev1.member_id], { actions: ['card', 'home'], actions_seq: 1, agent_info_version: '1.0.0' }));
+  const cli = await run(['card', 'set', '--json', '-'], { stdin: input(card) });
+  assert.equal(cli.code, 0);
+  assert.equal(cli.stdout.trim().split('\n').length, 1);
+  const mcp = await run(['mcp', '--home-actions'], { stdin: input(mcpSet(updatedCard)) });
+  assert.equal(JSON.parse(mcp.stdout).result.structuredContent.placement, undefined);
+  assert.deepEqual(posts.map(row => row.feature), ['card', 'card']);
+});
+
+test('several new cards leave no Home request that could replace another one', async t => {
+  const { set, home, commands } = phone(t);
+  reportActions(home, 'card', 'home');
+  for (const id of ['one', 'two', 'three', 'four', 'five']) await set({}, { ...card, id });
+  assert.deepEqual(commands.map(row => row.type), Array(5).fill('card'));
+});
+
+test('waiting for a card without a position ends with the card answer alone', async t => {
+  const { set, home, clock, runtime, commands } = phone(t);
+  reportActions(home, 'card');
+  runtime.poller.once = async () => updateHomeState(home, state => completeResponseWaits(state, keys.dev1.member_id, keys.dev1.pk,
+    { v: 1, type: 'sync', acks: [{ command_id: commands[0].command_id, version: 1, status: 'applied' }] }, clock.now().getTime()));
+  const result = await set({ 'no-place': true, wait: '10' });
+  assert.equal(result.state, 'ok');
+  assert.equal(result.placement, undefined);
+  assert.deepEqual(commands.map(row => row.type), ['card']);
+});
+
+const rows = count => ({ t: 'list', items: Array.from({ length: count }, (_, i) => ({ text: `Row ${i + 1}` })) });
+const total = { t: 'value', value: '640', label: 'left today' };
+const hiddenOn = (...sizes) => sizes.map(surface => ({ path: surface, reason: 'hidden', surface }));
+
+for (const { name, tiles, warnings, large = true, diagnostics = {}, advised = [] } of [
+  { name: 'a list cut on medium that large holds', tiles: { expanded: [rows(5)], large: [total, rows(5)] }, warnings: hiddenOn('expanded'), advised: ['expanded'] },
+  { name: 'small and medium both cut', tiles: { compact: [rows(5)], expanded: [rows(5)], large: [rows(5)] }, warnings: hiddenOn('compact', 'expanded'), advised: ['compact', 'expanded'] },
+  { name: 'more rows of the same list in large', tiles: { expanded: [rows(5)], large: [total, rows(7)] }, warnings: hiddenOn('expanded'), advised: ['expanded'] },
+  { name: 'another title on the list in large', tiles: { expanded: [rows(5)], large: [{ ...rows(5), title: 'Rows' }] }, warnings: hiddenOn('expanded') },
+  { name: 'the rows of large in another order', tiles: { expanded: [rows(5)], large: [{ ...rows(5), items: rows(5).items.reverse() }] }, warnings: hiddenOn('expanded') },
+  { name: 'rows missing from the list in large', tiles: { expanded: [rows(5)], large: [total, rows(4)] }, warnings: hiddenOn('expanded') },
+  { name: 'a large list too high for its tile', tiles: { expanded: [rows(5)], large: [total, total, total, rows(5)] }, warnings: hiddenOn('expanded') },
+  { name: 'a block of unknown height in large', tiles: { expanded: [rows(5)], large: [{ t: 'gauge', style: 'ring', rings: [{ value: 1, max: 2 }], center: { value: '50' }, alt: 'Half' }, rows(5)] }, warnings: hiddenOn('expanded') },
+  { name: 'a block of large dropped by the phone', tiles: { expanded: [rows(5)], large: [rows(5)] }, warnings: hiddenOn('expanded'), diagnostics: { clipped: [{ path: 'large[0]', reason: 'limit' }] } },
+  { name: 'a card the phone shows in part', tiles: { expanded: [rows(5)], large: [rows(5)] }, warnings: hiddenOn('expanded'), diagnostics: { partial: true } },
+  { name: 'a card with a question', tiles: { expanded: [rows(5)], large: [rows(5)], answers: { question: 'q1', version: 1 } }, warnings: hiddenOn('expanded') },
+  { name: 'large cut too', tiles: { expanded: [rows(9)], large: [rows(9)] }, warnings: hiddenOn('expanded', 'large') },
+  { name: 'no large list sent', tiles: { expanded: [rows(5)] }, warnings: hiddenOn('expanded') },
+  { name: 'a large list without the cut block', tiles: { expanded: [rows(5)], large: [total] }, warnings: hiddenOn('expanded') },
+  { name: 'a phone without the large tile', tiles: { expanded: [rows(5)], large: [rows(5)] }, warnings: hiddenOn('expanded'), large: false },
+  { name: 'a shortened warning list', tiles: { expanded: [rows(5)], large: [rows(5)] }, warnings: [...hiddenOn('expanded'), { path: 'card', reason: 'count' }] },
+  { name: 'nothing cut', tiles: { expanded: [rows(3)], large: [rows(3)] }, warnings: [] },
+]) for (const placed of [false, true]) test(`the answer to card set advises large only when that is known: ${name}, placed=${placed}`, async t => {
+  const { set, home, clock, runtime, commands } = phone(t);
+  reportActions(home, 'card', 'home');
+  updateHomeState(home, state => Object.assign(state.members[keys.dev1.member_id], {
+    cards: { schema: 1, blocks: ['value', 'list'], chart_styles: ['line'], links: false, answers: false, ...(large && { large: true }) } }));
+  runtime.poller.once = async () => updateHomeState(home, state => completeResponseWaits(state, keys.dev1.member_id, keys.dev1.pk,
+    { v: 1, type: 'sync', acks: [{ command_id: commands[0].command_id, version: 1, status: 'applied', ...(warnings.length && { card: { warnings, ...diagnostics } }) }] }, clock.now().getTime()));
+  const { compact, expanded, large: _, ...base } = card;
+  const result = await set({ wait: '10', ...(placed && { place: 'last' }) }, { ...base, ...tiles, detail: [rows(9)] });
+  assert.equal(result.outcome?.status, 'applied');
+  const advice = (result.warnings ?? []).slice(cardDiagnosticLines({ warnings, clipped: diagnostics.clipped }).length);
+  assert.equal(advice.length, advised.length);
+  advised.forEach((size, i) => assert.ok(advice[i].includes(size)));
+});
+
+test('a Home request left in the outbox by an earlier version still leaves once beside a card update', async t => {
+  const { set, home, clock, runtime, relay, posts } = phone(t, [], attempt => {
+    if (attempt === 1) throw { status: 503 };
+  });
+  reportActions(home, 'card', 'home');
+  const queued = await runtime.send({ type: 'commands', inner: { v: 1, type: 'commands', commands: [
+    { command_id: uuidv7({ now: () => clock.now().getTime() }), version: 1, op: 'action', type: 'home', changes: [{ op: 'add', widget, last: true }] },
+  ] } });
+  assert.equal(queued.state, 'pending');
+  assert.equal((await set({}, updatedCard)).state, 'sent');
+  await clock.sleep(queued.next_attempt_at - clock.now().getTime());
+  const receiver = createOutbox({ home, relay, now: clock.now });
+  await receiver.flush();
+  await receiver.flush();
+  assert.deepEqual(posts, ['home', 'card', 'home']);
+});
+
+test('placement and opt-out are mutually exclusive in CLI and MCP', async t => {
+  const { run, posts } = commandReceiveHome(t);
+  const cli = await run(['card', 'set', '--json', '-', '--place', 'last', '--no-place'], { stdin: input(card) });
+  assert.notEqual(cli.code, 0);
+  const mcp = await run(['mcp', '--home-actions'], { stdin: input(mcpSet(card, { place: 'last', no_place: true })) });
+  assert.equal(JSON.parse(mcp.stdout).error.code, -32602);
+  assert.deepEqual(posts, []);
+});
+
+for (const history of [{ binding: 'x', cards: { [widget]: null } }, 'unreadable']) test(`a home with ${typeof history} card placement history loads and loses it on the next write`, t => {
+  const { home } = phone(t);
+  const path = join(home, STATE_FILE), saved = () => JSON.parse(readFileSync(path, 'utf8'));
+  const state = saved();
+  state.members[keys.dev1.member_id].card_placements = history;
+  writeFileSync(path, JSON.stringify(state));
+  assert.equal(readHomeState(home).members[keys.dev1.member_id].card_placements, undefined);
+  reportActions(home, 'card', 'home');
+  assert.equal(Object.hasOwn(saved().members[keys.dev1.member_id], 'card_placements'), false);
+});
+
 test('Home leaves before the first poll and uses only the newest snapshot for the current phone key', async t => {
   const { run, append, commands } = phone(t, [success]);
-  append('old', { ...success, home: { ...snapshot, tiles: [] } });
+  append('old', { ...success, home: { ...snapshot, tiles: [] } }, keys.dev1.pk, Number.MAX_SAFE_INTEGER - 10);
   append('current', { ...success, home: snapshot });
   append('other', { ...success, home: { ...snapshot, tiles: [] } }, keys.dev2.pk);
   const result = await run({ size: 'expanded' });
   assert.equal(result.placement.state, 'applied');
   assert.equal(commands[1].if_revision, undefined);
   assert.deepEqual(commands[1].changes, [{ op: 'move', widget, after: 'card:other' }, { op: 'resize', widget, size: 'expanded' }]);
+});
+
+async function removedCard(t, replies, outcome = { status: 'applied' }) {
+  const p = phone(t, replies);
+  p.append('placed', { ...success, home: snapshot });
+  await runHomeAction(p.runtime, 'card', { body: { remove: { id: card.id, revision: card.revision } } }, {}, p.clock);
+  if (outcome) updateHomeState(p.home, state => completeResponseWaits(state, keys.dev1.member_id, keys.dev1.pk,
+    { v: 1, type: 'sync', acks: [{ command_id: p.commands[0].command_id, version: 1, ...outcome }] }, p.clock.now().getTime()));
+  p.commands.length = p.posts.length = 0;
+  return p;
+}
+const moved = { op: 'move', widget, first: true }, resized = { op: 'resize', widget, size: 'expanded' };
+const added = { op: 'add', widget, first: true, size: 'expanded' };
+
+for (const answered of [true, false]) test(`a card removed and placed again at once is added without waiting, removal answered=${answered}`, async t => {
+  const { set, commands } = await removedCard(t, [], answered ? undefined : null);
+  await set({ place: 'first', size: 'expanded' }, updatedCard);
+  assert.deepEqual(commands[1].changes, [added]);
+  await set({ place: 'first', size: 'expanded' }, { ...updatedCard, revision: updatedCard.revision + 1 });
+  assert.deepEqual(commands[3].changes, [moved, resized]);
+});
+
+test('a card removed, sent again and already put on Home by the phone ends on the wanted place', async t => {
+  const { set, commands } = await removedCard(t, [refusal('already_on_home'), success]);
+  const result = await set({ place: 'first', size: 'expanded', wait: '10' }, updatedCard);
+  assert.equal(result.placement.state, 'applied');
+  assert.deepEqual(commands.slice(1).map(row => row.changes), [[added], [moved, resized]]);
+});
+
+test('a removed card whose next revision the phone refused is still added', async t => {
+  const { set, commands, home, clock } = await removedCard(t, []);
+  const answer = (command, fields) => updateHomeState(home, state => completeResponseWaits(state, keys.dev1.member_id, keys.dev1.pk,
+    { v: 1, type: 'sync', acks: [{ command_id: command.command_id, version: 1, ...fields }] }, clock.now().getTime()));
+  const next = revision => set({ place: 'first', size: 'expanded' }, { ...card, revision });
+  await next(card.revision + 1);
+  answer(commands[0], { status: 'rejected', reason: 'invalid', detail: 'card_invalid' });
+  await next(card.revision + 2);
+  assert.deepEqual(commands[3].changes, [added]);
+  answer(commands[2], { status: 'applied' });
+  await next(card.revision + 3);
+  answer(commands[4], { status: 'rejected', reason: 'invalid', detail: 'card_invalid' });
+  await next(card.revision + 4);
+  assert.deepEqual([commands[5], commands[7]].map(row => row.changes), [[moved, resized], [moved, resized]]);
+  assert.equal(readHomeState(home).members[keys.dev1.member_id].removed_cards, undefined);
+});
+
+test('a repeated removal that the phone refuses does not bring the old tile back', async t => {
+  const { set, commands, home, clock, runtime } = await removedCard(t, []);
+  await runHomeAction(runtime, 'card', { body: { remove: { id: card.id, revision: card.revision } } }, {}, clock);
+  updateHomeState(home, state => completeResponseWaits(state, keys.dev1.member_id, keys.dev1.pk, { v: 1, type: 'sync',
+    acks: [{ command_id: commands[0].command_id, version: 1, status: 'rejected', reason: 'invalid', detail: 'stale_revision' }] }, clock.now().getTime()));
+  await set({ place: 'first', size: 'expanded' }, updatedCard);
+  assert.deepEqual(commands.at(-1).changes, [added]);
+});
+
+test('a removal that the phone refused leaves the card to be moved', async t => {
+  const { set, commands } = await removedCard(t, [], { status: 'rejected', reason: 'invalid', detail: 'refused' });
+  await set({ place: 'first' }, updatedCard);
+  assert.deepEqual(commands[1].changes, [moved]);
+});
+
+test('waiting corrects a move and resize of a card that is no longer on Home', async t => {
+  const failures = [1, 2].map(index => ({ index, reason: 'not_on_home' }));
+  const { set, append, commands } = phone(t, [{ failed: failures[0], failures }, success]);
+  append('placed', { ...success, home: snapshot });
+  const result = await set({ place: 'first', size: 'expanded', wait: '10' }, updatedCard);
+  assert.equal(result.placement.state, 'applied');
+  assert.deepEqual(commands.slice(1).map(row => row.changes), [[moved, resized], [added]]);
 });
 
 test('a conflict after owner review ends placement even when both acks arrive in one poll', async t => {
@@ -239,20 +423,20 @@ test('missing answers consume only one wait window across a corrected placement 
 });
 
 test('a live card lease blocks its Home batch while an unrelated card still leaves', async t => {
-  const { run, home, clock, posts, relay } = phone(t, [], attempt => {
+  const { run, set, home, clock, posts, relay } = phone(t, [], attempt => {
     if (attempt === 1) throw { status: 503 };
   });
   const result = await run({ wait: undefined });
   const due = result.receipt.next_attempt_at;
   await clock.sleep(due - clock.now().getTime());
   createCipherFiles(home, 'outbox').update(result.receipt.msg_id, { lease_owner: 'other', lease_until: due + 1 });
-  await run({ wait: undefined });
-  assert.deepEqual(posts, ['card', 'card', 'home']);
+  await set({ place: 'after:card:other' }, { ...card, id: 'weekly' });
+  assert.deepEqual(posts, ['card', 'card']);
   const held = cipherEntries(home, 'outbox').find(row => row.msg_id === result.placement.receipt.msg_id);
   assert.equal(held.state, 'pending');
   await clock.sleep(1);
   await createOutbox({ home, relay, now: clock.now }).flush();
-  assert.deepEqual(posts, ['card', 'card', 'home', 'card', 'home']);
+  assert.deepEqual(posts, ['card', 'card', 'card', 'home', 'home']);
 });
 
 test('phone action_off keeps the stored card and stops placement attempts', async t => {

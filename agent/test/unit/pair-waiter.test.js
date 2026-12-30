@@ -155,7 +155,7 @@ for (const action of ['collect data', 'collect data after a transport drop', 'fi
         if (pathname === '/v1/members') return Response.json({ members: [device] });
         if (pathname === '/v1/hub/state') return Response.json({ state: 'active' });
         if (pathname === '/v1/messages' && method === 'GET') {
-          const page = messages.filter(message => message.seq > Number(searchParams.get('after')));
+          const page = messages.filter(message => message.seq > Number(searchParams.get('after') ?? acks.at(-1) ?? 0));
           return Response.json({ messages: page, ...(page.length && { next_after: page.at(-1).seq }) });
         }
         if (pathname === '/v1/messages') return Response.json({ seq: ++posted }, { status: 201 });
@@ -394,7 +394,7 @@ for (const detached of [false, true]) test(`verified proof without a reply keeps
   saveConfig(home, { relay_url: baseUrl, name: 'Agent' });
   saveSecrets(home, { private_key: keys.agent.sk, public_key: keys.agent.pk,
     token: `sk_${identity.hub_id}_${'T'.repeat(40)}`, webhook_secret: `whsec_${'W'.repeat(43)}` });
-  let at = Date.now(), seq = 0, proof;
+  let at = Date.now(), seq = 0, proof, acked = 0;
   const now = () => new Date(at), device = { member_id: keys.dev1.member_id, role: 'device', public_key: keys.dev1.pk,
     pairing_id: pairingId, joined_at: now().toISOString() };
   const sent = [];
@@ -406,7 +406,7 @@ for (const detached of [false, true]) test(`verified proof without a reply keeps
       public_key: device.public_key, completed_at: device.joined_at });
     if (pathname === '/v1/members') return Response.json({ members: [device] });
     if (pathname === '/v1/messages' && options.method === 'GET') {
-      return Response.json(Number(searchParams.get('after')) < proof.seq ? { messages: [proof], next_after: proof.seq } : { messages: [] });
+      return Response.json(Number(searchParams.get('after') ?? acked) < proof.seq ? { messages: [proof], next_after: proof.seq } : { messages: [] });
     }
     if (pathname === '/v1/messages') {
       const { inner } = await runtime.transport.receive({ envelope: JSON.parse(options.body), hubId: identity.hub_id,
@@ -415,6 +415,7 @@ for (const detached of [false, true]) test(`verified proof without a reply keeps
       return Response.json({ seq: ++seq }, { status: 201 });
     }
     if (pathname === '/v1/hub/state') return Response.json({ state: 'active' });
+    if (pathname === '/v1/acks') acked = JSON.parse(options.body).up_to_seq;
     return Response.json({});
   };
   const runtime = createRuntime({ home, fetch, now, env: {} });
@@ -850,7 +851,8 @@ for (const status of [503, 429, 'reset']) test(`waiter retries confirmation deli
 
 test('waiter delivers a locally confirmed member with a pending confirmation receipt', async t => {
   const f = await fixture(t), started = await f.legacy(), phone = createFakePhone({ relayUrl: f.relay.url });
-  await phone.pair(started.uri); await phone.sendPairProof(); await f.runtime.poller.once();
+  await phone.pair(started.uri); await f.pairing.refreshPairing(started.pairing_id);
+  const { body, seq } = await phone.sendPairProof(); await f.runtime.inbound.receive({ ...JSON.parse(body), seq });
   assert.equal(f.runtime.outbox.receipts().find(e => e.type === 'confirmed').state, 'pending');
   const result = await runCli(['--home', f.home, 'pair-waiter', started.pairing_id], { now: f.now, sleep: async ms => f.advance(ms) });
   assert.equal(result.code, 0); assert.equal(f.runtime.outbox.receipts().find(e => e.type === 'confirmed').state, 'sent');

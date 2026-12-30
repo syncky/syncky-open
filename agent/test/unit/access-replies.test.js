@@ -3,9 +3,9 @@ import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { createRuntime } from '../../src/runtime.js';
 import { createCipherFiles, readHomeState, updateHomeState, validateHomeState } from '../../src/home-state.js';
-import { createThinPoller } from '../../src/thin-poller.js';
+import { createThinPoller, FAST_POLL_S } from '../../src/thin-poller.js';
 import { saveSecrets } from '../../src/secrets.js';
-import { saveConfig } from '../../src/config.js';
+import { CONFIG_DEFAULTS, saveConfig } from '../../src/config.js';
 import { activateResponseWaits, responseCorrelations, completeResponseWaits, hasResponseWait } from '../../src/response-waits.js';
 import { loadVectors } from '../../src/protocol-files.js';
 import { runCli } from '../support/helpers.js';
@@ -73,20 +73,21 @@ test('ordinary resolved refusals close waits; missing positions and unrelated re
   assert.equal(hasResponseWait(readHomeState(f.home)), false);
 });
 
-test('merged waits retain the response floor across restart until the terminal root reply', async t => {
+test('merged waits retain fast polling across restart until the terminal root reply', async t => {
   const f = fixture(t), transport = f.runtime().transport;
   let clock = at, polls = 0;
   const relay = { getMessages: async () => {
     const inner = ++polls === 1 ? merged() : terminal('resolved');
     return { messages: [await delivery(transport, polls, inner)], next_after: polls };
   }, ack: async () => {} };
-  const poller = () => createThinPoller({ home: f.home, transport, self: f.runtime().self, relay, intervalS: 1800, now: () => new Date(clock) });
+  const intervalS = CONFIG_DEFAULTS.poll_interval_s;
+  const poller = () => createThinPoller({ home: f.home, transport, self: f.runtime().self, relay, intervalS, now: () => new Date(clock) });
   await poller().once();
-  assert.equal(readHomeState(f.home).transport.next_poll_at, at + 300000);
-  clock += 299999; assert.equal((await poller().once()).reason, 'poll_floor'); assert.equal(polls, 1);
+  assert.equal(readHomeState(f.home).transport.next_poll_at, at + FAST_POLL_S * 1000);
+  clock += FAST_POLL_S * 1000 - 1; assert.equal((await poller().once()).reason, 'poll_floor'); assert.equal(polls, 1);
   clock++; await poller().once(); assert.equal(polls, 2);
   assert.equal(hasResponseWait(readHomeState(f.home)), false);
-  assert.equal(readHomeState(f.home).transport.next_poll_at, clock + 1800000);
+  assert.equal(readHomeState(f.home).transport.next_poll_at, clock + intervalS * 1000);
 });
 
 for (const first of ['alias', 'root']) test(`outbox recovery replays durable ${first}-first replies without reopening waits`, async t => {

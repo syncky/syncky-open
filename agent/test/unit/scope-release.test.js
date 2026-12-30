@@ -140,3 +140,29 @@ test("a malformed stored release is a corrupt home", t => {
     assert.throws(() => updateHomeState(home, s => { s.members[phone].scope_release = bad; }), { code: "corrupt_state" });
   }
 });
+
+test("a lower relay sequence can settle a previously sent scope release", async t => {
+  const { home, transport } = setup(t), inbound = createThinInbound({ home, transport, self, now });
+  const receipt = await sender(home, transport)({ type: "scope_release", innerText: release(["steps"]) });
+  const high = Number.MAX_SAFE_INTEGER;
+  sent(home, receipt.msg_id, high);
+  updateHomeState(home, s => { s.transport.cursor = s.transport.acked_seq = high; });
+  await inbound.receive(await sync(transport, 1, { read: "all", write: "none" }));
+  assert.equal(status(home).scope_release.state, "not_supported");
+  await inbound.receive(await sync(transport, 2, { read: "none", write: "none" }));
+  assert.equal(status(home).scope_release.state, "applied");
+});
+
+test("a pending release can settle after its local ordering window expires", async t => {
+  const { home, transport } = setup(t), inbound = createThinInbound({ home, transport, self, now });
+  const receipt = await sender(home, transport)({ type: "scope_release", innerText: release(["steps"]) });
+  sent(home, receipt.msg_id, 10);
+  updateHomeState(home, s => { s.transport.cursor = 20; });
+  await inbound.receive(await sync(transport, 1, { read: "none", write: "none" }));
+  assert.equal(status(home).scope_release.state, "pending");
+  for (const [seq, requested_at] of [[2, 0], [3, now().getTime() + 3 * 86_400_000]]) {
+    updateHomeState(home, s => { Object.assign(s.members[phone].scope_release, { state: "pending", requested_at }); });
+    await inbound.receive(await sync(transport, seq, { read: "none", write: "none" }));
+    assert.equal(status(home).scope_release.state, "applied");
+  }
+});

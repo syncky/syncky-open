@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { createHubObserver } from '../../src/hub-state.js';
 import { readHomeState, updateHomeState } from '../../src/home-state.js';
 import { setup, now } from '../support/thin-transport.js';
+import { MAX_RETRY_AFTER_S } from '../../src/transport-time.js';
 
 for (const state of ['unpaid', 'active', 'suspended']) test(`receive caches ${state} metadata; failed refresh retains history`, async t => {
   const { home } = setup(t); let at = now().getTime(), calls = 0;
@@ -35,4 +36,22 @@ test('invalid token stops refreshing without erasing trust or history', async t 
   await observe(); await observe();
   assert.equal(calls, 1); assert.equal(readHomeState(home).transport.hub_revoked, true);
   assert.equal(readHomeState(home).members.m_dev_1.state, 'confirmed');
+});
+
+test('hub refresh recovers an oversized saved wait and bounds the next relay refusal', async t => {
+  const { home } = setup(t);
+  let at = now().getTime(), calls = 0;
+  const oversized = MAX_RETRY_AFTER_S * 1000, due = at + MAX_RETRY_AFTER_S * 1000;
+  updateHomeState(home, s => { s.transport.hub_state_retry_at = at + oversized * 1000; });
+  const relay = { getHubState: async () => {
+    if (++calls === 1) throw { code: 'rate_limited', status: 429, retryAfterS: oversized };
+    return { state: 'active' };
+  } };
+  const create = () => createHubObserver({ home, relay, now: () => new Date(at) });
+  await create()();
+  assert.equal(calls, 1);
+  assert.equal(readHomeState(home).transport.hub_state_retry_at, due);
+  at = due - 1; await create()(); assert.equal(calls, 1);
+  at = due; await create()(); assert.equal(calls, 2);
+  assert.equal(readHomeState(home).transport.hub_state.state, 'active');
 });

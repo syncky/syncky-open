@@ -2095,5 +2095,385 @@
       "reason": "bad_shortcut",
       "field": "url"
     }
+  ],
+  "calls": [
+    {
+      "url": "https://1.example.com/x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": true
+    },
+    {
+      "url": "https://example.1com/x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": true
+    },
+    {
+      "url": "HTTPS://A.EXAMPLE.COM",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": true
+    },
+    {
+      "url": "https://a.example.com?x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": true
+    },
+    {
+      "url": "https://xn--e1aybc.xn--p1ai/x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": true
+    },
+    {
+      "url": "https://a.example.com/'x'",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": true
+    },
+    {
+      "url": "https://syncky.app.evil.com/x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": true
+    },
+    {
+      "url": "https://a.test/x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": true
+    },
+    {
+      "url": "https://agent.example.com/hook",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": true
+    },
+    {
+      "url": "https://agent.example.com:9443/hook?a=1&b=2",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": true
+    },
+    {
+      "url": "https://agent.example.com/%C3%A4?q=(a);b,c@d",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": true
+    },
+    {
+      "url": "https://agent.example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": true
+    },
+    {
+      "url": "https://a-.example.com/x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://example.com./x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://example.com:0/x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://example.com:/x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://exa_mple.com/x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://example.12/x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://foo.0x10/x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://a.example.com:99999/",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://a.example.com\\@b.example.com/",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://a.example.com/%zz",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://a..example.com/",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://100.64.1.1/x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://x.localhost/x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://x.home.arpa/x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://ts.net/x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://a.lan./x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "http://agent.example.com/hook",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://user@agent.example.com/",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://agent.example.com/#x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://agent.example.com/%4",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://agent.example.com/[a]",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://agent.example.com/a b",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://agent.example.com/{a}",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://agent/hook",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://localhost/x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://printer.local/x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://nas.internal/x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://box.tail1.ts.net/x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://192.168.1.5/x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://8.8.8.8/x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://[2001:db8::1]/x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://[fd00::1]/x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://0x7f.example.com/x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://syncky.app/x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://relay.syncky.app/x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://nas.lan/x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://home.arpa/x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://bücher.example.com/x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://agent.example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://sub.preview.example.org/x",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "agent.example.com/hook",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    },
+    {
+      "url": "https://127.1/hook",
+      "own_hosts": [
+        "preview.example.org"
+      ],
+      "accepted": false
+    }
   ]
 }

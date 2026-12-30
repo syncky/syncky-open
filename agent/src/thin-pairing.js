@@ -196,7 +196,7 @@ export function createThinPairing(home, { fs = nodeFs, now = () => new Date() } 
         const state = readHomeState(home, options);
         const member = requireMember(state, id);
         if (rejected && member.state !== "joined" && member.state !== "rejected") throw new LocalStateError("invalid_transition", "only a joined phone can be rejected");
-        member.state = rejected ? "rejected" : "revoked"; delete member.action_targets; delete member.read_targets; member.revoked_at ??= now().toISOString(); member.pair_code = null; member.pair_proof = null;
+        member.state = rejected ? "rejected" : "revoked"; delete member.action_targets; delete member.read_targets; delete member.target_ids; member.revoked_at ??= now().toISOString(); member.pair_code = null; member.pair_proof = null;
         delete member.confirmation;
         cancelPairingAccess(ownPairing(state, member.pairing_id));
         if (state.transport.fast_poll?.devices) state.transport.fast_poll.devices = state.transport.fast_poll.devices.filter(device => device !== id);

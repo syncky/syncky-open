@@ -48,17 +48,19 @@ function invalid(detail) {
   return new LocalStateError('invalid_input', errorHint('invalid_input', detail), { detail });
 }
 
-function targetPhone(state, to) {
-  const usable = m => m?.role === 'device' && m.state === 'confirmed' && m.unpair_reason == null;
-  const phones = to === undefined ? Object.values(state.members).filter(usable) : [state.members[to]];
+const usable = m => m?.role === 'device' && m.state === 'confirmed' && m.unpair_reason == null;
+export const confirmedPhones = state => Object.values(state.members).filter(usable);
+
+export function targetPhone(state, to) {
+  const phones = to === undefined ? confirmedPhones(state) : [state.members[to]];
   if (to === undefined && phones.length !== 1) throw new LocalStateError('ambiguous_target', 'select one confirmed phone');
   if (!usable(phones[0])) throw new LocalStateError('target_not_confirmed', 'target is not confirmed');
   return phones[0];
 }
 
 function targetsOf(member, spec) {
-  const target = member.read_targets?.[spec.permission ?? spec.action];
-  return { readable: member.actions?.includes(spec.action) === true, allowed: target?.allowed ?? [], ...(target && { set: target.set }) };
+  const kind = spec.permission ?? spec.action, target = member.read_targets?.[kind], ids = target && member.target_ids?.[kind];
+  return { readable: member.actions?.includes(spec.action) === true, allowed: target?.allowed ?? [], ...(target && { set: target.set }), ...(ids && { ids }) };
 }
 
 export function readTargets(home, { to } = {}) {
@@ -75,7 +77,7 @@ export async function sendRead({ home, send, now = () => new Date(), newId = uui
     throw new LocalStateError('action_unavailable', errorHint('action_unavailable', detail), { detail });
   }
   if (args.name !== undefined && !targets.set) throw invalid('no_read_names');
-  if (args.name !== undefined && !targets.allowed.includes(args.name)) throw invalid('not_readable');
+  if (args.name !== undefined && !targets.allowed.includes(args.name) && !targets.ids?.some(({ id }) => id === args.name)) throw invalid('not_readable');
   const command = {
     command_id: args.command_id ?? `read_${newId()}`, version: args.version ?? 1, op: 'action', type: spec.action,
     ...(args.kind !== 'reminders'
@@ -89,7 +91,7 @@ export async function sendRead({ home, send, now = () => new Date(), newId = uui
   return { command_id: command.command_id, version: command.version, ...receipt, ...(refused && { hint: errorHint('feature_off', 'read_off') }) };
 }
 
-function commandSend(home, member, commandId, version) {
+export function commandSend(home, member, commandId, version) {
   let match;
   for (const entry of cipherEntries(home, 'outbox')) {
     for (const wait of entry.response_waits ?? []) {

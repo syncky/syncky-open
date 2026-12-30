@@ -1,9 +1,9 @@
 import { isActionTargetToken } from './action-availability.js';
 import { LocalStateError } from './config.js';
 import { printable } from './encoding.js';
-import { HOME_INVITED_HINT, homeActionHint, homeInviteAfterHint } from './error-guidance.js';
+import { HOME_INVITED_HINT, homeActionHint, homeInviteAfterHint, waitFault } from './error-guidance.js';
 import { cipherEntries, readHomeState } from './home-state.js';
-import { LARGE_CARD_FALLBACK, cardDiagnosticLines, hasNonFiniteNumber, homeSourceKind, isHomeCommandId, withoutLargeCards } from './home-cards.js';
+import { LARGE_CARD_FALLBACK, LARGE_WIDGET_FALLBACK, cardDiagnosticLines, cardPageCount, cardPagesWarning, hasNonFiniteNumber, homeSourceKind, isHomeCommandId, lacksHomeStacks, largerTileLines, withoutLargeCards, withoutLargeWidgets } from './home-cards.js';
 import { isMemberId, uuidv7 } from './ids.js';
 import { createInbox } from './inbox.js';
 import { sendReceipt } from './outbox.js';
@@ -29,8 +29,10 @@ function sourceChange(phone, { widget, names }) {
   }
   const { field, read, write } = homeSourceKind(widget);
   const grants = [[write, phone.action_targets?.[write]], [read, phone.read_targets?.[read]]];
+  const known = (action, grant, name) => grant.allowed.filter(allowed => allowed === name).length === 1
+    || phone.target_ids?.[action]?.some(({ id }) => id === name);
   const match = grants.find(([action, grant]) => phone.actions.includes(action) && isActionTargetToken(grant?.set)
-    && Array.isArray(grant.allowed) && names.every(name => grant.allowed.filter(allowed => allowed === name).length === 1));
+    && Array.isArray(grant.allowed) && names.every(name => known(action, grant, name)));
   if (!match) {
     const detail = widget === 'calendar' ? 'bad_calendar' : 'bad_list';
     throw new LocalStateError('invalid_input', homeActionHint('home', detail), { detail });
@@ -38,11 +40,13 @@ function sourceChange(phone, { widget, names }) {
   return { op: 'source', widget, [field]: names, target_set: match[1].set };
 }
 
-function currentResult(runtime, kind, id, to) {
+const requestCard = request => request.rawCard === undefined ? request.body.card : JSON.parse(request.rawCard);
+
+export function currentResult(runtime, kind, id, to, card) {
   return retryHomeLock(() => {
     const state = readHomeState(runtime.home), phone = phoneFor(state, to);
     const result = commandResult(state.transport, phone, { type: kind, command_id: id, version: 1 }, createInbox(runtime.home));
-    if (result) return present(kind, id, result);
+    if (result) return present(kind, id, result, card && largerTileLines(card, phone, result));
     const queued = cipherEntries(runtime.home, 'outbox').find(entry => entry.response_waits?.some(wait => wait.kind === 'command'
       && wait.action === kind && wait.command_id === id && wait.version === 1
       && wait.member_id === phone.member_id && wait.public_key === phone.public_key));
@@ -59,17 +63,17 @@ function currentResult(runtime, kind, id, to) {
   });
 }
 
-function present(kind, command_id, result) {
+function present(kind, command_id, result, larger = []) {
   const { outcome, receipt: sendReceipt, result: reply, layout_request, status_request, warnings: ackWarnings, ...view } = result;
   const { warnings: localWarnings = [], ...receipt } = sendReceipt ?? {};
-  const warnings = [...localWarnings, ...(kind === 'card' ? cardDiagnosticLines({ clipped: view.clipped, warnings: ackWarnings }) : [])];
+  const warnings = [...localWarnings, ...(kind === 'card' ? cardDiagnosticLines({ clipped: view.clipped, warnings: ackWarnings }) : []), ...larger];
   const { home, ...replyFields } = reply ?? {};
   const detail = outcome?.detail ?? reply?.failed?.reason ?? receipt?.relay_code ?? receipt?.code;
   const not_before = receipt?.not_before;
   const invited = kind === 'home' && receipt?.invited === true ? true : undefined;
   const invite_after = kind === 'home' ? receipt?.invite_after : undefined;
   const reasons = reply?.failures?.map(failure => failure.reason) ?? [reply?.failed?.reason];
-  const hints = [...new Set(reasons)].map(reason => homeActionHint(kind, reason)).filter(Boolean);
+  const hints = [...new Set(reasons)].map(reason => homeActionHint(kind, reason === 'rate_limited' ? 'show_rate_limited' : reason)).filter(Boolean);
   const inviteHint = invited ? HOME_INVITED_HINT : invite_after ? homeInviteAfterHint(invite_after) : undefined;
   const hint = not_before ? undefined : inviteHint ?? (hints.join('\n') || homeActionHint(kind, detail, { layoutRequest: layout_request, statusRequest: status_request }));
   return { command_id, version: 1, ...view, ...(outcome && { outcome }), ...(sendReceipt && { receipt }),
@@ -96,7 +100,7 @@ export async function runHomeAction(runtime, kind, request, flags, options) {
   }
   const seconds = waitSeconds(flags);
   const initial = await sendHomeAction(runtime, kind, request, flags.to, options);
-  return seconds ? waitHomeAction(runtime, kind, initial, options.now().getTime() + seconds * 1000, options) : initial;
+  return seconds ? waitHomeAction(runtime, kind, initial, options.now().getTime() + seconds * 1000, options, request) : initial;
 }
 
 export function waitSeconds(flags) {
@@ -116,16 +120,27 @@ export async function sendHomeAction(runtime, kind, request, to, { now }, depend
       ...(request.if_revision !== undefined && { if_revision: request.if_revision }) };
     to = phone.member_id;
   }
-  let largeFallback = false;
-  if (kind === 'home' && JSON.stringify(body.changes ?? null).includes('"large"')) {
+  const notes = [];
+  if (kind === 'home') {
     const phone = await retryHomeLock(() => phoneFor(readHomeState(runtime.home), to));
-    const fitted = withoutLargeCards(body.changes, phone);
-    largeFallback = fitted.fallback;
-    body = { ...body, changes: fitted.changes };
+    if (lacksHomeStacks(body, phone.home_stacks)) {
+      throw new LocalStateError('action_unavailable', homeActionHint('home', 'stacks_unsupported'), { detail: 'stacks_unsupported' });
+    }
+    const cards = withoutLargeCards(body.changes, phone);
+    const widgets = withoutLargeWidgets(cards.changes, phone);
+    if (cards.fallback) notes.push(LARGE_CARD_FALLBACK);
+    if (widgets.fallback) notes.push(LARGE_WIDGET_FALLBACK);
+    body = { ...body, changes: widgets.changes, ...(phone.home_stacks && { accepts: ['stacks'] }) };
   }
-  const noted = result => largeFallback ? { ...result, warnings: [...(result.warnings ?? []), LARGE_CARD_FALLBACK] } : result;
+  if (kind === 'card') {
+    const card = requestCard(request);
+    const pages = cardPageCount(card);
+    const warning = pages ? cardPagesWarning(pages, await retryHomeLock(() => phoneFor(readHomeState(runtime.home), to))) : undefined;
+    if (warning) notes.push(warning);
+  }
+  const noted = result => notes.length ? { ...result, warnings: [...(result.warnings ?? []), ...notes] } : result;
   if (hasNonFiniteNumber(body)) throw new LocalStateError('schema_invalid', 'local schema validation failed');
-  const id = uuidv7({ now: () => now().getTime() });
+  const id = request.commandId ?? uuidv7({ now: () => now().getTime() });
   const command = { command_id: id, version: 1, op: 'action', type: kind, ...body };
   const innerText = request.rawCard === undefined ? undefined
     : `{"v":1,"type":"commands","commands":[${JSON.stringify(command).slice(0, -1)},"card":${request.rawCard}}]}`;
@@ -136,14 +151,15 @@ export async function sendHomeAction(runtime, kind, request, to, { now }, depend
   return noted(present(kind, id, { state: receipt.state, receipt }));
 }
 
-export async function waitHomeAction(runtime, kind, initial, deadline, { now, sleep, signal }) {
-  if (initial.state === 'refused') return initial;
+export async function waitHomeAction(runtime, kind, initial, deadline, { now, sleep, signal }, request) {
+  if (initial.state === 'refused' || initial.receipt.local_code) return initial;
   const { receipt, command_id: id, warnings: sent = [] } = initial;
   const withSent = result => sent.length ? { ...result, warnings: [...sent, ...(result.warnings ?? []).filter(line => !sent.includes(line))] } : result;
+  const card = kind === 'card' && request ? requestCard(request) : undefined;
   let latest = initial;
   const checkResult = async () => {
     signal?.throwIfAborted();
-    const result = await currentResult(runtime, kind, id, receipt.to[0]);
+    const result = await currentResult(runtime, kind, id, receipt.to[0], card);
     if (result.state === 'unknown') return false;
     if (result.receipt && result.receipt.msg_id === receipt.msg_id && receipt.confirm_number !== undefined) {
       result.receipt.confirm_number = receipt.confirm_number;
@@ -152,29 +168,35 @@ export async function waitHomeAction(runtime, kind, initial, deadline, { now, sl
     return !['sent', 'pending', 'result_pending'].includes(result.state)
       && !(!result.result && (result.outcome?.detail === 'conflict' || kind === 'home' && result.outcome?.detail === 'refused'));
   };
-  while (now().getTime() < deadline) {
-    if (await checkResult()) return latest;
-    if (now().getTime() >= deadline) break;
-    if (!receiverLockHeld(runtime.home)) {
-      try { await runtime.poller.once({ signal, deadline, operator: false, yieldToReceiver: true }); }
-      catch (error) {
-        signal?.throwIfAborted();
-        if (error.name !== 'AbortError' && !(error.status >= 500) && !['home_locked', 'network_error', 'timeout', 'rate_limited'].includes(error.code)) throw error;
-      }
+  try {
+    while (now().getTime() < deadline) {
       if (await checkResult()) return latest;
+      if (now().getTime() >= deadline) break;
+      if (!receiverLockHeld(runtime.home)) {
+        try { await runtime.poller.once({ signal, deadline, operator: false, yieldToReceiver: true }); }
+        catch (error) {
+          signal?.throwIfAborted();
+          if (error.name !== 'AbortError' && !(error.status >= 500) && !['home_locked', 'network_error', 'timeout', 'rate_limited'].includes(error.code)) throw error;
+        }
+        if (await checkResult()) return latest;
+      }
+      const left = deadline - now().getTime();
+      if (left > 0) await abortableSleep(Math.min(2000, left), sleep, signal);
     }
-    const left = deadline - now().getTime();
-    if (left > 0) await abortableSleep(Math.min(2000, left), sleep, signal);
+    await checkResult();
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (error.name === 'AbortError') throw error;
+    return { ...latest, ...waitFault(error) };
   }
-  await checkResult();
   return latest;
 }
 
 export function homeActionOutput(result) {
   if (result.state === 'result_pending') return `succeeded, result pending ${result.command_id}\n`;
-  const { state, command_id, detail, outcome, result: reply, home, clipped, partial, slow_down, hint, receipt, not_before, invited, invite_after, warnings } = result;
+  const { state, command_id, detail, outcome, result: reply, home, clipped, partial, slow_down, hint, receipt, local_code, not_before, invited, invite_after, warnings } = result;
   const diagnostics = { ...(clipped && { clipped }), ...(partial && { partial }), ...(slow_down && { slow_down }) };
-  const fields = { ...(outcome && { outcome }), ...(reply && { result: reply }), ...(home && { home }), ...diagnostics, ...(hint && { hint }),
+  const fields = { ...(outcome && { outcome }), ...(reply && { result: reply }), ...(home && { home }), ...diagnostics, ...(local_code && { local_code }), ...(hint && { hint }),
     ...(state === 'pending' && { receipt }), ...(not_before && { not_before }), ...(invited && { invited }), ...(invite_after && { invite_after }) };
   const display = (key, value) => (key === 'path' || key === 'reason') && typeof value === 'string' ? printable(value) : value;
   return `${state}${state === 'refused' && detail ? ` ${detail}` : ''} ${command_id}${Object.keys(fields).length ? ' ' + JSON.stringify(fields, display) : ''}\n`

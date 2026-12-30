@@ -3,10 +3,20 @@
 Ask only with the owner's approval or under an approved standing rule. Never ask for secrets or health values. Check that the target phone lists `question` in `members[].actions`. Questions use the Notifications switch and permission.
 
 ```sh
-syncky ask "Ready?" --option Yes --option Later --text --expires-in 30m --wait
+syncky-agent ask "Ready?" --option Yes --option Later --text --expires-in 30m --wait
 ```
 
 Use one or more distinct nonblank options, free text, or both. Each option can be up to 4096 UTF-8 bytes. A notification shows the options iOS has room for; the owner answers the rest in Syncky. The title is required and the body optional. A free-text answer holds up to 4096 UTF-8 bytes. Use `--body` for context, `--to` to select the phone and s, m, h or d for seconds, minutes, hours or days. Without `--wait` the command prints a receipt. With it, the command waits for the final ack and answer, using the existing receiver or checking for replies itself. Use `--json` for structured output.
+
+With `--wait`, the command first prints the question's `command_id` on stderr, before it waits. Keep it. If the wait stops for any reason, do not ask again. Look the answer up:
+
+```sh
+syncky-agent ask --result <command_id> --json
+```
+
+This sends no new question. `state` is `answered`, `waiting`, `pending` (the relay does not have the question yet), `expired`, `refused`, `failed`, `no_answer` or `unknown` (this agent has no question with this ID).
+
+To show the owner pages with pictures before they answer, see [Pages with a question](card.md#pages-with-a-question).
 
 For `syncky_send`, use this shape with a fresh ID and set `expires_at` to a future whole Unix second. The example omits the deadline to use the 24-hour default.
 

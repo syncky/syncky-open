@@ -1,9 +1,11 @@
+import { errorHint } from "../../src/error-guidance.js";
 import { createGenericSender } from "../../src/send.js";
 import { createOutbox } from "../../src/outbox.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
 import { createThinInbound, THIN_HELD_LIMITS } from "../../src/thin-inbound.js";
+import { MAX_MESSAGE_SEQ } from "../../src/transport-time.js";
 import { createInbox, inboxCursor } from "../../src/inbox.js";
 import { createCipherFiles, readHomeState, updateHomeState } from "../../src/home-state.js";
 import { pairProof } from "../../src/pair-code.js";
@@ -63,9 +65,19 @@ test("sync reports the latest usable actions in status and keeps each report in 
   await receive(2);
   await receive(3, { actions: ["notification", "notification"] });
   assert.deepEqual(status().actions, ["notification"]);
-  await receive(5, { actions: [] });
+  await inbound().receive(await delivery(transport, 5, { v: 1, type: "sync", actions: [] },
+    { msgId: "01a1ab94-8601-7000-8000-000000000005" }));
   await receive(4, { actions: ["notification"] });
   assert.deepEqual(status().actions, []);
+  const newer = await delivery(transport, 13, { v: 1, type: "sync", actions: ["notification"] },
+    { msgId: "01a1ab94-8602-7000-8000-000000000013" });
+  await inbound().receive({ ...newer, seq: 2 });
+  assert.deepEqual(status().actions, ["notification"]);
+  assert.equal(readHomeState(home).members.m_dev_1.actions_msg_id, newer.msg_id);
+  updateHomeState(home, s => { s.members.m_dev_1.actions_seq = Number.MAX_SAFE_INTEGER; delete s.members.m_dev_1.actions_msg_id; });
+  await inbound().receive({ ...await delivery(transport, 14, { v: 1, type: "sync", actions: [] }), seq: 3 });
+  assert.deepEqual(status().actions, []);
+  assert.equal(readHomeState(home).members.m_dev_1.actions_seq, 3);
   const inbox = readInbox(home, { type: "sync" }).records;
   assert.deepEqual(inbox.find(record => record.seq === 1).inner.actions, ["notification"]);
   assert.deepEqual(inbox.find(record => record.seq === 5).inner.actions, []);
@@ -112,6 +124,26 @@ test("calendar and list names shared for reading follow the phone's latest sync 
   assert.equal(stored(), undefined, "the shared names must not outlive the pairing");
   await receive(9, { read_targets: targets });
   assert.equal(stored(), undefined, "a late sync must not bring the names back after the phone left");
+});
+
+test("calendar ids are shown next to the names the phone shares and disappear with them", async t => {
+  const { home, transport } = setup(t);
+  const inbound = () => createThinInbound({ home, transport, self, now });
+  const shown = () => localStatus(home, { status: () => ({}) }).members.find(member => member.member_id === keys.dev1.member_id);
+  const receive = async (seq, fields = {}) => inbound().receive(await delivery(transport, seq, { v: 1, type: "sync", actions: ["calendar_read"], ...fields }));
+  const read_targets = { calendar_read: { allowed: ["Work"], set: "0123456789abcdef0123456789abcdef" } };
+  const ids = [{ id: "a".repeat(32), name: "Work" }, { id: "b".repeat(32), name: "Work" }];
+  await receive(1, { read_targets, target_ids: { calendar_read: ids, reminder: ids } });
+  assert.deepEqual(shown().target_ids, { calendar_read: ids }, "ids of a kind without shared names are not usable");
+  await receive(2, { read_targets, target_ids: { calendar_read: [{ id: "Work", name: "Work" }] } });
+  assert.equal(shown().target_ids, undefined);
+  assert.deepEqual(shown().read_targets, read_targets, "malformed ids must not cost the names");
+  await receive(3, { read_targets, target_ids: { calendar_read: ids } });
+  await receive(4, { read_targets });
+  assert.equal(shown().target_ids, undefined);
+  await receive(5, { read_targets, target_ids: { calendar_read: ids } });
+  await inbound().receive(await delivery(transport, 6, { v: 1, type: "unpair", reason: "user" }));
+  assert.equal(readHomeState(home).members[keys.dev1.member_id].target_ids, undefined);
 });
 
 test("the names a phone shared are dropped when the relay refuses this agent's own membership", async t => {
@@ -161,6 +193,74 @@ test("clipboard is stored verbatim and pruning only that record keeps cursor and
   assert.equal(readHomeState(home).transport.inbox_committed_cursor, committed);
   assert.equal((await inbound.receive({ ...first, seq: 4 })).status, "duplicate");
   assert.deepEqual(inbox.read().map(row => row.msg_id), [second.msg_id, sync.msg_id]);
+});
+
+async function requestClipboard(home, transport, identityOf, { postMessage = async () => ({ seq: 1 }), ...outbox } = {}) {
+  updateHomeState(home, state => { Object.assign(state.members[keys.dev1.member_id], { actions: ["clipboard_read"], actions_seq: 0 }); });
+  const send = createGenericSender({ home, transport, self, now });
+  await send({ type: "commands", innerText: JSON.stringify({ v: 1, type: "commands", commands: [{ ...identityOf, op: "action", type: "clipboard_read" }] }) });
+  await createOutbox({ home, now, relay: { postMessage }, ...outbox }).flush();
+}
+
+test("clipboard text for a request this agent did not send is refused", async t => {
+  const { home, transport } = setup(t), inbound = createThinInbound({ home, transport, self, now });
+  await requestClipboard(home, transport, { command_id: "clip-1", version: 1 });
+  const answer = { v: 1, type: "clipboard", text: "Text", source: "request", command_id: "clip-1", version: 1 };
+  for (const [seq, inner] of [[1, { ...answer, command_id: "clip-2" }], [2, { ...answer, version: 2 }]]) {
+    assert.deepEqual(await inbound.receive(await delivery(transport, seq, inner)), { status: "poison", code: "inner_invalid" });
+  }
+  assert.deepEqual(readInbox(home, { type: "clipboard" }).records, []);
+});
+
+for (const [state, maxAttempts] of [["pending", 5], ["failed", 1]]) {
+  test(`clipboard text is stored when the relay took the request but its reply was lost: ${state}`, async t => {
+    const { home, transport } = setup(t), inbound = createThinInbound({ home, transport, self, now });
+    const postMessage = async () => { throw Object.assign(new Error("lost"), { code: "timeout", status: 0 }); };
+    await requestClipboard(home, transport, { command_id: "clip-1", version: 1 }, { postMessage, maxAttempts });
+    assert.equal(createCipherFiles(home, "outbox").list()[0].state, state);
+    const answer = { v: 1, type: "clipboard", text: "Text", source: "request", command_id: "clip-1", version: 1 };
+    assert.equal((await inbound.receive(await delivery(transport, 1, answer))).status, "stored");
+    assert.deepEqual(readInbox(home, { type: "clipboard" }).records.map(record => record.inner), [answer]);
+  });
+}
+
+for (const detail of ["declined", "expired", "empty", "too_long", "unsupported_text"]) {
+  test(`status tells the agent why no clipboard text came: ${detail}`, async t => {
+    const { home, transport } = setup(t), inbound = createThinInbound({ home, transport, self, now });
+    await requestClipboard(home, transport, { command_id: "clip-1", version: 1 });
+    const reason = detail === "declined" ? "type_not_allowed" : "invalid";
+    const ack = { command_id: "clip-1", version: 1, status: "rejected", reason, detail };
+    assert.equal((await inbound.receive(await delivery(transport, 2, { v: 1, type: "sync", acks: [ack] }))).status, "stored");
+    const [wait] = localStatus(home, { status: () => ({}) }, now().getTime()).transport.response_waits;
+    assert.deepEqual(wait.outcome, { status: "rejected", reason, detail });
+    assert.equal(wait.notice, errorHint(reason, detail));
+    assert.notEqual(wait.notice, errorHint("local_error"));
+  });
+}
+
+test("the clipboard text the owner sends for a request is stored with the command it answers", async t => {
+  const { home, transport } = setup(t), inbound = createThinInbound({ home, transport, self, now });
+  const answer = { v: 1, type: "clipboard", text: "First\nSecond", source: "request", command_id: "clip-1", version: 2 };
+  await requestClipboard(home, transport, { command_id: "clip-1", version: 2 });
+  const asked = await delivery(transport, 1, answer), offered = { v: 1, type: "clipboard", text: "Own idea" };
+  assert.equal((await inbound.receive(asked)).status, "stored");
+  assert.equal((await inbound.receive(await delivery(transport, 2, offered))).status, "stored");
+  assert.deepEqual(readInbox(home, { type: "clipboard" }).records.map(record => record.inner), [answer, offered]);
+  assert.equal(createInbox(home).pruneClipboard(asked.msg_id), true);
+  assert.deepEqual(readInbox(home, { type: "clipboard" }).records.map(record => record.inner), [offered]);
+});
+
+test("a clipboard answer that does not name its command is refused", async t => {
+  const { home, transport } = setup(t), inbound = createThinInbound({ home, transport, self, now });
+  const answer = { v: 1, type: "clipboard", text: "Text", source: "request", command_id: "clip-1", version: 1 };
+  const { source, ...unsourced } = answer, { command_id, ...unnamed } = answer;
+  let seq = 0;
+  for (const inner of [unsourced, unnamed, { ...answer, source: "other" }, { ...answer, version: 0 }, { ...answer, command_id: "a b" }]) {
+    const envelope = await transport.seal({ hubId: identity.hub_id, from: keys.dev1.member_id, senderPrivateKey: b64uDecode(keys.dev1.sk),
+      recipients: [{ memberId: self.memberId, publicKey: b64uDecode(keys.agent.pk) }], kind: "control", plaintext: JSON.stringify(inner), msgId: messageId(++seq) });
+    assert.deepEqual(await inbound.receive({ ...envelope, seq }), { status: "poison", code: "inner_invalid" });
+  }
+  assert.deepEqual(readInbox(home, { type: "clipboard" }).records, []);
 });
 
 test("a clipboard control beyond the UTF-8 limit is rejected before inbox admission", async t => {
@@ -831,4 +931,28 @@ test('a command sent during inbound decryption still closes on that checkpointed
   };
   await createThinInbound({ home, transport, self, now }).receive(message);
   assert.ok(Object.values(readHomeState(home).transport.response_waits).every(w => w.completed_at !== undefined));
+});
+
+test('earlier held data survives a lower relay sequence on a later revocation', async t => {
+  const { home, transport, pairing } = setup(t, { confirmed: false });
+  const inbound = createThinInbound({ home, transport, self, now, relay: { listMembers: async () => ({ members: [] }) } });
+  const first = await delivery(transport, 1), second = await delivery(transport, 2);
+  await inbound.receive({ ...first, seq: 100 });
+  await inbound.receive(second);
+  pairing.confirmFingerprint('m_dev_1', readHomeState(home).members.m_dev_1.fingerprint);
+  await inbound.receive({ seq: 3, kind: 'system', event: 'member_revoked', body: { member_id: 'm_dev_1' } });
+  assert.deepEqual(createInbox(home).read().map(r => r.msg_id), [first.msg_id, second.msg_id]);
+  assert.equal(readHomeState(home).members.m_dev_1.state, 'revoked');
+  assert.equal(createCipherFiles(home, 'held').list().length, 0);
+});
+
+test("a held message with a large saved sequence is released at the message limit", async t => {
+  const { home, transport } = setup(t), held = createCipherFiles(home, "held");
+  const row = await delivery(transport, 1);
+  held.put({ msg_id: row.msg_id, seq: Number.MAX_SAFE_INTEGER, from: row.from, kind: row.kind, body: JSON.stringify(row), received_at: now().toISOString() });
+  await createThinInbound({ home, transport, self, now }).releaseHeld();
+  assert.equal(held.list().length, 0);
+  assert.equal(createInbox(home).read()[0].seq, MAX_MESSAGE_SEQ);
+  await createThinInbound({ home, transport, self, now }).receive(await delivery(transport, 2));
+  assert.deepEqual(createInbox(home).read().map(r => r.seq), [MAX_MESSAGE_SEQ, 2]);
 });

@@ -29,8 +29,7 @@ export function loadState(home) {
 }
 export function saveState(home, state) {
   mkdirSync(home, { recursive: true, mode: 0o700 }); chmodSync(home, 0o700);
-  const file = join(home, "state.json"), tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
+  const file = join(home, "state.json"), tmp = `${file}.${process.pid}.tmp`; writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
   chmodSync(tmp, 0o600); renameSync(tmp, file);
 }
 // poll may run beside pair or send-water, so each change re-reads state.json under state.lock, which holds its owner's pid and when that process started: a pid alone outlives its process, because a later process or boot can reuse it. An owner whose start cannot be read counts as running. Only the waiter holding state.lock.claim may remove a lock whose owner is gone; a claim whose owner is gone is left for the user, because two waiters removing it could each delete the other's fresh claim.
@@ -252,13 +251,13 @@ export async function relayCall(state, method, path, { body, headers = {} } = {}
   if (state.token) init.headers.Authorization = `Bearer ${state.token}`;
   if (body !== undefined) init.headers["Content-Type"] = "application/json; charset=utf-8";
   for (let attempt = 1; ; attempt++) {
-    const res = await fetch(`${state.relay}${path}`, { ...init, signal: AbortSignal.timeout(15_000) }).catch((err) => { throw fail("network_error", `relay unreachable: ${err.cause?.code ?? err.name}`); });
+    const limit = AbortSignal.timeout(15_000), res = await fetch(`${state.relay}${path}`, { ...init, signal: limit }).catch((err) => { throw fail("network_error", `relay unreachable: ${err.cause?.code ?? err.name}`); });
     const reader = res.body?.getReader(), decoder = new TextDecoder(), cap = (method === "GET" && /^\/v1\/messages(?:\?|$)/.test(path) ? 9 : 1) * 1024 * 1024;
-    let text = "", size = 0, json;
+    let text = "", size = 0, json; const stopped = new Promise((stop) => limit.addEventListener("abort", () => stop({ done: true })));
     try {
       for (; reader;) {
-        const { done, value } = await reader.read();
-        if (done) break;
+        const { done, value } = await Promise.race([reader.read(), stopped]);
+        if (done) { limit.throwIfAborted(); break; }
         if ((size += value.byteLength) > cap) throw fail("invalid_response", "relay response exceeds byte limit");
         text += decoder.decode(value, { stream: true });
       }
@@ -270,35 +269,34 @@ export async function relayCall(state, method, path, { body, headers = {} } = {}
     const code = typeof json?.error === "string" ? clean(json.error) : "relay_error";
     if (code === "invalid_invite") throw fail("registration_refused", "The relay refused registration. Tell the owner and stop; do not retry.");
     const hint = code === "invalid_token" ? " (The relay refused this identity. Stop, keep this home and tell the owner.)" : "";
-    throw fail(code, `relay ${res.status} ${code}: ${clean(json?.message ?? "no message")}${hint}`);
+    throw Object.assign(fail(code, `relay ${res.status} ${code}: ${clean(json?.message ?? "no message")}${hint}`), { status: res.status, details: json?.details });
   }
 }
 async function init(home, { relay, invite = process.env.SYNCKY_INVITE, name }) {
-  const keys = await generateKeys();
-  const reg = await relayCall({ relay }, "POST", "/v1/agents/register", { body: JSON.stringify({ name, public_key: keys.pk }), headers: invite ? { "X-Syncky-Invite": invite } : {} });
-  if (!(/^hub_[\w-]{22}$/.test(reg?.hub_id) && MEMBER_ID_RE.test(reg.member_id) && reg.token?.startsWith(`sk_${reg.hub_id}_`))) throw fail("invalid_response", "the relay returned a malformed registration");
+  const keys = await generateKeys(), reg = await relayCall({ relay }, "POST", "/v1/agents/register", { body: JSON.stringify({ name, public_key: keys.pk }), headers: invite ? { "X-Syncky-Invite": invite } : {} });
+  if (!(/^hub_[\w-]{22}$/.test(reg?.hub_id) && MEMBER_ID_RE.test(reg.member_id) && typeof reg.token === "string" && /^sk_(hub_[\w-]{22})_[\w-]{40}$/.exec(reg.token)?.[1] === reg.hub_id)) throw fail("invalid_response", "the relay returned a malformed registration");
   const { hub_id, member_id, token } = reg;
   saveState(home, { relay, name, hub_id, member_id, token, sk: keys.sk, pk: keys.pk, webhook_url: null, last_seq: 0, acked_seq: 0, members: {}, commands: {} });
   console.log(`Registered ${member_id} in ${hub_id}. Next: pair`);
 }
 const PAIRING_REPLY_MS = 900_000;
 async function waitForPhone(home, state, deadline) {
-  const p = await relayCall(state, "POST", "/v1/pairings", { body: '{"public":true}' });
+  const p = await relayCall(state, "POST", "/v1/pairings", { body: '{"public":true}' }), limit = Date.now() + 86_400_000;
   if (p?.public_join !== true) throw fail("pairing_public_unsupported", "This relay does not support public pairing links. Update the relay.");
-  const pick_until = Date.parse(p.expires_at) + PAIRING_REPLY_MS;
-  if (!PAIRING_ID_RE.test(p.pairing_id) || p.hub_id !== state.hub_id || !Number.isFinite(pick_until)) throw fail("invalid_response", "malformed pairing");
-  const uri = await buildDisplayPairUri({ relay_base: state.relay, hub_id: state.hub_id, pairing_id: p.pairing_id, agent_public_key: state.pk, agent_name: state.name }, state.token);
+  const expires = new Date(typeof p.expires_at === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z$/.test(p.expires_at) ? p.expires_at : NaN);
+  if (!PAIRING_ID_RE.test(p.pairing_id) || p.hub_id !== state.hub_id || !Number.isFinite(expires.getTime()) || expires.toISOString().slice(0, 19) !== p.expires_at.slice(0, 19)) throw fail("invalid_response", "malformed pairing");
+  const expiry = expires.getTime() > limit ? new Date(Math.floor(limit / 1000) * 1000) : expires, uri = await buildDisplayPairUri({ relay_base: state.relay, hub_id: state.hub_id, pairing_id: p.pairing_id, agent_public_key: state.pk, agent_name: state.name }, state.token);
   const { shown, choices } = publicPairCode(state.hub_id, p.pairing_id, state.pk), answer = choices[randomInt(3)];
   updateState(home, (s) => {
     for (const m of Object.values(s.members)) if (m.state === "joined") delete m.answer;
     s.active_pairing = p.pairing_id;
   });
-  console.log(`\`\`\`text\n${renderTerminalQr(uri)}\n\`\`\`\n${uri}\nPairing code (for the owner: show it in this chat, they pick it on the iPhone): ${shown} ${answer}\nLink expires_at: ${p.expires_at}\nKeep this pair session running. As soon as the QR prints, start or reuse one background poll for the same home unless the owner chose on-request receiving. Check whether the background poll is running, then send the pairing details and tell the owner whether a background poll is running for this home. If they chose on-request receiving, say the pair session is still running to finish pairing.`);
+  console.log(`\`\`\`text\n${renderTerminalQr(uri)}\n\`\`\`\n${uri}\nPairing code (for the owner: show it in this chat, they pick it on the iPhone): ${shown} ${answer}\nLink expires_at: ${expiry.toISOString().replace(".000Z", "Z")}\nKeep this pair session running. As soon as the QR prints, start or reuse one background poll for the same home unless the owner chose on-request receiving. Check whether the background poll is running, then send the pairing details and tell the owner whether a background poll is running for this home. If they chose on-request receiving, say the pair session is still running to finish pairing.`);
   for (; ; await sleep(2000)) {
     const s = await relayCall(state, "GET", `/v1/pairings/${p.pairing_id}`);
     if (s?.status === "completed") {
       if (!MEMBER_ID_RE.test(s.member_id) || !PAIR_CHECKS.k(s.public_key)) throw fail("invalid_response", "malformed pairing status");
-      return [s.member_id, { name: clean(s.device_name ?? "phone"), pk: s.public_key, state: "joined" }, { answer, pick_until }, p.pairing_id];
+      return [s.member_id, { name: clean(s.device_name ?? "phone"), pk: s.public_key, state: "joined" }, { answer, pick_until: expiry.getTime() + PAIRING_REPLY_MS }, p.pairing_id];
     }
     if (s?.status !== "pending") throw fail("pairing_expired", "the pairing expired; run pair again");
     if (Date.now() >= deadline) throw fail("timeout", "the pair session ended before a phone joined. Run pair again.");
@@ -396,30 +394,39 @@ async function checkPick(home, id, pk, inner, tag) {
   });
   if (state.members[id]?.pick) await finishPick(home, state, id, tag);
 }
-async function pollOnce(home) {
+export const MAX_MESSAGE_SEQ = 1_000_000_000_000;
+const isSeq = n => Number.isSafeInteger(n) && n >= 0 && n <= MAX_MESSAGE_SEQ;
+async function acknowledge(home, state, seq) {
+  try { await relayCall(state, "POST", "/v1/acks", { body: JSON.stringify({ up_to_seq: seq }) }); }
+  catch (err) {
+    if (err.status !== 400 || err.code !== "invalid_request" || err.details?.field !== "up_to_seq") throw err;
+    updateState(home, s => { s.last_seq = s.acked_seq = 0; }); return false;
+  }
+  updateState(home, s => (s.acked_seq = seq)); return true;
+}
+export async function pollOnce(home) {
   await finishPicks(home, loadState(home));
-  for (let state = loadState(home); ; state = loadState(home)) {
-    const page = await relayCall(state, "GET", `/v1/messages?after=${state.last_seq}&limit=100`);
-    if (!Array.isArray(page?.messages)) throw fail("invalid_response", "malformed message page");
-    let done = state.last_seq, waiting = null;
+  for (let after; ;) {
+    const state = loadState(home), page = await relayCall(state, "GET", `/v1/messages?${after === undefined ? "" : `after=${after}&`}limit=100`);
+    if (!Array.isArray(page?.messages) || !(page.next_after === undefined && !page.messages.length || isSeq(page.next_after))) throw fail("invalid_response", "malformed message page");
+    let previous = after ?? -1, done, waiting = null;
+    for (const msg of page.messages) { if (!isSeq(msg?.seq) || msg.seq <= previous) throw fail("invalid_response", "message without an ascending seq"); previous = msg.seq; }
+    if (page.messages.length && page.next_after !== previous) throw fail("invalid_response", "malformed message page");
     for (const msg of page.messages) {
-      if (!Number.isSafeInteger(msg?.seq) || msg.seq <= done) throw fail("invalid_response", "message without an ascending seq");
-      let fresh = loadState(home);
-      const m = Object.hasOwn(fresh.members, msg.from) ? fresh.members[msg.from] : null;
+      let fresh = loadState(home); const m = Object.hasOwn(fresh.members, msg.from) ? fresh.members[msg.from] : null;
       if (m?.state === "joined" && (msg.kind === "data" || m.pick_until === undefined)) {
         fresh = m.pick_until === undefined ? undefined : await finishPick(home, fresh, msg.from);
         if (!fresh) { waiting = msg.from; break; }
       }
-      await handleMessage(home, fresh, msg);
-      done = msg.seq;
+      if (!fresh.seen?.includes(msg.msg_id)) await handleMessage(home, fresh, msg); done = msg.seq;
     }
-    if (done > state.last_seq) updateState(home, (s) => (s.last_seq = Math.max(s.last_seq, done)));
-    if (done > (state.acked_seq ?? 0)) {
-      await relayCall(state, "POST", "/v1/acks", { body: JSON.stringify({ up_to_seq: done }) });
-      updateState(home, (s) => (s.acked_seq = Math.max(s.acked_seq ?? 0, done)));
-    }
+    if (done !== undefined) {
+      const ids = page.messages.filter(m => m.seq <= done && typeof m.msg_id === "string" && m.msg_id.length <= 64).map(m => m.msg_id);
+      updateState(home, s => { s.seen = [...new Set([...(s.seen ?? []), ...ids])].slice(-500); s.last_seq = done; s.acked_seq = Math.min(s.acked_seq ?? 0, Math.max(0, page.messages[0].seq - 1)); });
+      if (!await acknowledge(home, state, done)) return;
+    } else if (!waiting) updateState(home, s => { if (page.next_after !== undefined) s.last_seq = Math.min(s.last_seq, page.next_after); s.acked_seq = s.last_seq; });
     if (waiting) return console.log(`Holding messages from ${waiting} until it picks the code pair shows. Keep this pairing while its pick window is open. If no poller is running, use poll --once within that window. Start a replacement only after this pairing can no longer finish.`);
-    if (page.has_more !== true || page.messages.length === 0) return;
+    if (page.has_more !== true || done === undefined) return; after = done;
   }
 }
 export const pollDue = (state, tick, at = Date.now()) => tick % 6 === 0 || Object.values(state.commands).some((c) => ["pending", "sent"].includes(c.state) && at - parseInt(c.msg_id.replace("-", "").slice(0, 12), 16) < 900_000);
@@ -433,14 +440,12 @@ async function poll(home, once) {
 async function sendWater(home, state, { liters, to }) {
   const target = Object.hasOwn(state.members, to) ? state.members[to] : null;
   if (target?.state !== "confirmed") throw exitError(2, `send-water: ${to} is not a confirmed device; run pair first`);
-  const msgId = uuidv7();
-  let command_id;
+  const msgId = uuidv7(); let command_id;
   updateState(home, (s) => {
     command_id = `c_${Object.keys(s.commands).length + 1}`;
     s.commands[command_id] = { to, version: 1, msg_id: msgId, state: "pending" };
   });
-  const at = nowText();
-  const plaintext = JSON.stringify({ v: 1, type: "commands", commands: [{ command_id, version: 1, op: "write", type: "dietary_water", value: liters, unit: "L", start: at, end: at }] });
+  const at = nowText(), plaintext = JSON.stringify({ v: 1, type: "commands", commands: [{ command_id, version: 1, op: "write", type: "dietary_water", value: liters, unit: "L", start: at, end: at }] });
   const envelope = await sealEnvelope({ hubId: state.hub_id, from: state.member_id, sk: state.sk, recipients: [{ member_id: to, pk: target.pk }], plaintext, msgId });
   const res = await relayCall(state, "POST", "/v1/messages", { body: JSON.stringify(envelope) });
   updateState(home, ({ commands: { [command_id]: c } }) => (c.state === "pending" || c.awaiting_user) && Object.assign(c, { state: "sent", seq: res?.seq }));
@@ -454,8 +459,7 @@ const COMMANDS = {
   status: { options: {} },
 };
 export function parseCommand(argv) {
-  const [name, ...rest] = argv;
-  const spec = COMMANDS[name];
+  const [name, ...rest] = argv, spec = COMMANDS[name];
   if (!spec) throw usage(name ? `unknown command: ${name}` : "missing command");
   let parsed;
   try { parsed = parseArgs({ args: rest, options: spec.options, allowPositionals: true, strict: true }); } catch (err) { throw usage(err.message); }
@@ -463,10 +467,8 @@ export function parseCommand(argv) {
   if (positionals.length !== (spec.positionals ?? 0)) throw usage(`${name}: unexpected arguments`);
   if (name === "init") {
     if (!values.relay) throw usage("init: --relay is required");
-    const url = URL.parse(values.relay);
-    if (!/^https?:$/.test(url?.protocol)) throw usage("init: --relay must be an http(s) URL");
-    values.relay = url.origin;
-    values.name ??= "Syncky minimal agent";
+    const url = URL.parse(values.relay); if (!/^https?:$/.test(url?.protocol)) throw usage("init: --relay must be an http(s) URL");
+    values.relay = url.origin; values.name ??= "Syncky minimal agent";
     if (values.name.trim() === "" || values.name.length > 64 || /[\u0000-\u001f\u007f]/.test(values.name)) throw usage("init: --name must be 1 to 64 characters without control characters");
   }
   if (name === "pair" && values.wait !== undefined && !/^[1-9][0-9]{0,4}$/.test(values.wait)) throw usage("pair: --wait must be a whole number of seconds");
@@ -479,8 +481,7 @@ export function parseCommand(argv) {
   return { name, values };
 }
 async function main(argv) {
-  const { name, values } = parseCommand(argv);
-  const home = resolve(process.env.SYNCKY_HOME || ".syncky-minimal"), state = loadState(home);
+  const { name, values } = parseCommand(argv), home = resolve(process.env.SYNCKY_HOME || ".syncky-minimal"), state = loadState(home);
   if (name === "init" && state) throw exitError(2, `already initialized (${join(home, "state.json")}); reuse it`);
   if (name === "init") return init(home, values);
   if (!state) throw exitError(3, `not initialized: run init first (state: ${join(home, "state.json")})`);
@@ -494,7 +495,6 @@ async function main(argv) {
 if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
   process.umask(0o077);
   try { await main(process.argv.slice(2)); } catch (err) {
-    process.exitCode = err.exit ?? 1;
-    console.error(err.exit ? err.message : `error: ${err.message}`);
+    process.exitCode = err.exit ?? 1; console.error(err.exit ? err.message : `error: ${err.message}`);
   }
 }

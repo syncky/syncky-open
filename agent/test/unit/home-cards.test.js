@@ -21,6 +21,36 @@ const linkDropReasons = new Set(['scheme', 'own_app', 'own_domain', 'host', 'bad
 const reply = { v: 1, type: 'home_result', command_id: 'home-1', version: 1, decided: 'user', results: [{ position: 2, after: 'today' }] };
 const command = (type, fields) => ({ v: 1, type: 'commands', commands: [{ op: 'action', type, command_id: 'id-1', version: 1, ...fields }] });
 
+test('the sender queues an add of the Recovery HRV widget', async t => {
+  const { home, transport } = setup(t);
+  const send = createGenericSender({ home, transport, self, now });
+  const inner = command('home', { changes: [{ op: 'add', widget: 'recovery_hrv', size: 'compact' }] });
+  assert.equal((await send({ type: 'commands', innerText: JSON.stringify(inner) })).state, 'pending');
+});
+
+test('the sender accepts a large map placement but refuses a goal for it', async t => {
+  const { home, transport } = setup(t);
+  const send = createGenericSender({ home, transport, self, now });
+  const inner = command('home', { changes: [{ op: 'add', widget: 'map', size: 'large' }] });
+  assert.equal((await send({ type: 'commands', innerText: JSON.stringify(inner) })).state, 'pending');
+  const goal = command('home', { changes: [{ op: 'goal', widget: 'map', clear: true }] });
+  await assert.rejects(send({ type: 'commands', innerText: JSON.stringify(goal) }), { code: 'schema_invalid', detail: 'no_goal' });
+});
+
+test('the sender queues Home changes that add and resize water and agent status', async t => {
+  const { home, transport } = setup(t);
+  const send = createGenericSender({ home, transport, self, now });
+  const inner = command('home', { changes: ['water', 'agent_status'].flatMap(widget => [
+    { op: 'add', widget, size: 'compact' },
+    { op: 'resize', widget, size: 'expanded' },
+  ]) });
+  assert.equal((await send({ type: 'commands', innerText: JSON.stringify(inner) })).state, 'pending');
+  for (const widget of ['water', 'agent_status']) {
+    const goal = command('home', { changes: [{ op: 'goal', widget, clear: true }] });
+    await assert.rejects(send({ type: 'commands', innerText: JSON.stringify(goal) }), { code: 'schema_invalid', detail: 'no_goal' });
+  }
+});
+
 for (const fixture of loadVectors('card-links').cases) test(`card link ${fixture.name}`, () => {
   const { link, own_schemes, own_hosts, outcome, normalized, reason, field } = fixture;
   assert.deepEqual(validateCardLink(link, { own_schemes, own_hosts }), outcome === 'accepted'
@@ -81,6 +111,7 @@ test('home apply sends the configured maximum and refuses one extra change local
   let relayPosts = 0;
   const outbox = createOutbox({ home, now, relay: { postMessage: async () => ({ seq: ++relayPosts }) } });
   const runtime = {
+    home,
     send: async ({ type, inner, to, validate }) => {
       const queued = await send({ type, innerText: JSON.stringify(inner), to, validate });
       await outbox.flush();
@@ -98,12 +129,12 @@ test('home apply sends the configured maximum and refuses one extra change local
   assert.equal(relayPosts, 1);
 });
 
-test('home goal sends the journey start and date and accepts the phone’s echo', async () => {
+test('home goal sends the journey start and date and accepts the phone’s echo', async t => {
   const startDate = '2026-11-20';
   const { positionals, flags } = parseArgs(['home', 'goal', 'weight', '70', '--unit', 'kg',
     '--kind', 'journey', '--start', '90', '--start-date', startDate]);
   const sent = [];
-  const runtime = { send: async input => {
+  const runtime = { home: setup(t).home, send: async input => {
     validateSendInput({ type: input.type, innerText: JSON.stringify(input.inner) });
     sent.push(...input.inner.commands);
     return { state: 'sent' };
@@ -171,6 +202,11 @@ test('home source repeated flags require one unambiguous grant on the selected p
     state.members[readPhone].read_targets.calendar_read.allowed.push('Family');
   });
   await assert.rejects(source('calendar', '--calendar', calendars, readPhone), { code: 'invalid_input', detail: 'bad_calendar' });
+  updateHomeState(home, state => {
+    state.members[readPhone].target_ids = { calendar_read: [{ id: 'd'.repeat(32), name: 'Family' }, { id: 'e'.repeat(32), name: 'Family' }] };
+  });
+  assert.equal((await source('calendar', '--calendar', ['e'.repeat(32)], readPhone)).state, 'sent');
+  assert.deepEqual(sent.pop().inner.commands[0].changes[0].calendars, ['e'.repeat(32)]);
   assert.equal((await source('reminders', '--list', ['Shopping'], writePhone)).state, 'sent');
   await assert.rejects(source('reminders', '--list', ['Shopping'], readPhone), { code: 'invalid_input', detail: 'bad_list' });
   await assert.rejects(source('calendar', '--list', ['Family'], readPhone), { code: 'invalid_input' });
@@ -182,10 +218,10 @@ test('home source repeated flags require one unambiguous grant on the selected p
   ]);
 });
 
-test('MCP Home batches can submit named sources only when Home tools are enabled', async () => {
+test('MCP Home batches can submit named sources only when Home tools are enabled', async t => {
   const change = { op: 'source', widget: 'reminders', lists: ['Shopping', 'Trips'], target_set: 'a'.repeat(32) };
   const sent = [];
-  const runtime = { send: async input => {
+  const runtime = { home: setup(t).home, send: async input => {
     validateSendInput({ type: input.type, innerText: JSON.stringify(input.inner) });
     sent.push(input);
     return { state: 'sent', to: [input.to] };
@@ -353,4 +389,75 @@ test('home resize takes large for a card and not for a built-in widget', async (
   const resize = widget => homeCommand(['resize', widget, 'large'], {}, async () => '');
   assert.deepEqual((await resize('card:week')).body.changes, [{ op: 'resize', widget: 'card:week', size: 'large' }]);
   await assert.rejects(resize('steps'));
+});
+
+const png = 'iVBORw0KGgoAAAAAAAAAAA==', at = '2026-12-22T07:00:00Z';
+const picture = { mime: 'image/png', w: 40, h: 30, data: png, alt: 'A door' };
+const blob = { id: 'b_1', key: 'A'.repeat(43), size: 4096 };
+const lamp = { t: 'toggle', id: 'lamp', label: 'Lamp', on: true };
+const door = { t: 'button', id: 'door', label: 'Open' };
+const cam = source => ({ t: 'video', id: 'cam', source });
+const frames = (times, rest) => ({ t: 'frames', frames: times.map(time => ({ at: `2026-12-${time}`, blocks: [] })), ...rest });
+const liveCard = (...expanded) => ({ schema: 1, id: 'home', revision: 1, generated_at: at, title: 'Home', summary: 'Ready', expanded });
+const schemaFile = JSON.parse(readFileSync(new URL('../../../protocol/schemas/inner-commands.schema.json', import.meta.url)));
+const validateSchema = createLocalValidator([schemaFile]);
+
+for (const [name, blocks] of Object.entries({
+  'an inline image': [{ t: 'image', ...picture, caption: 'Front' }],
+  'a stored image': [{ t: 'image', mime: 'image/heic', w: 4000, h: 3000, blob, decorative: true }],
+  'a toggle and buttons in a row': [lamp, { t: 'row', items: [door, { ...door, id: 'bell' }] }],
+  'a countdown': [{ t: 'timer', end: at, label: 'Pasta', done: 'Ready' }],
+  'a daily set of frames': [frames(['22T06:00:00Z', '22T20:00:00Z'], { repeat: 'daily', tz: 'Europe/Vienna' })],
+  'a repeating set of frames': [frames(['22T06:00:00Z', '22T06:00:20Z'], { repeat: { every_s: 25 } })],
+  'a control inside a frame': [{ t: 'frames', frames: [{ at, blocks: [lamp, { t: 'text', text: 'Hi' }] }] }],
+  'one control in a morning and an evening frame': [{ t: 'frames', frames: [{ at, blocks: [lamp] }, { at: '2026-12-22T19:00:00Z', blocks: [lamp] }] }],
+  'a clip with a poster': [{ ...cam({ kind: 'clip', blob, mime: 'video/mp4', duration_s: 15 }), poster: picture }],
+  'live video': [cam({ kind: 'webrtc' })],
+  'a stream from this computer': [cam({ kind: 'hls', url: 'http://127.0.0.1:8080/live.m3u8' })],
+})) test(`card set accepts ${name}`, () => {
+  assert.equal(cardProblem(liveCard(...blocks)), undefined);
+  assert.doesNotThrow(() => validateSchema(command('card', { card: liveCard(...blocks) })));
+});
+
+for (const [name, blocks] of Object.entries({
+  'an image with broken base64': [{ t: 'image', ...picture, data: png.slice(0, -2) }],
+  'an image of another type than it says': [{ t: 'image', ...picture, mime: 'image/jpeg' }],
+  'an image with data and a blob': [{ t: 'image', ...picture, blob }],
+  'one id on two controls': [lamp, { ...door, id: 'lamp' }],
+  'one id outside and inside a frame': [lamp, { t: 'frames', frames: [{ at, blocks: [lamp] }] }],
+  'one control twice in one frame': [{ t: 'frames', frames: [{ at, blocks: [lamp, lamp] }] }],
+  'one control with two waiting times': [{ t: 'frames', frames: [{ at, blocks: [lamp] }, { at: '2026-12-22T19:00:00Z', blocks: [{ ...lamp, wait_s: 60 }] }] }],
+  'a daily set that changes twice around midnight': [frames(['22T00:00:00Z', '22T23:59:59Z'], { repeat: 'daily', tz: 'UTC' })],
+  'a daily set in a misspelt time zone': [frames(['22T06:00:00Z'], { repeat: 'daily', tz: 'Europe/Viena' })],
+  'a toggle in a row': [{ t: 'row', items: [lamp, door] }],
+  'a timer with an end and a start': [{ t: 'timer', end: at, start: at }],
+  'frames out of order': [frames(['22T20:00:00Z', '22T06:00:00Z'])],
+  'a daily set without a time zone': [frames(['22T06:00:00Z'], { repeat: 'daily' })],
+  'frames in a frame': [{ t: 'frames', frames: [{ at, blocks: [frames(['22T06:00:00Z'])] }] }],
+  'a stream over plain http': [cam({ kind: 'hls', url: 'http://cam.example.org/live.m3u8' })],
+})) test(`card set refuses ${name}`, () => assert.equal(cardProblem(liveCard(...blocks)), 'card_invalid'));
+
+test('card set accepts a map in any surface, frame or page and refuses one in a row', () => {
+  const map = { t: 'map', places: [{ lat: 10, lon: -30, label: 'Start' }, { lat: 10.02, lon: -30.01 }],
+    route: [[10, -30], [10.02, -30.01]], alt: 'Two stops', fallback: 'Two stops' };
+  const text = { t: 'text', text: 'Walk' };
+  const pages = { t: 'pages', pages: [{ blocks: [map] }, { blocks: [text] }] };
+  const frame = { t: 'frames', frames: [{ at, blocks: [map] }] };
+  const row = { t: 'row', items: [text, map] };
+  const commands = card => ({ v: 1, type: 'commands', commands: [{ command_id: 'walk', version: 1, op: 'action', type: 'card', card }] });
+  for (const block of [map, pages, frame]) {
+    const card = liveCard(block);
+    assert.equal(cardProblem(card), undefined);
+    assert.doesNotThrow(() => validateSchema(commands(card)));
+  }
+  assert.equal(cardProblem(liveCard(row)), 'card_invalid');
+  assert.throws(() => validateSchema(commands(liveCard(row))), { code: 'schema_invalid' });
+});
+
+test('card set refuses a map longitude outside the valid range before sending', () => {
+  const map = { t: 'map', places: [{ lat: 10, lon: 200 }], alt: 'Start' };
+  assert.equal(cardProblem(liveCard(map)), 'card_invalid');
+  assert.throws(() => validateSchema({ v: 1, type: 'commands', commands: [{
+    command_id: 'walk', version: 1, op: 'action', type: 'card', card: liveCard(map),
+  }] }), { code: 'schema_invalid' });
 });

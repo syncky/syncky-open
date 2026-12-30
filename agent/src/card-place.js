@@ -1,12 +1,12 @@
-import { LocalStateError } from './config.js';
-import { homeActionOutput, phoneFor, sendHomeAction, waitHomeAction, waitSeconds } from './home-action-results.js';
+import { LocalStateError, errorDetail } from './config.js';
+import { errorHint, homeActionHint, safeErrorCode } from './error-guidance.js';
+import { currentResult, homeActionOutput, phoneFor, runHomeAction, sendHomeAction, waitHomeAction, waitSeconds } from './home-action-results.js';
 import { isCardId, isHomeWidget, validHomeResult } from './home-cards.js';
 import { readHomeState } from './home-state.js';
 import { committedInboxRecord, iterateInbox } from './inbox.js';
 import { retryHomeLock } from './thin-lock.js';
 
-function placementOptions(request, { place, size, 'save-layout': layout }) {
-  const card = request.rawCard === undefined ? request.body.card : JSON.parse(request.rawCard);
+function placementOptions(card, { place, size, 'save-layout': layout }) {
   const invalid = () => new LocalStateError('invalid_input', 'invalid card placement');
   if (!isCardId(card?.id) || (layout !== undefined && !isCardId(layout))
       || (size !== undefined && !['compact', 'expanded', 'large'].includes(size))) throw invalid();
@@ -17,15 +17,28 @@ function placementOptions(request, { place, size, 'save-layout': layout }) {
   return { widget, size, layout, anchor: { [match[1]]: match[2] } };
 }
 
-function destination(home, to) {
+function lastSnapshot(home, to) {
   const state = readHomeState(home), phone = phoneFor(state, to);
   let latest;
   for (const { record } of iterateInbox(home, { snapshot: true })) {
     if (record.from === phone.member_id && record.kind === 'data' && record.type === 'home_result'
         && record.public_key === phone.public_key && committedInboxRecord(record, state)
-        && (!latest || record.seq > latest.seq) && record.inner?.home && validHomeResult(record.inner)) latest = record;
+        && record.inner?.home && validHomeResult(record.inner)) latest = record;
   }
-  return { to: phone.member_id, snapshot: latest?.inner.home };
+  return { to: phone.member_id, snapshot: latest?.inner.home, removed: phone.removed_cards ?? [] };
+}
+
+async function destination(runtime, to, id) {
+  const { removed, ...found } = await retryHomeLock(() => lastSnapshot(runtime.home, to));
+  const removal = removed.find(row => row.id === id);
+  if (!found.snapshot || !removal) return found;
+  const refused = async id => (await currentResult(runtime, 'card', id, found.to)).state === 'refused';
+  const allRefused = async ids => {
+    for (const id of ids) if (!await refused(id)) return false;
+    return true;
+  };
+  if (await allRefused(removal.removals) || !await allRefused(removal.sent_again)) return found;
+  return { ...found, snapshot: { ...found.snapshot, tiles: found.snapshot.tiles.filter(tile => tile.widget !== `card:${id}`) } };
 }
 
 const revisionReason = reason => reason === 'revision_required' || reason === 'home_changed';
@@ -41,27 +54,42 @@ function placementRequest({ widget, anchor, size, layout }, snapshot, reason) {
 }
 
 export async function runCardPlace(runtime, request, flags, options) {
-  const seconds = waitSeconds(flags), placement = placementOptions(request, flags);
-  const { to, snapshot } = await retryHomeLock(() => destination(runtime.home, flags.to));
-  const original = placementRequest(placement, snapshot);
-  const send = (homeRequest, dependency) => sendHomeAction(runtime, 'home', homeRequest, to, options, dependency);
+  if (flags.place === undefined) return runHomeAction(runtime, 'card', request, flags, options);
+  if (flags['no-place'] === true) throw new LocalStateError('invalid_input', 'choose either --place or --no-place');
+  const placement = placementOptions(request.rawCard === undefined ? request.body.card : JSON.parse(request.rawCard), flags);
+  const seconds = waitSeconds(flags);
+  const { to, snapshot } = await destination(runtime, flags.to, placement.widget.slice('card:'.length));
   const card = await sendHomeAction(runtime, 'card', request, to, options);
   if (card.state === 'refused') return { ...card, placement: { state: 'not_sent' } };
+
+  const original = placementRequest(placement, snapshot);
+  const send = async (homeRequest, dependency) => {
+    try { return await sendHomeAction(runtime, 'home', homeRequest, to, options, dependency); }
+    catch (error) {
+      if (error.name === 'AbortError') throw error;
+      const local_code = safeErrorCode(error), details = errorDetail(error);
+      return { state: details.detail === 'save_unknown' ? 'unknown' : 'not_sent', local_code, ...details, hint: homeActionHint('home', details.detail ?? local_code, details) ?? errorHint(local_code, details.detail, details) };
+    }
+  };
   const initial = await send(original, card.receipt.state === 'pending' ? card.receipt.msg_id : undefined);
-  if (!seconds) return { ...card, placement: initial };
+  if (!seconds || !initial.receipt) return { ...card, placement: initial };
 
   const deadline = options.now().getTime() + seconds * 1000;
-  const wait = result => waitHomeAction(runtime, 'home', result, deadline, options);
+  const wait = result => result.receipt ? waitHomeAction(runtime, 'home', result, deadline, options) : result;
   const inTime = () => options.now().getTime() < deadline;
   const first = await wait(initial);
   const reason = retryableFailure(first, original, placement.widget);
-  const waitCard = () => waitHomeAction(runtime, 'card', card, deadline, options);
+  const again = async request => {
+    const next = await send(request);
+    return next.receipt ? wait(next) : { ...first, corrected: next.state, local_code: next.local_code, hint: next.hint };
+  };
+  const waitCard = () => waitHomeAction(runtime, 'card', card, deadline, options, request);
   const finish = async (placement, cardResult) => ({ ...(cardResult ?? await waitCard()), placement });
   if (!reason || !inTime()) return finish(first);
   if (reason === 'unknown_widget') {
     const cardResult = await waitCard();
     if (cardResult.outcome?.status !== 'applied' || !inTime()) return finish(first, cardResult);
-    return finish(await wait(await send(original)), cardResult);
+    return finish(await again(original), cardResult);
   }
 
   let fresh = first.home;
@@ -71,7 +99,7 @@ export async function runCardPlace(runtime, request, flags, options) {
     fresh = status.home;
   }
   const retry = placementRequest(placement, fresh, reason);
-  return finish(await wait(await send(retry)));
+  return finish(await again(retry));
 }
 
 function retryableFailure(first, original, widget) {
@@ -84,6 +112,7 @@ function retryableFailure(first, original, widget) {
 }
 
 function summary(card, home) {
+  if (home.local_code && ['not_sent', 'unknown'].includes(home.state)) return `card ${card.state === 'pending' ? 'queued' : card.state}, Home request ${home.state === 'unknown' ? 'may be queued' : 'not sent'} (${home.detail ?? home.local_code}) ${home.hint.replaceAll('\n', ' ')}`;
   if (card.state === 'refused') return home.state === 'not_sent' || home.receipt?.attempts === 0
     ? 'card refused, Home not sent' : 'card refused';
   if (['applied', 'allowed'].includes(home.state)) return 'placed';
@@ -96,6 +125,7 @@ function summary(card, home) {
 }
 
 export function cardPlaceOutput({ placement, ...card }) {
-  const home = placement.state === 'not_sent' ? 'not sent\n' : homeActionOutput(placement);
+  if (!placement) return homeActionOutput(card);
+  const home = placement.state === 'not_sent' ? 'not sent\n' : placement.receipt || placement.command_id ? homeActionOutput(placement) : 'state unknown\n';
   return `card ${homeActionOutput(card)}Home ${home}${summary(card, placement)}\n`;
 }

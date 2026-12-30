@@ -37,7 +37,7 @@ The optional encrypted `sync.actions` field reports which agent actions the phon
 
 Action commands use the existing `commands` data row with one action kind per batch. The envelope carries a matching `feature` label and, for `find_phone`, `wake: "urgent"`. These fields extend the envelope outside the signed message table. See [envelope order and action labels](README.md#health-access-controls).
 
-Every named control and all five data types (`sync`, `commands`, `diagnostics`, `calendar_events`, `reminders`) are listed. The last two are the phone's answers to read requests; their 180000-byte `target_inner_bytes` is a sender part target. See [reading calendars and reminders](README.md#reading-calendars-and-reminders-clipboard-on-request). The `default` rule permits feature extension without a transport type registry. It does not define feature schemas, permissions, consent, units, command policy or lifecycle handling.
+Every named control and all seven data types (`sync`, `commands`, `diagnostics`, `calendar_events`, `reminders`, `calendar_busy`, `home_result`) are listed. The last four are the phone's answers. The 180000-byte `target_inner_bytes` of `calendar_events` and `reminders` is a sender part target. See [reading calendars and reminders](README.md#reading-calendars-and-reminders-clipboard-on-request). The `default` rule permits feature extension without a transport type registry. It does not define feature schemas, permissions, consent, units, command policy or lifecycle handling.
 
 ## Markers, bytes and consumers
 

@@ -19,8 +19,8 @@ import { acquireHomeLock, atomicPrivateWrite } from '../../src/protected-files.j
 import { RETRY_POLICY } from '../../src/relay-client.js';
 import { buildPairUri, parsePairUri } from '../../src/pair-uri.js';
 import { loadVectors } from '../../src/protocol-files.js';
-import { b64uDecode } from '../../src/encoding.js';
-import { PAIRING_ACCESS_NOTICE } from '../../src/pairing-access.js';
+import { b64uDecode, formatTimestamp } from '../../src/encoding.js';
+import { PAIRING_ACCESS_NOTICE, PAIRING_REPLY_MS } from '../../src/pairing-access.js';
 import { createOutbox } from '../../src/outbox.js';
 import { isShortPairUri, linkFingerprint } from '../../src/pair-link.js';
 import { fixture as localHome, identity, keys } from '../support/thin-home.js';
@@ -201,6 +201,68 @@ function shortFixture(t, { origin = 'https://relay.syncky.app', name = 'Lab', ur
   };
   return { home, requests, start, cli, advance };
 }
+
+const pairingDayMs = 24 * 60 * 60 * 1000;
+
+test('a relay cannot keep a new pairing open for years or accept a correct pick after its capped reply window', async t => {
+  for (const late of [false, true]) await t.test(late ? 'pick just after the deadline' : 'pick just before the deadline', async t => {
+    const { home, now, clock, pending } = pairingWaitHome(t);
+    const answerAt = clock.now() + 1123;
+    const limit = Math.floor((answerAt + pairingDayMs) / 1000) * 1000;
+    const expires_at = formatTimestamp(answerAt + 365 * 5 * pairingDayMs);
+    const member = { member_id: keys.dev1.member_id, role: 'device', public_key: keys.dev1.pk, pairing_id: pending.pairing_id };
+    const fetch = async url => {
+      switch (new URL(url).pathname) {
+        case '/v1/pairings':
+          clock.advance(answerAt - clock.now());
+          return Response.json({ pairing_id: pending.pairing_id, hub_id: identity.hub_id, expires_at, public_join: true }, { status: 201 });
+        case `/v1/pairings/${pending.pairing_id}`:
+          return Response.json({ ...member, expires_at, status: 'completed', completed_at: now().toISOString() });
+        case '/v1/members': return Response.json({ members: [{ ...member, expires_at }] });
+        default: assert.fail('unexpected relay request');
+      }
+    };
+    const result = await runCli(['--home', home, 'pair', '--json', '--no-qr-png'], { fetch, now });
+    assert.equal(result.code, 0, result.stderr);
+    const shown = JSON.parse(result.stdout), row = () => readHomeState(home).pairings[shown.pairing_id];
+    const expected = formatTimestamp(limit);
+    assert.equal(shown.expires_at, expected);
+    assert.equal(readPairingFile(home).expires_at, expected);
+    assert.equal(row().expires_at, expected);
+
+    const runtime = createRuntime({ home, now, fetch, env: {} });
+    const service = createPairingService({ home, now, relay: runtime.relay, publicKey: keys.agent.pk, agentName: 'Test' });
+    assert.equal((await service.refreshPairing(shown.pairing_id)).status, 'completed');
+    assert.equal(row().expires_at, expected);
+    clock.advance(limit + PAIRING_REPLY_MS + (late ? 1 : -1) - clock.now());
+    const pick = await delivery(runtime.transport, 1, { v: 1, type: 'pair_pick', choice: shown.code.split(' ').at(-1) });
+    const outcome = await runtime.inbound.receive(pick);
+    const saved = readHomeState(home).members[member.member_id];
+    if (late) {
+      assert.deepEqual(outcome, { status: 'poison', code: 'pair_pick_wrong' });
+      assert.equal(saved.pick_failed, true);
+      assert.equal(saved.state, 'joined');
+    } else {
+      assert.equal(outcome.status, 'stored');
+      assert.equal(saved.state, 'confirmed');
+    }
+  });
+});
+
+test('pairing preserves relay expiry timestamps within the local lifetime limit', async t => {
+  for (const offset of [0, -600_000]) {
+    const { home, now, clock, pending } = pairingWaitHome(t);
+    clock.advance(123);
+    const expires_at = new Date(clock.now() + pairingDayMs + offset).toISOString().replace('Z', '000Z');
+    const fetch = async () => Response.json({ pairing_id: pending.pairing_id, hub_id: identity.hub_id, expires_at, public_join: true }, { status: 201 });
+    const result = await runCli(['--home', home, 'pair', '--json', '--no-qr-png'], { fetch, now });
+    assert.equal(result.code, 0, result.stderr);
+    const shown = JSON.parse(result.stdout);
+    assert.equal(shown.expires_at, expires_at);
+    assert.equal(readPairingFile(home).expires_at, expires_at);
+    assert.equal(readHomeState(home).pairings[shown.pairing_id].expires_at, expires_at);
+  }
+});
 
 test('a relay without the link endpoint gets a long v3 link', async t => {
   const f = shortFixture(t, { store: () => Response.json({ error: 'not_found' }, { status: 404 }) });
@@ -1113,4 +1175,16 @@ test('pair refuses an unbound labelled scheme before creating a relay pairing', 
     relay: { baseUrl: 'https://relay.syncky.app', createPairing: async () => { calls++; } } });
   await assert.rejects(service.startPairing(), { code: 'invalid_url_scheme' });
   assert.equal(calls, 0);
+});
+
+test('a malformed completion time cannot enter a pairing result or bind a phone', async t => {
+  const { home, now, pending } = pairingWaitHome(t, { heartbeat: 'off', fast_path: 'off' });
+  const started = await startLegacyPairing(home, { now, fetch: () => Response.json(pending) });
+  const member = { member_id: keys.dev1.member_id, role: 'device', public_key: keys.dev1.pk };
+  const relay = { getPairing: async () => ({ ...member, status: 'completed', completed_at: `${now().toUTCString()} (untrusted\ncomment)` }),
+    listMembers: async () => ({ members: [member] }) };
+  const pairing = createPairingService({ home, relay, publicKey: keys.agent.pk, agentName: 'Test', now });
+  await assert.rejects(pairing.refreshPairing(started.pairing_id), { code: 'invalid_response' });
+  assert.equal(readHomeState(home).members[member.member_id], undefined);
+  assert.equal(readHomeState(home).pairings[started.pairing_id].status, 'pending');
 });

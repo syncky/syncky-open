@@ -1,21 +1,25 @@
 import { commandConfirmNumbers, confirmNumber } from './confirm-number.js';
+import { join } from "node:path";
 import Ajv from "ajv/dist/2020.js";
 import { LocalStateError } from "./config.js";
 import { b64uDecode, formatTimestamp, parseTimestamp, toHex } from "./encoding.js";
-import { randomBytes } from './crypto.js';
+import { hmacSha256, randomBytes } from './crypto.js';
 import { uuidv7 } from './ids.js';
-import { cipherEntries, readHomeState, createCipherFiles, updateHomeState } from "./home-state.js";
-import { actionKindOf, LEGACY_CONTROL_ENVELOPE_BYTES, parseRawInner } from "./thin-transport.js";
+import { cipherEntries, readHomeState, createCipherFiles, recordCardRemovals, updateHomeState } from "./home-state.js";
+import { actionKindOf, cardSignalProblem, LEGACY_CONTROL_ENVELOPE_BYTES, parseRawInner } from "./thin-transport.js";
 import { retryHomeLock } from "./thin-lock.js";
 import { accessRequestFits, normalizeAccessRequest, nonWritableAccessTypes, scopeReleaseProblem, validateAccessScope } from './access-scope.js';
 import { recordScopeRelease } from './scope-release.js';
 import { allowedItems, coveredReads, localAccessReply, recordLocalAnswers } from './local-answers.js';
 import { v1AccessMember, V1_ACCESS_TTL_MS } from './pairing-access.js';
-import { ACCESS_SIZE_HINT, DIAGNOSTICS_TTL_HINT, errorHint } from './error-guidance.js';
+import { ACCESS_SIZE_HINT, CLIPBOARD_REQUEST_WAITS, DIAGNOSTICS_TTL_HINT, errorHint, homeActionHint, safeErrorCode } from './error-guidance.js';
+import { privateStat } from './protected-files.js';
 
 import { responseCorrelations, responseWaitKey } from "./response-waits.js";
-import { hasNonFiniteNumber, homeActionCheck, isHomeAction } from './home-cards.js';
+import { LARGE_WIDGET_FALLBACK, cardByteLimit, hasNonFiniteNumber, homeActionCheck, homeStackChangeProblem, isHomeAction, lacksHomeStacks, liveCardProblem, withoutLargeWidgets } from './home-cards.js';
 import { homeSkillSchemas } from './home-skill-document.js';
+import { invalidCardField, unknownCardFields } from './card-fields.js';
+import { askQuickConnection } from './quick-connection.js';
 
 export { normalizeAccessRequest } from './access-scope.js';
 
@@ -101,22 +105,53 @@ function countedSchemas(schemas) {
   return [...schemas.filter(doc => doc.$id !== home.$id), home];
 }
 
-function validateCountedAction(validate, feature, inner, innerText, config) {
+function validateCountedAction(validate, feature, inner, innerText, config, phone) {
   if (hasNonFiniteNumber(inner)) throw new LocalStateError("schema_invalid", "local schema validation failed");
+  const card = feature === 'card' ? inner.commands?.[0]?.card : undefined;
   let check;
-  try { check = homeActionCheck(feature, inner, innerText, config); }
+  try { check = homeActionCheck(feature, inner, innerText, config, phone); }
   catch { throw new LocalStateError("schema_invalid", "local schema validation failed"); }
   try { validate(check.schemaInner ?? inner); }
   catch (error) {
-    if (!['too_many_changes', 'bad_sources', 'too_large'].includes(check.problem)) throw error;
+    if (!check.max_frames && !['too_many_changes', 'bad_sources', 'too_large'].includes(check.problem)) {
+      const field = card && invalidCardField(card);
+      throw field ? new LocalStateError("schema_invalid", "local schema validation failed", { detail: "card_invalid", field }) : error;
+    }
   }
-  if (check.problem) throw new LocalStateError("schema_invalid", "local schema validation failed", { detail: check.problem });
-  return check.warnings;
+  if (check.problem) {
+    const cardBytes = feature === 'card' && check.problem === 'too_large' ? cardByteLimit(phone) : undefined;
+    const limits = { card_bytes: cardBytes, max_frames: check.max_frames, ...(check.problem === 'card_invalid' && !check.max_frames && { field: check.field }) };
+    throw new LocalStateError("schema_invalid", cardBytes === undefined && !check.max_frames ? "local schema validation failed"
+      : homeActionHint('card', check.problem, limits), { detail: check.problem, ...limits });
+  }
+  return card ? [...check.warnings, ...unknownCardFields(card)] : check.warnings;
 }
 
-export function validateSendInput({ type, innerText }, schemas = []) {
+// Keyed, because a card ID such as "daily" can be guessed from a plain hash in the queue file.
+function orderKeys(inner, memberId, privateKey) {
+  if (!Array.isArray(inner.commands)) return [];
+  const objects = inner.commands.flatMap(command => {
+    if (command?.op !== "action") return [];
+    const { type, card, remove, changes, item } = command;
+    if (type === "card") return [[type, (remove ?? card).id]];
+    if (type === "home") return changes.every(change => change.op === "status") ? [] : [[type]];
+    return typeof item === "string" ? [[type, item]] : [];
+  });
+  return [...new Set(objects.map(object => toHex(hmacSha256(privateKey,
+    new TextEncoder().encode(JSON.stringify(["syncky-order-v1", memberId, ...object]))).subarray(0, 16))))];
+}
+
+const isCardSignal = inner => inner.type === "commands" && inner.commands?.[0]?.type === "card_signal";
+
+function validateCardSignal(inner, innerText) {
+  const detail = cardSignalProblem(inner, innerText);
+  if (detail) throw new LocalStateError("schema_invalid", "invalid card signal", { detail });
+}
+
+export function validateSendInput({ type, innerText, phone }, schemas = []) {
   const { inner, feature } = sendInner(type, innerText);
-  const warnings = isHomeAction(feature) ? validateCountedAction(createLocalValidator(countedSchemas(schemas)), feature, inner, innerText) : [];
+  if (isCardSignal(inner)) { validateCardSignal(inner, innerText); return { valid: true }; }
+  const warnings = isHomeAction(feature) ? validateCountedAction(createLocalValidator(countedSchemas(schemas)), feature, inner, innerText, undefined, feature === "card" ? phone : null) : [];
   if (!isHomeAction(feature)) createLocalValidator(schemas)(inner);
   return { valid: true, ...(warnings.length && { warnings }) };
 }
@@ -131,17 +166,25 @@ function ifFreeCommands(inner, feature, target) {
   return commands;
 }
 
-export function createGenericSender({ home, transport, self, now = () => new Date(), fs, schemas = [], homeLinkConfig }) {
+export function createGenericSender({ home, transport, self, now = () => new Date(), fs, schemas = [], homeLinkConfig, onDeferred = () => {} }) {
   const validateLocal = createLocalValidator(schemas), outbox = createCipherFiles(home, "outbox", { fs });
+  // The queue sends every file it finds, also one whose save reported a fault after the rename.
+  const isQueued = (id, error) => {
+    try { return privateStat(join(home, "outbox", `${id}.json`), { fs, optional: true }) !== null; }
+    catch { throw new LocalStateError(safeErrorCode(error), "the outbox cannot be read", { detail: "save_unknown" }); }
+  };
   let validateCounted;
-  return async ({ type, innerText, to, validate = false, dependsOn }, intent) => {
+  return async ({ type, innerText, to, validate = false, dependsOn, onQueued, questionCard }, intent) => {
     const { inner, feature } = sendInner(type, innerText);
     normalizeAccessRequest(inner);
     // The phone never answers a release, so a malformed one would vanish without a trace.
-    let cardWarnings = [];
-    if (isHomeAction(feature)) cardWarnings = validateCountedAction(validateCounted ??= createLocalValidator(countedSchemas(schemas)), feature, inner, innerText, homeLinkConfig);
-    else if (validate || inner.type === "scope_release") validateLocal(inner);
-    else validateDiagnosticsRequest(inner);
+    let warnings = [];
+    if (isCardSignal(inner)) validateCardSignal(inner, innerText);
+    else if (feature === "home") warnings = validateCountedAction(validateCounted ??= createLocalValidator(countedSchemas(schemas)), feature, inner, innerText, homeLinkConfig, null);
+    else if (feature !== "card") {
+      if (validate || inner.type === "scope_release") validateLocal(inner);
+      else validateDiagnosticsRequest(inner);
+    }
     if (!validate && inner.type === 'access_request') {
       const names = value => Array.isArray(value) ? value.filter(name => typeof name === 'string') : [];
       const scope = { request_ref: inner.request_ref, read: names(inner.read), write: names(inner.write) };
@@ -161,6 +204,26 @@ export function createGenericSender({ home, transport, self, now = () => new Dat
     if (to === undefined && targets.length !== 1) throw new LocalStateError("ambiguous_target", "select one confirmed phone");
     if (!targets[0] || targets[0].state !== "confirmed" || targets[0].unpair_reason != null || [true, "1"].includes(state.transport.hub_revoked) || [true, "1"].includes(state.transport.hub_deleted)) throw new LocalStateError("target_not_confirmed", "target is not confirmed");
     const target = targets[0], at = now().getTime(), findPhone = feature === "find_phone";
+    if (feature === "card" && !isCardSignal(inner)) {
+      warnings = validateCountedAction(validateCounted ??= createLocalValidator(countedSchemas(schemas)), feature, inner, innerText, homeLinkConfig, target);
+    }
+    if (feature === "home" && inner.commands.some(command => lacksHomeStacks(command, target.home_stacks))) {
+      throw new LocalStateError("action_unavailable", homeActionHint("home", "stacks_unsupported"), { detail: "stacks_unsupported" });
+    }
+    if (feature === "home") {
+      const command = inner.commands[0];
+      const problem = command.changes.filter(change => change.op === 'stack_set').map(change => homeStackChangeProblem(change, target)).find(Boolean);
+      if (problem) throw new LocalStateError("schema_invalid", "local schema validation failed", { detail: problem });
+      const fitted = withoutLargeWidgets(command.changes, target);
+      if (fitted.fallback) {
+        command.changes = fitted.changes;
+        innerText = JSON.stringify(inner);
+        warnings.push(LARGE_WIDGET_FALLBACK);
+      }
+    }
+    const liveProblem = Array.isArray(inner.commands) ? inner.commands.map(command => liveCardProblem(target, command, warnings)).find(Boolean) : undefined;
+    if (liveProblem?.code === 'quick_connection_required') await askQuickConnection(home, 'send', now, { fs }).catch(() => {});
+    if (liveProblem) throw new LocalStateError(liveProblem.code, errorHint(liveProblem.code, liveProblem.detail), { detail: liveProblem.detail });
     const checkedEvents = ifFreeCommands(inner, feature, target);
     let warning;
     if (feature === "notification" && !target.actions?.includes("question")) {
@@ -177,6 +240,10 @@ export function createGenericSender({ home, transport, self, now = () => new Dat
     if (findPhone && (target.role !== "device" || !target.actions?.includes("find_phone"))) {
       throw new LocalStateError("action_unavailable", errorHint("action_unavailable"));
     }
+    if (feature === "clipboard_read" && !target.actions?.includes("clipboard_read")) {
+      throw new LocalStateError("action_unavailable", errorHint("action_unavailable", "clipboard_request_off"), { detail: "clipboard_request_off" });
+    }
+    if (feature === "clipboard_read") warning = CLIPBOARD_REQUEST_WAITS;
     const covered = !intent && inner.type === 'access_request' ? coveredReads(inner, target, at) : [];
     if (covered.length) {
       await retryHomeLock(() => updateHomeState(home, s => {
@@ -194,6 +261,10 @@ export function createGenericSender({ home, transport, self, now = () => new Dat
       createdAt: intent?.created_at ?? now().toISOString(), ...(intent && { msgId: intent.msg_id }) }));
     const entry = await retryHomeLock(() => ({ msg_id: envelope.msg_id, kind: envelope.kind, type, to: [target.member_id], lane: transport.lane(envelope), body: transport.serialize(envelope), state: "pending", attempts: 0, next_attempt_at: 0 }));
     if (dependsOn !== undefined) entry.depends_on = dependsOn;
+    const keys = orderKeys(inner, target.member_id, self.privateKey);
+    if (keys.length) entry.order_keys = keys;
+    const question = feature === "notification" && inner.commands.length === 1 && inner.commands[0].type === "question" ? inner.commands[0] : undefined;
+    if (question) entry.question = { expires_at: question.expires_at, ...(questionCard && { card: questionCard }) };
     if (intent) entry.pairing_id = intent.pairing_id;
     const waits = responseCorrelations(inner, target, now().getTime(), {
       largeAccess: type === 'access_request' && Buffer.byteLength(entry.body) > LEGACY_CONTROL_ENVELOPE_BYTES,
@@ -204,17 +275,28 @@ export function createGenericSender({ home, transport, self, now = () => new Dat
       const checked = responseCorrelations({ ...inner, commands: checkedEvents }, target, at);
       entry.if_free_waits = Object.fromEntries(checked.map(w => [responseWaitKey(w), true]));
     }
-    const saved = await retryHomeLock(() => outbox.put(entry, { pairingGuard: intent && allowedIntent }));
+    let saved;
+    try { saved = await retryHomeLock(() => outbox.put(entry, { pairingGuard: intent && allowedIntent })); }
+    catch (error) {
+      if (intent || !isQueued(entry.msg_id, error)) throw error;
+      onDeferred(error);
+    }
     if (intent && !saved) return null;
+    onQueued?.();
+    if (feature === "card" && !isCardSignal(inner) && (target.removed_cards || inner.commands.some(command => command.remove))) {
+      await retryHomeLock(() => updateHomeState(home, s => {
+        if (s.members[target.member_id]) recordCardRemovals(s, s.members[target.member_id], inner.commands);
+      }, { fs })).catch(onDeferred);
+    }
     if (inner.type === "scope_release") await retryHomeLock(() => updateHomeState(home, s => {
       if (s.members[target.member_id]) recordScopeRelease(s.members[target.member_id], inner, entry.msg_id, now().getTime(), cipherEntries(home, "outbox", { fs }));
-    }, { fs }));
+    }, { fs })).catch(onDeferred);
     return { msg_id: entry.msg_id, kind: entry.kind, type, to: entry.to, state: entry.state,
       ...(inner.type === 'commands' && waits.length === 1 && waits[0].kind === 'command' && { confirm_number: confirmNumber({
         hubId: state.identity.hub_id, from: self.memberId, commandId: waits[0].command_id, version: waits[0].version }) }),
       ...(inner.type === 'commands' && waits.length > 1 && { confirm_numbers: commandConfirmNumbers(waits.filter(w => w.kind === 'command'),
         { hub_id: state.identity.hub_id, member_id: self.memberId }) }),
-      ...(warning && { warning }), ...(cardWarnings.length && { warnings: cardWarnings }),
+      ...(warning && { warning }), ...(warnings.length && { warnings }),
       ...(covered.length && { answered_locally: { read: allowedItems(covered), write: [] } }) };
   };
 }

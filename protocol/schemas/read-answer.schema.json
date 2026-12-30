@@ -68,6 +68,11 @@
         {
           "type": "object", "additionalProperties": false, "required": ["layout"],
           "properties": { "layout": { "$ref": "#/$defs/home_layout_id" } }
+        },
+        {
+          "description": "The answer to every stack_show the phone takes. It does not say whether the tile shows.",
+          "type": "object", "additionalProperties": false, "required": ["accepted"],
+          "properties": { "accepted": { "type": "boolean", "const": true } }
         }
       ]
     },
@@ -108,7 +113,8 @@
           "health_widgets_off", "cards_off", "needs_agent_toolkit", "already_on_home", "not_on_home",
           "unknown_widget", "unknown_position", "invalid_size", "no_goal", "goal_out_of_range",
           "event_widgets_off", "bad_calendar", "bad_list",
-          "unknown_layout", "unknown_rule", "too_many_layouts", "too_many_rules", "id_in_use", "too_many_widgets", "revision_required", "home_changed"
+          "unknown_layout", "unknown_rule", "too_many_layouts", "too_many_rules", "id_in_use", "too_many_widgets", "unknown_stack", "too_many_stacks", "cannot_stack", "not_in_stack", "rate_limited",
+          "revision_required", "home_changed"
         ] }
       }
     },
@@ -491,6 +497,26 @@
           "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"reason":{"const":"too_many_widgets"}}}]}}}
         },
         {
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"reason":{"const":"unknown_stack"}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"reason":{"const":"unknown_stack"}}}]}}}
+        },
+        {
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"reason":{"const":"too_many_stacks"}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"reason":{"const":"too_many_stacks"}}}]}}}
+        },
+        {
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"reason":{"const":"cannot_stack"}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"reason":{"const":"cannot_stack"}}}]}}}
+        },
+        {
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"reason":{"const":"not_in_stack"}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"reason":{"const":"not_in_stack"}}}]}}}
+        },
+        {
+          "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"reason":{"const":"rate_limited"}}}}},
+          "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"reason":{"const":"rate_limited"}}}]}}}
+        },
+        {
           "if": {"type":"object","properties":{"failed":{"type":"object","properties":{"reason":{"const":"revision_required"}}}}},
           "then": {"type":"object","properties":{"failures":{"type":"array","prefixItems":[{"type":"object","properties":{"reason":{"const":"revision_required"}}}]}}}
         },
@@ -509,8 +535,12 @@
         "showing": { "anyOf": [{ "$ref": "#/$defs/home_layout_id" }, { "type": "null" }] },
         "schedule": { "$ref": "#/$defs/home_snapshot_schedule" },
         "layouts": { "type": "array", "items": { "$ref": "#/$defs/home_snapshot_layout" } },
+        "stacks": {
+          "type": "array", "items": { "$ref": "#/$defs/home_snapshot_stack" },
+          "description": "Present only when the command lists stacks in accepts. The members also stay in tiles, next to each other."
+        },
         "goals": { "type": "array", "items": { "type": "object" }, "description": "Reserved for a later app version; receivers accept and ignore it." },
-        "truncated": { "const": true, "description": "The whole Home did not fit one reply: goals, then saved layouts, schedule rules and tiles were left out from the end until it fit." }
+        "truncated": { "const": true, "description": "The whole Home did not fit one reply: goals, then stacks, saved layouts, schedule rules and tiles were left out from the end until it fit." }
       }
     },
     "home_snapshot_tile": {
@@ -523,6 +553,18 @@
         "widget": { "$ref": "#/$defs/home_result_widget" },
         "size": { "enum": ["compact", "expanded", "large"] },
         "hidden": { "type": "boolean" }
+      }
+    },
+    "home_snapshot_stack": {
+      "description": "One stack as the owner set it up. It does not say which tile shows now.",
+      "type": "object", "additionalProperties": false, "required": ["stack", "widgets", "size", "interval_s", "order", "allow_show"],
+      "properties": {
+        "stack": { "$ref": "#/$defs/home_layout_id" },
+        "widgets": { "type": "array", "minItems": 2, "uniqueItems": true, "items": { "$ref": "#/$defs/home_result_widget" } },
+        "size": { "enum": ["compact", "expanded", "large"] },
+        "interval_s": { "type": "integer", "minimum": 0 },
+        "order": { "type": "string", "enum": ["in_turn", "smart"] },
+        "allow_show": { "type": "boolean", "description": "True when the owner lets the requesting agent bring a tile of this stack to the front." }
       }
     },
     "home_snapshot_schedule": {

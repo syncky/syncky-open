@@ -1377,6 +1377,73 @@
       "dropped": []
     },
     {
+      "name": "sync_target_ids",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"calendar_event\"],\"action_targets\":{\"calendar_event\":{\"default\":\"Work\",\"allowed\":[\"Work\"],\"set\":\"0123456789abcdef0123456789abcdef\"}},\"target_ids\":{\"calendar_event\":[{\"id\":\"00112233445566778899aabbccddeeff\",\"name\":\"Work\"},{\"id\":\"ffeeddccbbaa99887766554433221100\",\"name\":\"Work\"}]}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": [
+          "calendar_event"
+        ],
+        "action_targets": {
+          "calendar_event": {
+            "default": "Work",
+            "allowed": [
+              "Work"
+            ],
+            "set": "0123456789abcdef0123456789abcdef"
+          }
+        },
+        "target_ids": {
+          "calendar_event": [
+            {
+              "id": "00112233445566778899aabbccddeeff",
+              "name": "Work"
+            },
+            {
+              "id": "ffeeddccbbaa99887766554433221100",
+              "name": "Work"
+            }
+          ]
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "sync_target_ids_malformed_dropped",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"calendar_event\"],\"action_targets\":{\"calendar_event\":{\"default\":\"Work\",\"allowed\":[\"Work\"]}},\"target_ids\":{\"calendar_event\":[{\"id\":\"Work\",\"name\":\"Work\"}]}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": [
+          "calendar_event"
+        ],
+        "action_targets": {
+          "calendar_event": {
+            "default": "Work",
+            "allowed": [
+              "Work"
+            ]
+          }
+        }
+      },
+      "dropped": [
+        "/target_ids"
+      ]
+    },
+    {
       "name": "sync_read_targets_with_default_dropped",
       "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"calendar_read\"],\"read_targets\":{\"calendar_read\":{\"default\":\"Work\",\"allowed\":[\"Work\"],\"set\":\"0123456789abcdef0123456789abcdef\"}}}",
       "expect": "ok",
@@ -3640,6 +3707,60 @@
       "dropped": []
     },
     {
+      "name": "commands_card_map",
+      "json": "{\"v\":1,\"type\":\"commands\",\"commands\":[{\"command_id\":\"walk\",\"version\":1,\"op\":\"action\",\"type\":\"card\",\"card\":{\"schema\":1,\"id\":\"walk\",\"revision\":1,\"generated_at\":\"2026-10-11T08:00:00Z\",\"title\":\"Walk\",\"summary\":\"Two stops\",\"compact\":[{\"t\":\"map\",\"places\":[{\"lat\":10.0,\"lon\":-30.0,\"label\":\"Start\"},{\"lat\":10.01,\"lon\":-30.01}],\"route\":[[10.0,-30.0],[10.01,-30.01]],\"alt\":\"Two stops\",\"fallback\":\"Two stops\"}]}}]}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "commands",
+        "commands": [
+          {
+            "command_id": "walk",
+            "version": 1,
+            "op": "action",
+            "type": "card",
+            "card": {
+              "schema": 1,
+              "id": "walk",
+              "revision": 1,
+              "generated_at": "2026-10-11T08:00:00Z",
+              "title": "Walk",
+              "summary": "Two stops",
+              "compact": [
+                {
+                  "t": "map",
+                  "places": [
+                    {
+                      "lat": 10,
+                      "lon": -30,
+                      "label": "Start"
+                    },
+                    {
+                      "lat": 10.01,
+                      "lon": -30.01
+                    }
+                  ],
+                  "route": [
+                    [
+                      10,
+                      -30
+                    ],
+                    [
+                      10.01,
+                      -30.01
+                    ]
+                  ],
+                  "alt": "Two stops",
+                  "fallback": "Two stops"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "dropped": []
+    },
+    {
       "name": "commands_question_action",
       "json": "{\"v\":1,\"type\":\"commands\",\"commands\":[{\"command_id\":\"q\",\"version\":1,\"op\":\"action\",\"type\":\"question\",\"title\":\"Ready?\",\"options\":[\"Yes\",\"No\"],\"text_reply\":true}]}",
       "expect": "ok",
@@ -5170,6 +5291,37 @@
       "dropped": []
     },
     {
+      "name": "system_agent_name",
+      "json": "{\"v\":1,\"type\":\"agent_name\",\"name\":\"Otto\",\"rev\":2}",
+      "kind": "control",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "agent_name",
+        "name": "Otto",
+        "rev": 2
+      },
+      "dropped": []
+    },
+    {
+      "name": "system_agent_name_reserved",
+      "json": "{\"v\":1,\"type\":\"agent_name\",\"name\":\"Apple Health\",\"rev\":2}",
+      "kind": "control",
+      "expect": "invalid"
+    },
+    {
+      "name": "system_agent_name_untrimmed",
+      "json": "{\"v\":1,\"type\":\"agent_name\",\"name\":\" Otto\",\"rev\":2}",
+      "kind": "control",
+      "expect": "invalid"
+    },
+    {
+      "name": "system_agent_name_zero_rev",
+      "json": "{\"v\":1,\"type\":\"agent_name\",\"name\":\"Otto\",\"rev\":0}",
+      "kind": "control",
+      "expect": "invalid"
+    },
+    {
       "name": "system_scope_release",
       "json": "{\"v\":1,\"type\":\"scope_release\",\"read\":[\"sleep_analysis\",\"steps\"],\"write\":[\"dietary_water\"]}",
       "kind": "control",
@@ -5347,6 +5499,83 @@
         "text_truncated": true
       },
       "dropped": []
+    },
+    {
+      "name": "system_card_event_press",
+      "json": "{\"v\":1,\"type\":\"card_event\",\"event_id\":\"e-1\",\"card\":\"home\",\"revision\":12,\"block\":\"scene_evening\",\"kind\":\"press\",\"sent_at\":1798990000,\"expires_at\":1798990030}",
+      "kind": "control",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "card_event",
+        "event_id": "e-1",
+        "card": "home",
+        "revision": 12,
+        "block": "scene_evening",
+        "kind": "press",
+        "sent_at": 1798990000,
+        "expires_at": 1798990030
+      },
+      "dropped": []
+    },
+    {
+      "name": "system_card_event_toggle",
+      "json": "{\"v\":1,\"type\":\"card_event\",\"event_id\":\"e-2\",\"card\":\"home\",\"revision\":12,\"block\":\"light_living\",\"kind\":\"toggle\",\"value\":true,\"sent_at\":1798990000,\"expires_at\":1798990900}",
+      "kind": "control",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "card_event",
+        "event_id": "e-2",
+        "card": "home",
+        "revision": 12,
+        "block": "light_living",
+        "kind": "toggle",
+        "value": true,
+        "sent_at": 1798990000,
+        "expires_at": 1798990900
+      },
+      "dropped": []
+    },
+    {
+      "name": "system_card_event_live_offer",
+      "json": "{\"v\":1,\"type\":\"card_event\",\"event_id\":\"e-3\",\"card\":\"home\",\"revision\":12,\"block\":\"cam\",\"kind\":\"live_offer\",\"session\":\"s-1\",\"data\":{\"sdp\":\"v=0\"},\"sent_at\":1798990000,\"expires_at\":1798990030}",
+      "kind": "control",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "card_event",
+        "event_id": "e-3",
+        "card": "home",
+        "revision": 12,
+        "block": "cam",
+        "kind": "live_offer",
+        "session": "s-1",
+        "data": {
+          "sdp": "v=0"
+        },
+        "sent_at": 1798990000,
+        "expires_at": 1798990030
+      },
+      "dropped": []
+    },
+    {
+      "name": "system_card_event_toggle_without_value",
+      "json": "{\"v\":1,\"type\":\"card_event\",\"event_id\":\"e-4\",\"card\":\"home\",\"revision\":12,\"block\":\"light_living\",\"kind\":\"toggle\",\"sent_at\":1798990000,\"expires_at\":1798990030}",
+      "kind": "control",
+      "expect": "invalid"
+    },
+    {
+      "name": "system_card_event_press_with_data",
+      "json": "{\"v\":1,\"type\":\"card_event\",\"event_id\":\"e-5\",\"card\":\"home\",\"revision\":12,\"block\":\"scene_evening\",\"kind\":\"press\",\"data\":{},\"sent_at\":1798990000,\"expires_at\":1798990030}",
+      "kind": "control",
+      "expect": "invalid"
+    },
+    {
+      "name": "system_card_event_lifetime_over_limit",
+      "json": "{\"v\":1,\"type\":\"card_event\",\"event_id\":\"e-6\",\"card\":\"home\",\"revision\":12,\"block\":\"scene_evening\",\"kind\":\"press\",\"sent_at\":1798990000,\"expires_at\":1798990901}",
+      "kind": "control",
+      "expect": "invalid"
     },
     {
       "name": "system_clipboard_multiline",
@@ -6923,6 +7152,42 @@
       "dropped": []
     },
     {
+      "name": "sync_agent_name",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"agent_name\":{\"name\":\"Otto\",\"rev\":2}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "agent_name": {
+          "name": "Otto",
+          "rev": 2
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "sync_agent_name_bad_dropped",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"agent_name\":{\"name\":\"Otto\"}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false
+      },
+      "dropped": [
+        "/agent_name"
+      ]
+    },
+    {
       "name": "sync_ack_awaiting_user_held_until",
       "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"acks\":[{\"command_id\":\"c_1\",\"version\":1,\"status\":\"awaiting_user\",\"held_until\":\"2026-10-11T08:30:00Z\"}]}",
       "expect": "ok",
@@ -7089,6 +7354,152 @@
           }
         ],
         "more": false
+      },
+      "dropped": []
+    },
+    {
+      "name": "home_result_snapshot_with_stacks",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"decided\":\"auto\",\"results\":[],\"home\":{\"revision\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"tiles\":[{\"widget\":\"calendar\",\"size\":\"large\"}],\"showing\":\"focus\",\"schedule\":{\"on\":true,\"default\":\"focus\",\"rules\":[{\"rule\":\"morning\",\"layout\":\"focus\",\"from\":\"07:00\",\"days\":[\"mon\",\"tue\"],\"enabled\":false}]},\"layouts\":[{\"layout\":\"focus\",\"name\":\"Focus\",\"widgets\":[{\"widget\":\"calendar\",\"size\":\"large\"}]}],\"stacks\":[{\"stack\":\"body\",\"widgets\":[\"calendar\",\"card:daily\"],\"size\":\"expanded\",\"interval_s\":10,\"order\":\"in_turn\",\"allow_show\":false}]}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "home_result",
+        "command_id": "home_1",
+        "version": 1,
+        "decided": "auto",
+        "results": [],
+        "home": {
+          "layouts": [
+            {
+              "layout": "focus",
+              "name": "Focus",
+              "widgets": [
+                {
+                  "size": "large",
+                  "widget": "calendar"
+                }
+              ]
+            }
+          ],
+          "revision": "AAAAAAAAAAAAAAAAAAAAAA",
+          "schedule": {
+            "default": "focus",
+            "on": true,
+            "rules": [
+              {
+                "days": [
+                  "mon",
+                  "tue"
+                ],
+                "enabled": false,
+                "from": "07:00",
+                "layout": "focus",
+                "rule": "morning"
+              }
+            ]
+          },
+          "showing": "focus",
+          "stacks": [
+            {
+              "allow_show": false,
+              "interval_s": 10,
+              "order": "in_turn",
+              "size": "expanded",
+              "stack": "body",
+              "widgets": [
+                "calendar",
+                "card:daily"
+              ]
+            }
+          ],
+          "tiles": [
+            {
+              "size": "large",
+              "widget": "calendar"
+            }
+          ]
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "home_result_snapshot_stack_showing_tile",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"decided\":\"auto\",\"results\":[],\"home\":{\"revision\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"tiles\":[{\"widget\":\"calendar\",\"size\":\"large\"}],\"showing\":\"focus\",\"schedule\":{\"on\":true,\"default\":\"focus\",\"rules\":[{\"rule\":\"morning\",\"layout\":\"focus\",\"from\":\"07:00\",\"days\":[\"mon\",\"tue\"],\"enabled\":false}]},\"layouts\":[{\"layout\":\"focus\",\"name\":\"Focus\",\"widgets\":[{\"widget\":\"calendar\",\"size\":\"large\"}]}],\"stacks\":[{\"stack\":\"body\",\"widgets\":[\"calendar\",\"card:daily\"],\"size\":\"expanded\",\"interval_s\":10,\"order\":\"in_turn\",\"allow_show\":false,\"showing\":\"calendar\"}]}}",
+      "expect": "invalid"
+    },
+    {
+      "name": "home_result_snapshot_stack_of_one",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"decided\":\"auto\",\"results\":[],\"home\":{\"revision\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"tiles\":[{\"widget\":\"calendar\",\"size\":\"large\"}],\"showing\":\"focus\",\"schedule\":{\"on\":true,\"default\":\"focus\",\"rules\":[{\"rule\":\"morning\",\"layout\":\"focus\",\"from\":\"07:00\",\"days\":[\"mon\",\"tue\"],\"enabled\":false}]},\"layouts\":[{\"layout\":\"focus\",\"name\":\"Focus\",\"widgets\":[{\"widget\":\"calendar\",\"size\":\"large\"}]}],\"stacks\":[{\"stack\":\"body\",\"widgets\":[\"calendar\"],\"size\":\"expanded\",\"interval_s\":10,\"order\":\"in_turn\",\"allow_show\":false}]}}",
+      "expect": "invalid"
+    },
+    {
+      "name": "home_result_stack_refused",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"failed\":{\"index\":1,\"reason\":\"cannot_stack\"}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "home_result",
+        "command_id": "home_1",
+        "version": 1,
+        "failed": {
+          "index": 1,
+          "reason": "cannot_stack"
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "home_result_stack_show_accepted",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"decided\":\"auto\",\"results\":[{\"accepted\":true}]}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "home_result",
+        "command_id": "home_1",
+        "version": 1,
+        "decided": "auto",
+        "results": [
+          {
+            "accepted": true
+          }
+        ]
+      },
+      "dropped": []
+    },
+    {
+      "name": "home_result_stack_show_not_accepted",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"decided\":\"user\",\"results\":[{\"accepted\":false}]}",
+      "expect": "invalid"
+    },
+    {
+      "name": "home_result_stack_show_not_in_stack",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"failed\":{\"index\":1,\"reason\":\"not_in_stack\"}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "home_result",
+        "command_id": "home_1",
+        "version": 1,
+        "failed": {
+          "index": 1,
+          "reason": "not_in_stack"
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "home_result_stack_show_rate_limited",
+      "json": "{\"v\":1,\"type\":\"home_result\",\"command_id\":\"home_1\",\"version\":1,\"failed\":{\"index\":1,\"reason\":\"rate_limited\"}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "home_result",
+        "command_id": "home_1",
+        "version": 1,
+        "failed": {
+          "index": 1,
+          "reason": "rate_limited"
+        }
       },
       "dropped": []
     },
@@ -8253,6 +8664,847 @@
       "expect": "invalid"
     },
     {
+      "name": "sync_card_limits_capability",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"card\",\"home\"],\"cards\":{\"schema\":1,\"blocks\":[\"value\",\"text\",\"list\",\"row\",\"gauge\",\"progress\",\"chart\",\"segments\",\"table\"],\"chart_styles\":[\"line\",\"area\",\"bar\",\"point\"],\"links\":false,\"answers\":false,\"large\":true},\"card_pages\":{\"max\":12},\"card_limits\":{\"card_bytes\":184320,\"map_places\":50,\"trims\":true,\"without_quick_connection\":[\"image\",\"button\",\"toggle\",\"timer\",\"frames\",\"video_hls\"]}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": [
+          "card",
+          "home"
+        ],
+        "cards": {
+          "schema": 1,
+          "blocks": [
+            "value",
+            "text",
+            "list",
+            "row",
+            "gauge",
+            "progress",
+            "chart",
+            "segments",
+            "table"
+          ],
+          "chart_styles": [
+            "line",
+            "area",
+            "bar",
+            "point"
+          ],
+          "links": false,
+          "answers": false,
+          "large": true
+        },
+        "card_pages": {
+          "max": 12
+        },
+        "card_limits": {
+          "card_bytes": 184320,
+          "map_places": 50,
+          "trims": true,
+          "without_quick_connection": [
+            "image",
+            "button",
+            "toggle",
+            "timer",
+            "frames",
+            "video_hls"
+          ]
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "sync_card_limits_future_blocks",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"card\",\"home\"],\"cards\":{\"schema\":1,\"blocks\":[\"value\",\"text\",\"list\",\"row\",\"gauge\",\"progress\",\"chart\",\"segments\",\"table\"],\"chart_styles\":[\"line\",\"area\",\"bar\",\"point\"],\"links\":false,\"answers\":false,\"large\":true},\"card_pages\":{\"max\":12},\"card_limits\":{\"card_bytes\":184320,\"map_places\":50,\"trims\":true,\"without_quick_connection\":[\"image\",\"future_block\"]}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": [
+          "card",
+          "home"
+        ],
+        "cards": {
+          "schema": 1,
+          "blocks": [
+            "value",
+            "text",
+            "list",
+            "row",
+            "gauge",
+            "progress",
+            "chart",
+            "segments",
+            "table"
+          ],
+          "chart_styles": [
+            "line",
+            "area",
+            "bar",
+            "point"
+          ],
+          "links": false,
+          "answers": false,
+          "large": true
+        },
+        "card_pages": {
+          "max": 12
+        },
+        "card_limits": {
+          "card_bytes": 184320,
+          "map_places": 50,
+          "trims": true,
+          "without_quick_connection": [
+            "image",
+            "future_block"
+          ]
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "sync_card_limits_bad_capability_dropped",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"card\",\"home\"],\"cards\":{\"schema\":1,\"blocks\":[\"value\",\"text\",\"list\",\"row\",\"gauge\",\"progress\",\"chart\",\"segments\",\"table\"],\"chart_styles\":[\"line\",\"area\",\"bar\",\"point\"],\"links\":false,\"answers\":false,\"large\":true},\"card_pages\":{\"max\":12},\"card_limits\":{\"trims\":true}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": [
+          "card",
+          "home"
+        ],
+        "cards": {
+          "schema": 1,
+          "blocks": [
+            "value",
+            "text",
+            "list",
+            "row",
+            "gauge",
+            "progress",
+            "chart",
+            "segments",
+            "table"
+          ],
+          "chart_styles": [
+            "line",
+            "area",
+            "bar",
+            "point"
+          ],
+          "links": false,
+          "answers": false,
+          "large": true
+        },
+        "card_pages": {
+          "max": 12
+        }
+      },
+      "dropped": [
+        "/card_limits"
+      ]
+    },
+    {
+      "name": "sync_card_limits_duplicate_blocks_dropped",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"card\",\"home\"],\"cards\":{\"schema\":1,\"blocks\":[\"value\",\"text\",\"list\",\"row\",\"gauge\",\"progress\",\"chart\",\"segments\",\"table\"],\"chart_styles\":[\"line\",\"area\",\"bar\",\"point\"],\"links\":false,\"answers\":false,\"large\":true},\"card_pages\":{\"max\":12},\"card_limits\":{\"card_bytes\":184320,\"map_places\":50,\"trims\":true,\"without_quick_connection\":[\"image\",\"image\"]}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": [
+          "card",
+          "home"
+        ],
+        "cards": {
+          "schema": 1,
+          "blocks": [
+            "value",
+            "text",
+            "list",
+            "row",
+            "gauge",
+            "progress",
+            "chart",
+            "segments",
+            "table"
+          ],
+          "chart_styles": [
+            "line",
+            "area",
+            "bar",
+            "point"
+          ],
+          "links": false,
+          "answers": false,
+          "large": true
+        },
+        "card_pages": {
+          "max": 12
+        }
+      },
+      "dropped": [
+        "/card_limits"
+      ]
+    },
+    {
+      "name": "sync_card_limits_without_pages",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"card\",\"home\"],\"cards\":{\"schema\":1,\"blocks\":[\"value\",\"text\",\"list\",\"row\",\"gauge\",\"progress\",\"chart\",\"segments\",\"table\"],\"chart_styles\":[\"line\",\"area\",\"bar\",\"point\"],\"links\":false,\"answers\":false,\"large\":true},\"card_limits\":{\"card_bytes\":184320,\"map_places\":50,\"trims\":true,\"without_quick_connection\":[\"image\",\"button\",\"toggle\",\"timer\",\"frames\",\"video_hls\"]}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": [
+          "card",
+          "home"
+        ],
+        "cards": {
+          "schema": 1,
+          "blocks": [
+            "value",
+            "text",
+            "list",
+            "row",
+            "gauge",
+            "progress",
+            "chart",
+            "segments",
+            "table"
+          ],
+          "chart_styles": [
+            "line",
+            "area",
+            "bar",
+            "point"
+          ],
+          "links": false,
+          "answers": false,
+          "large": true
+        },
+        "card_limits": {
+          "card_bytes": 184320,
+          "map_places": 50,
+          "trims": true,
+          "without_quick_connection": [
+            "image",
+            "button",
+            "toggle",
+            "timer",
+            "frames",
+            "video_hls"
+          ]
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "sync_card_pages_capability",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"card\",\"home\"],\"cards\":{\"schema\":1,\"blocks\":[\"value\",\"text\",\"list\",\"row\",\"gauge\",\"progress\",\"chart\",\"segments\",\"table\"],\"chart_styles\":[\"line\",\"area\",\"bar\",\"point\"],\"links\":false,\"answers\":false,\"large\":true},\"card_pages\":{\"max\":12}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": [
+          "card",
+          "home"
+        ],
+        "cards": {
+          "schema": 1,
+          "blocks": [
+            "value",
+            "text",
+            "list",
+            "row",
+            "gauge",
+            "progress",
+            "chart",
+            "segments",
+            "table"
+          ],
+          "chart_styles": [
+            "line",
+            "area",
+            "bar",
+            "point"
+          ],
+          "links": false,
+          "answers": false,
+          "large": true
+        },
+        "card_pages": {
+          "max": 12
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "sync_card_pages_bad_capability_dropped",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"card\",\"home\"],\"cards\":{\"schema\":1,\"blocks\":[\"value\",\"text\",\"list\",\"row\",\"gauge\",\"progress\",\"chart\",\"segments\",\"table\"],\"chart_styles\":[\"line\",\"area\",\"bar\",\"point\"],\"links\":false,\"answers\":false,\"large\":true},\"card_pages\":{\"max\":1}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": [
+          "card",
+          "home"
+        ],
+        "cards": {
+          "schema": 1,
+          "blocks": [
+            "value",
+            "text",
+            "list",
+            "row",
+            "gauge",
+            "progress",
+            "chart",
+            "segments",
+            "table"
+          ],
+          "chart_styles": [
+            "line",
+            "area",
+            "bar",
+            "point"
+          ],
+          "links": false,
+          "answers": false,
+          "large": true
+        }
+      },
+      "dropped": [
+        "/card_pages"
+      ]
+    },
+    {
+      "name": "sync_card_documents_capability",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"card\",\"home\"],\"cards\":{\"schema\":1,\"blocks\":[\"value\",\"text\",\"list\",\"row\",\"gauge\",\"progress\",\"chart\",\"segments\",\"table\"],\"chart_styles\":[\"line\",\"area\",\"bar\",\"point\"],\"links\":false,\"answers\":false,\"large\":true},\"card_pages\":{\"max\":12},\"card_documents\":{\"formats\":[\"html\"]}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": [
+          "card",
+          "home"
+        ],
+        "cards": {
+          "schema": 1,
+          "blocks": [
+            "value",
+            "text",
+            "list",
+            "row",
+            "gauge",
+            "progress",
+            "chart",
+            "segments",
+            "table"
+          ],
+          "chart_styles": [
+            "line",
+            "area",
+            "bar",
+            "point"
+          ],
+          "links": false,
+          "answers": false,
+          "large": true
+        },
+        "card_pages": {
+          "max": 12
+        },
+        "card_documents": {
+          "formats": [
+            "html"
+          ]
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "sync_card_documents_future_format_and_field",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"card\",\"home\"],\"cards\":{\"schema\":1,\"blocks\":[\"value\",\"text\",\"list\",\"row\",\"gauge\",\"progress\",\"chart\",\"segments\",\"table\"],\"chart_styles\":[\"line\",\"area\",\"bar\",\"point\"],\"links\":false,\"answers\":false,\"large\":true},\"card_pages\":{\"max\":12},\"card_documents\":{\"formats\":[\"future\",\"html\"],\"future\":true}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": [
+          "card",
+          "home"
+        ],
+        "cards": {
+          "schema": 1,
+          "blocks": [
+            "value",
+            "text",
+            "list",
+            "row",
+            "gauge",
+            "progress",
+            "chart",
+            "segments",
+            "table"
+          ],
+          "chart_styles": [
+            "line",
+            "area",
+            "bar",
+            "point"
+          ],
+          "links": false,
+          "answers": false,
+          "large": true
+        },
+        "card_pages": {
+          "max": 12
+        },
+        "card_documents": {
+          "formats": [
+            "future",
+            "html"
+          ]
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "sync_card_documents_bad_capability_dropped",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"card\",\"home\"],\"cards\":{\"schema\":1,\"blocks\":[\"value\",\"text\",\"list\",\"row\",\"gauge\",\"progress\",\"chart\",\"segments\",\"table\"],\"chart_styles\":[\"line\",\"area\",\"bar\",\"point\"],\"links\":false,\"answers\":false,\"large\":true},\"card_pages\":{\"max\":12},\"card_documents\":{\"formats\":\"html\"}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": [
+          "card",
+          "home"
+        ],
+        "cards": {
+          "schema": 1,
+          "blocks": [
+            "value",
+            "text",
+            "list",
+            "row",
+            "gauge",
+            "progress",
+            "chart",
+            "segments",
+            "table"
+          ],
+          "chart_styles": [
+            "line",
+            "area",
+            "bar",
+            "point"
+          ],
+          "links": false,
+          "answers": false,
+          "large": true
+        },
+        "card_pages": {
+          "max": 12
+        }
+      },
+      "dropped": [
+        "/card_documents"
+      ]
+    },
+    {
+      "name": "sync_card_vars_capability",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"card\",\"home\"],\"cards\":{\"schema\":1,\"blocks\":[\"value\",\"text\",\"list\",\"row\",\"gauge\",\"progress\",\"chart\",\"segments\",\"table\"],\"chart_styles\":[\"line\",\"area\",\"bar\",\"point\"],\"links\":false,\"answers\":false,\"large\":true},\"card_pages\":{\"max\":12},\"card_vars\":{\"row_buttons\":4}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": [
+          "card",
+          "home"
+        ],
+        "cards": {
+          "schema": 1,
+          "blocks": [
+            "value",
+            "text",
+            "list",
+            "row",
+            "gauge",
+            "progress",
+            "chart",
+            "segments",
+            "table"
+          ],
+          "chart_styles": [
+            "line",
+            "area",
+            "bar",
+            "point"
+          ],
+          "links": false,
+          "answers": false,
+          "large": true
+        },
+        "card_pages": {
+          "max": 12
+        },
+        "card_vars": {
+          "row_buttons": 4
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "sync_card_vars_unknown_field",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"card\",\"home\"],\"cards\":{\"schema\":1,\"blocks\":[\"value\",\"text\",\"list\",\"row\",\"gauge\",\"progress\",\"chart\",\"segments\",\"table\"],\"chart_styles\":[\"line\",\"area\",\"bar\",\"point\"],\"links\":false,\"answers\":false,\"large\":true},\"card_pages\":{\"max\":12},\"card_vars\":{\"row_buttons\":4,\"future\":true}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": [
+          "card",
+          "home"
+        ],
+        "cards": {
+          "schema": 1,
+          "blocks": [
+            "value",
+            "text",
+            "list",
+            "row",
+            "gauge",
+            "progress",
+            "chart",
+            "segments",
+            "table"
+          ],
+          "chart_styles": [
+            "line",
+            "area",
+            "bar",
+            "point"
+          ],
+          "links": false,
+          "answers": false,
+          "large": true
+        },
+        "card_pages": {
+          "max": 12
+        },
+        "card_vars": {
+          "row_buttons": 4
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "sync_card_vars_bad_capability_dropped",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"card\",\"home\"],\"cards\":{\"schema\":1,\"blocks\":[\"value\",\"text\",\"list\",\"row\",\"gauge\",\"progress\",\"chart\",\"segments\",\"table\"],\"chart_styles\":[\"line\",\"area\",\"bar\",\"point\"],\"links\":false,\"answers\":false,\"large\":true},\"card_pages\":{\"max\":12},\"card_vars\":{\"row_buttons\":0}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": [
+          "card",
+          "home"
+        ],
+        "cards": {
+          "schema": 1,
+          "blocks": [
+            "value",
+            "text",
+            "list",
+            "row",
+            "gauge",
+            "progress",
+            "chart",
+            "segments",
+            "table"
+          ],
+          "chart_styles": [
+            "line",
+            "area",
+            "bar",
+            "point"
+          ],
+          "links": false,
+          "answers": false,
+          "large": true
+        },
+        "card_pages": {
+          "max": 12
+        }
+      },
+      "dropped": [
+        "/card_vars"
+      ]
+    },
+    {
+      "name": "sync_card_call_capability",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"card\",\"home\"],\"cards\":{\"schema\":1,\"blocks\":[\"value\",\"text\",\"list\",\"row\",\"gauge\",\"progress\",\"chart\",\"segments\",\"table\"],\"chart_styles\":[\"line\",\"area\",\"bar\",\"point\"],\"links\":false,\"answers\":false,\"large\":true},\"card_pages\":{\"max\":12},\"card_call\":{\"timeout_s\":10,\"allowed\":false}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": [
+          "card",
+          "home"
+        ],
+        "cards": {
+          "schema": 1,
+          "blocks": [
+            "value",
+            "text",
+            "list",
+            "row",
+            "gauge",
+            "progress",
+            "chart",
+            "segments",
+            "table"
+          ],
+          "chart_styles": [
+            "line",
+            "area",
+            "bar",
+            "point"
+          ],
+          "links": false,
+          "answers": false,
+          "large": true
+        },
+        "card_pages": {
+          "max": 12
+        },
+        "card_call": {
+          "timeout_s": 10,
+          "allowed": false
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "sync_card_call_without_allowed",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"card\",\"home\"],\"cards\":{\"schema\":1,\"blocks\":[\"value\",\"text\",\"list\",\"row\",\"gauge\",\"progress\",\"chart\",\"segments\",\"table\"],\"chart_styles\":[\"line\",\"area\",\"bar\",\"point\"],\"links\":false,\"answers\":false,\"large\":true},\"card_pages\":{\"max\":12},\"card_call\":{\"timeout_s\":10,\"future\":true}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": [
+          "card",
+          "home"
+        ],
+        "cards": {
+          "schema": 1,
+          "blocks": [
+            "value",
+            "text",
+            "list",
+            "row",
+            "gauge",
+            "progress",
+            "chart",
+            "segments",
+            "table"
+          ],
+          "chart_styles": [
+            "line",
+            "area",
+            "bar",
+            "point"
+          ],
+          "links": false,
+          "answers": false,
+          "large": true
+        },
+        "card_pages": {
+          "max": 12
+        },
+        "card_call": {
+          "timeout_s": 10
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "sync_card_call_bad_capability_dropped",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"card\",\"home\"],\"cards\":{\"schema\":1,\"blocks\":[\"value\",\"text\",\"list\",\"row\",\"gauge\",\"progress\",\"chart\",\"segments\",\"table\"],\"chart_styles\":[\"line\",\"area\",\"bar\",\"point\"],\"links\":false,\"answers\":false,\"large\":true},\"card_pages\":{\"max\":12},\"card_call\":{\"timeout_s\":0}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": [
+          "card",
+          "home"
+        ],
+        "cards": {
+          "schema": 1,
+          "blocks": [
+            "value",
+            "text",
+            "list",
+            "row",
+            "gauge",
+            "progress",
+            "chart",
+            "segments",
+            "table"
+          ],
+          "chart_styles": [
+            "line",
+            "area",
+            "bar",
+            "point"
+          ],
+          "links": false,
+          "answers": false,
+          "large": true
+        },
+        "card_pages": {
+          "max": 12
+        }
+      },
+      "dropped": [
+        "/card_call"
+      ]
+    },
+    {
+      "name": "sync_home_stacks_capability",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"home\"],\"home_stacks\":{\"max_widgets\":20,\"max_stacks\":20,\"intervals\":[0,5,10,15,30,60],\"orders\":[\"in_turn\",\"smart\"],\"show\":true,\"large_widgets\":true}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": [
+          "home"
+        ],
+        "home_stacks": {
+          "max_widgets": 20,
+          "max_stacks": 20,
+          "intervals": [
+            0,
+            5,
+            10,
+            15,
+            30,
+            60
+          ],
+          "orders": [
+            "in_turn",
+            "smart"
+          ],
+          "show": true,
+          "large_widgets": true
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "sync_home_stacks_bad_capability_dropped",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"home\"],\"home_stacks\":{\"show\":true}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": [
+          "home"
+        ]
+      },
+      "dropped": [
+        "/home_stacks"
+      ]
+    },
+    {
       "name": "sync_cards_capability",
       "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"card\",\"home\"],\"cards\":{\"schema\":1,\"blocks\":[\"value\",\"text\",\"list\",\"row\",\"gauge\",\"progress\",\"chart\",\"segments\",\"table\"],\"chart_styles\":[\"line\",\"area\",\"bar\",\"point\"],\"links\":false,\"answers\":false,\"large\":true}}",
       "expect": "ok",
@@ -8313,6 +9565,155 @@
       },
       "dropped": [
         "/cards"
+      ]
+    },
+    {
+      "name": "sync_card_live_on",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"card\",\"home\"],\"cards\":{\"schema\":1,\"blocks\":[\"value\",\"text\",\"list\",\"row\",\"gauge\",\"progress\",\"chart\",\"segments\",\"table\"],\"chart_styles\":[\"line\",\"area\",\"bar\",\"point\"],\"links\":false,\"answers\":false,\"large\":true},\"card_live\":{\"state\":\"on\",\"blocks\":[\"image\",\"button\",\"toggle\",\"timer\",\"frames\",\"video\"],\"events\":true,\"images\":[\"data\"],\"video\":[\"hls\"]}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": [
+          "card",
+          "home"
+        ],
+        "cards": {
+          "schema": 1,
+          "blocks": [
+            "value",
+            "text",
+            "list",
+            "row",
+            "gauge",
+            "progress",
+            "chart",
+            "segments",
+            "table"
+          ],
+          "chart_styles": [
+            "line",
+            "area",
+            "bar",
+            "point"
+          ],
+          "links": false,
+          "answers": false,
+          "large": true
+        },
+        "card_live": {
+          "state": "on",
+          "blocks": [
+            "image",
+            "button",
+            "toggle",
+            "timer",
+            "frames",
+            "video"
+          ],
+          "events": true,
+          "images": [
+            "data"
+          ],
+          "video": [
+            "hls"
+          ]
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "sync_card_live_off",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"card\",\"home\"],\"cards\":{\"schema\":1,\"blocks\":[\"value\",\"text\",\"list\",\"row\",\"gauge\",\"progress\",\"chart\",\"segments\",\"table\"],\"chart_styles\":[\"line\",\"area\",\"bar\",\"point\"],\"links\":false,\"answers\":false,\"large\":true},\"card_live\":{\"state\":\"quick_connection_off\"}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": [
+          "card",
+          "home"
+        ],
+        "cards": {
+          "schema": 1,
+          "blocks": [
+            "value",
+            "text",
+            "list",
+            "row",
+            "gauge",
+            "progress",
+            "chart",
+            "segments",
+            "table"
+          ],
+          "chart_styles": [
+            "line",
+            "area",
+            "bar",
+            "point"
+          ],
+          "links": false,
+          "answers": false,
+          "large": true
+        },
+        "card_live": {
+          "state": "quick_connection_off"
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "sync_card_live_bad_dropped",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"actions\":[\"card\",\"home\"],\"cards\":{\"schema\":1,\"blocks\":[\"value\",\"text\",\"list\",\"row\",\"gauge\",\"progress\",\"chart\",\"segments\",\"table\"],\"chart_styles\":[\"line\",\"area\",\"bar\",\"point\"],\"links\":false,\"answers\":false,\"large\":true},\"card_live\":{\"events\":true}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "actions": [
+          "card",
+          "home"
+        ],
+        "cards": {
+          "schema": 1,
+          "blocks": [
+            "value",
+            "text",
+            "list",
+            "row",
+            "gauge",
+            "progress",
+            "chart",
+            "segments",
+            "table"
+          ],
+          "chart_styles": [
+            "line",
+            "area",
+            "bar",
+            "point"
+          ],
+          "links": false,
+          "answers": false,
+          "large": true
+        }
+      },
+      "dropped": [
+        "/card_live"
       ]
     }
   ]

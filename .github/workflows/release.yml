@@ -45,7 +45,7 @@ jobs:
           name: syncky-release
           path: ${{ runner.temp }}/syncky-release
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 14
 
   own-server:
     if: github.repository == 'syncky/syncky-open'

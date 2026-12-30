@@ -13,7 +13,7 @@ To request an urgent alert, send a `commands` message containing only Find phone
 - On iOS 26 or later, a short alarm can ring in silent mode when the phone schedules it. The owner can tap **Stop**. The notification extension checks Find phone availability and current AlarmKit authorization before it rings.
 - On earlier iOS versions, the phone uses a Time Sensitive notification. It rings only when the iPhone is out of silent mode.
 - If iOS cannot run the notification extension or it runs out of time before it can ring, the push stays silent. The app can still ring when it processes the command and its settings allow it.
-- Wait at least five minutes before retrying. Two requests sent less than four minutes apart can pause the action until the owner taps **Resume**. The relay queues at most one urgent alert per phone in five minutes.
+- Wait at least five minutes before retrying. Two requests sent less than four minutes apart can pause the action until the owner taps **Resume**. The relay queues an urgent alert only for a request that is less than five minutes old.
 
 Match the acknowledgment by phone, `command_id` and `version`. An `applied` acknowledgment means the phone handled the ring request. Once a request reaches five minutes old, the app acknowledges it as `expired` and skips the ring. The phone may already have rung through the earlier push. Ask the owner before retrying an uncertain outcome. [Action refusal details](../REFERENCE.md#agent-actions)
 

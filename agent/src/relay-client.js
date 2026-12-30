@@ -1,13 +1,14 @@
 import { CONFIG_DEFAULTS, isLoopbackHost, relayOrigin, resolveConfig } from "./config.js";
 import { agentErrorCode, errorHint } from "./error-guidance.js";
-import { printable } from "./encoding.js";
+import { isTimestamp, printable } from "./encoding.js";
 import { redact, REDACTED } from "./log.js";
-import { RETRY_POLICY, abortableSleep } from "./transport-time.js";
+import { MAX_RETRY_AFTER_S, RETRY_POLICY, abortableSleep, validPageNumbers } from "./transport-time.js";
 
 export { RETRY_POLICY } from "./transport-time.js";
 
 export const JSON_CONTENT_TYPE = "application/json; charset=utf-8";
 export const DEFAULT_TIMEOUT_MS = 15_000;
+const BLOB_TIMEOUT_MS = 120_000;
 export const MAX_RESPONSE_BYTES = 1024 * 1024;
 // The relay caps a page at 8 MiB of messages but still returns one larger message alone, plus the framing.
 export const MAX_PAGE_RESPONSE_BYTES = 9 * 1024 * 1024;
@@ -55,7 +56,7 @@ export class RelayError extends Error {
   }
 }
 
-const RETRY_AFTER_SECONDS_RE = /^[0-9]{1,10}$/;
+const RETRY_AFTER_SECONDS_RE = /^[0-9]+$/;
 const QUERY_INT_RE = /^[0-9]{1,16}$/;
 
 const defaultSleep = (ms, signal) => new Promise((resolve, reject) => {
@@ -79,12 +80,12 @@ function isRetryableStatus(status) {
 function parseRetryAfter(header, details, nowMs) {
   if (typeof header === "string" && header.trim() !== "") {
     const value = header.trim();
-    if (RETRY_AFTER_SECONDS_RE.test(value)) return Number(value);
+    if (RETRY_AFTER_SECONDS_RE.test(value)) return Math.min(MAX_RETRY_AFTER_S, Number(value));
     const at = Date.parse(value);
-    if (!Number.isNaN(at)) return Math.max(0, Math.ceil((at - nowMs) / 1000));
+    if (!Number.isNaN(at)) return Math.min(MAX_RETRY_AFTER_S, Math.max(0, Math.ceil((at - nowMs) / 1000)));
   }
   const fromDetails = details?.retry_after_s;
-  if (Number.isSafeInteger(fromDetails) && fromDetails >= 0) return fromDetails;
+  if (Number.isSafeInteger(fromDetails) && fromDetails >= 0) return Math.min(MAX_RETRY_AFTER_S, fromDetails);
   return undefined;
 }
 
@@ -160,29 +161,35 @@ export function createRelayClient({
     return Math.floor(random() * ceiling);
   }
 
-  async function readCapped(res, maxBytes) {
+  async function readCapped(res, maxBytes, signal) {
     if (res.body === null) return { text: "" };
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let read = 0;
     let text = "";
+    // Node can lose the abort of a fetch whose answer has started.
+    const abort = () => { reader.cancel().catch(() => {}); };
+    signal.addEventListener("abort", abort, { once: true });
     try {
+      signal.throwIfAborted();
       for (;;) {
         const { done, value } = await reader.read();
+        signal.throwIfAborted();
         if (done) return { text: text + decoder.decode() };
         read += value.byteLength;
         if (read > maxBytes) return { tooLarge: true };
         text += decoder.decode(value, { stream: true });
       }
-    } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
+    } finally { signal.removeEventListener("abort", abort); await reader.cancel().catch(() => {}); reader.releaseLock(); }
   }
 
   async function attemptOnce(method, url, init, secrets, maxBytes, signal, requestTimeoutMs) {
     const controller = new AbortController();
     const timer = timers.setTimeout(() => controller.abort(), requestTimeoutMs);
+    const combined = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
     try {
-      const res = await fetch(url, { ...init, method, redirect: "error", signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal });
-      return { res, ...(await readCapped(res, maxBytes)) };
+      const res = await fetch(url, { ...init, method, redirect: "error", signal: combined });
+      return { res, ...(await readCapped(res, maxBytes, combined)) };
     } catch (err) {
       signal?.throwIfAborted();
       const timedOut = controller.signal.aborted;
@@ -221,7 +228,7 @@ export function createRelayClient({
     if (auth && typeof token !== "string") throw new TypeError("relay client has no token");
     const headers = { Accept: "application/json", ...extraHeaders };
     if (auth) headers.Authorization = `Bearer ${token}`;
-    if (body !== undefined) headers["Content-Type"] = JSON_CONTENT_TYPE;
+    if (body !== undefined) headers["Content-Type"] ??= JSON_CONTENT_TYPE;
     const url = `${base}${path}`;
     const init = { headers, body };
     for (let attempt = 1; ; attempt += 1) {
@@ -319,9 +326,9 @@ export function createRelayClient({
       await request("DELETE", `/v1/members/${encodeURIComponent(memberId)}`, options);
     },
 
-    async postMessage(rawBodyString, { beforeRetry, attempts, signal, deadline } = {}) {
+    async postMessage(rawBodyString, { beforeRetry, attempts, signal, deadline, look = false } = {}) {
       if (typeof rawBodyString !== "string") throw new TypeError("postMessage needs the serialized envelope string");
-      const { status, body } = await request("POST", "/v1/messages", { body: rawBodyString, beforeRetry, attempts, signal, deadline });
+      const { status, body } = await request("POST", look ? "/v1/messages?look=1" : "/v1/messages", { body: rawBodyString, beforeRetry, attempts, signal, deadline });
       return { ...body, duplicate: status === 200 || body?.duplicate === true };
     },
 
@@ -334,11 +341,33 @@ export function createRelayClient({
       return bodyOf(request("GET", `/v1/messages?${query}`, {
         maxBytes: MAX_PAGE_RESPONSE_BYTES, attempts: 1, signal, deadline,
       })).then(page => {
-      if (!Array.isArray(page?.messages) || (page.messages.length && (!Number.isSafeInteger(page.next_after) || page.next_after < 0))) {
+      if (!validPageNumbers(page)) {
         throw new RelayError({ status: 200, code: "invalid_response", message: "invalid relay page metadata" });
       }
       return page;
       });
+    },
+
+    postBlob(ciphertext, { ttlS, signal } = {}) {
+      return bodyOf(request("POST", `/v1/blobs${ttlS === undefined ? "" : `?ttl_s=${queryInt("ttl_s", ttlS)}`}`, {
+        body: ciphertext, headers: { "Content-Type": "application/octet-stream" }, requestTimeoutMs: BLOB_TIMEOUT_MS, signal,
+      }));
+    },
+    deleteBlob: async (id, { signal } = {}) => {
+      await request("DELETE", `/v1/blobs/${encodeURIComponent(id)}`, { signal });
+    },
+
+    async turnCredentials({ signal } = {}) {
+      const body = await bodyOf(request("POST", "/v1/turn/credentials", { attempts: 1, signal }));
+      const safeText = value => typeof value === "string" && value.length > 0 && printable(value) === value;
+      if (!Number.isSafeInteger(body?.ttl_s) || body.ttl_s <= 0 || !isTimestamp(body.expires_at)
+        || !Array.isArray(body.ice_servers) || !body.ice_servers.length || !body.ice_servers.every(server =>
+          Array.isArray(server?.urls) && server.urls.length > 0 && server.urls.every(url => safeText(url) && /^(?:stun|turn)s?:[^\s]+$/i.test(url))
+          && (server.username === undefined && server.credential === undefined || safeText(server.username) && safeText(server.credential)))) {
+        throw new RelayError({ status: 200, code: "invalid_response", message: "malformed TURN credentials" });
+      }
+      return { ice_servers: body.ice_servers.map(({ urls, username, credential }) => ({ urls, ...(username !== undefined && { username, credential }) })),
+        ttl_s: body.ttl_s, expires_at: body.expires_at };
     },
 
     ack(upToSeq, { signal, deadline } = {}) {

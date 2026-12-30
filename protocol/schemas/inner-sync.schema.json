@@ -3,6 +3,19 @@
   "$id": "https://syncky.app/protocol/schemas/inner-sync.schema.json",
   "title": "Inner protocol v1, phone to agent: the canonical emitted sync message. Unknown fields are allowed",
   "$defs": {
+    "target_ids": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+          "name": { "type": "string", "minLength": 1, "maxLength": 255 }
+        }
+      }
+    },
     "read_target": {
       "type": "object",
       "additionalProperties": false,
@@ -36,6 +49,65 @@
         }
       }
     },
+    "home_stacks_capability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_widgets", "max_stacks", "intervals", "orders", "show"],
+      "properties": {
+        "max_widgets": { "type": "integer", "minimum": 2 },
+        "max_stacks": { "type": "integer", "minimum": 1 },
+        "intervals": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "integer", "minimum": 0 } },
+        "orders": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "enum": ["in_turn", "smart"] } },
+        "show": { "type": "boolean", "description": "True when the phone lets an agent with the owner's permission bring a tile of a stack to the front." },
+        "large_widgets": { "type": "boolean", "description": "True when add and resize accept large for built-in widgets that support it." }
+      }
+    },
+    "card_pages_capability": {
+      "description": "Present when the phone shows the pages block of a card. Absent on older phones, which show the fallback of the block.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max"],
+      "properties": {
+        "max": { "type": "integer", "minimum": 2, "description": "The most pages one pages block may have." }
+      }
+    },
+    "card_documents_capability": {
+      "description": "Present when the phone opens a document from a button of a card. Absent on older phones. Later versions can add formats and fields, so ignore the ones you do not know.",
+      "type": "object",
+      "required": ["formats"],
+      "properties": {
+        "formats": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}(?!\\s|\\S)" }, "description": "The document formats that the phone opens." }
+      }
+    },
+    "card_vars_capability": {
+      "description": "Present when the phone knows the variables of a card, with its if and set blocks. Absent on older phones, which leave these blocks out. Later versions can add fields, so ignore the ones you do not know.",
+      "type": "object",
+      "required": ["row_buttons"],
+      "properties": {
+        "row_buttons": { "type": "integer", "minimum": 1, "maximum": 2147483647, "description": "The children that a tile shows of a row that holds only button and set blocks." }
+      }
+    },
+    "card_call_capability": {
+      "description": "Present when the phone knows the call block of a card. Absent on older phones, which leave the block out. Later versions can add fields, so ignore the ones you do not know.",
+      "type": "object",
+      "required": ["timeout_s"],
+      "properties": {
+        "timeout_s": { "type": "integer", "minimum": 1, "maximum": 2147483647, "description": "How long the phone waits for the answer of the server, in seconds." },
+        "allowed": { "type": "boolean", "description": "Whether the user allows the cards of this agent to call servers. The phone still asks once for each server." }
+      }
+    },
+    "card_limits_capability": {
+      "description": "The card limits reported with the card permission. Older phones omit this field.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["card_bytes", "map_places", "trims", "without_quick_connection"],
+      "properties": {
+        "card_bytes": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+        "map_places": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+        "trims": { "type": "boolean" },
+        "without_quick_connection": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}(?!\\s|\\S)" } }
+      }
+    },
     "cards_capability": {
       "type": "object",
       "additionalProperties": false,
@@ -53,6 +125,18 @@
         "links": { "type": "boolean" },
         "answers": { "type": "boolean" },
         "large": { "type": "boolean", "description": "True when the phone shows cards in the large size. Absent on older phones." }
+      }
+    },
+    "card_live": {
+      "type": "object",
+      "description": "What the phone accepts of the live blocks for this agent. Absent on older phones. Sent with actions and replaces the earlier value. Later versions can add names and fields, so ignore the ones you do not know.",
+      "required": ["state"],
+      "properties": {
+        "state": { "type": "string", "description": "on, or the reason why the phone refuses live cards: quick_connection_off." },
+        "blocks": { "type": "array", "uniqueItems": true, "items": { "type": "string" }, "description": "The block types that need this state to be on." },
+        "events": { "type": "boolean", "description": "True when the phone sends card_event for buttons and toggles." },
+        "images": { "type": "array", "uniqueItems": true, "items": { "type": "string" }, "description": "The picture sources the phone shows: data, blob." },
+        "video": { "type": "array", "uniqueItems": true, "items": { "type": "string" }, "description": "The video sources the phone plays: clip, webrtc, hls." }
       }
     },
     "sync": {
@@ -91,6 +175,23 @@
           "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" }
         },
         "cards": { "$ref": "#/$defs/cards_capability" },
+        "card_live": { "$ref": "#/$defs/card_live" },
+        "home_stacks": { "$ref": "#/$defs/home_stacks_capability" },
+        "card_pages": { "$ref": "#/$defs/card_pages_capability" },
+        "card_documents": { "$ref": "#/$defs/card_documents_capability" },
+        "card_vars": { "$ref": "#/$defs/card_vars_capability" },
+        "card_call": { "$ref": "#/$defs/card_call_capability" },
+        "card_limits": { "$ref": "#/$defs/card_limits_capability" },
+        "agent_name": {
+          "type": "object",
+          "description": "The agent name the phone shows now and the revision it came with, sent once after the phone took a new revision.",
+          "additionalProperties": false,
+          "required": ["name", "rev"],
+          "properties": {
+            "name": { "type": "string", "minLength": 1 },
+            "rev": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+          }
+        },
         "action_targets": {
           "type": "object",
           "description": "For reminder and calendar_event: the names of the lists or calendars the owner allowed for this agent and the default one. Sent with actions and replaces the earlier value.",
@@ -109,6 +210,18 @@
           "properties": {
             "calendar_read": { "$ref": "#/$defs/read_target" },
             "reminder_read": { "$ref": "#/$defs/read_target" }
+          }
+        },
+        "target_ids": {
+          "type": "object",
+          "description": "Per action kind, an opaque id for each calendar or list the owner allowed, next to its current name. The id stays the same when the calendar or list is renamed and ends with the pairing. Two entries may have the same name. Sent with actions and replaces the earlier value.",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "reminder": { "$ref": "#/$defs/target_ids" },
+            "calendar_event": { "$ref": "#/$defs/target_ids" },
+            "calendar_read": { "$ref": "#/$defs/target_ids" },
+            "reminder_read": { "$ref": "#/$defs/target_ids" }
           }
         },
         "summaries": { "type": "array", "items": { "$ref": "#/$defs/summary" } }
@@ -517,7 +630,7 @@
     },
     "card_path": {
       "type": "string",
-      "pattern": "^(schema|id|revision|generated_at|title|short_title|icon|tint|summary|stale_after|compact|expanded|large|detail|answers|links|card|remove)(\\[(0|[1-9][0-9]?)\\](\\.(t|value|unit|label|text|items|rings|series|x|rule|band|format|highlight|url|question|version|fallback|style))?)?(?!\\s|\\S)"
+      "pattern": "^(schema|id|revision|generated_at|title|short_title|icon|tint|summary|stale_after|compact|expanded|large|detail|answers|links|documents|card|remove)(\\[(0|[1-9][0-9]?)\\](\\.(t|value|unit|label|text|items|rings|series|x|rule|band|format|highlight|url|question|version|fallback|style))?)?(?!\\s|\\S)"
     },
     "card_issue": {
       "type": "object",

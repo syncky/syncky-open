@@ -9,7 +9,9 @@ import { diskFailure, syncTrace } from "../support/thin-home.js";
 import { createRelayClient } from "../../src/relay-client.js";
 import { uuidv7 } from "../../src/ids.js";
 import { maintainResponseWaits } from "../../src/response-waits.js";
-import { setup, self, now, messageId } from "../support/thin-transport.js";
+import { createThinInbound } from "../../src/thin-inbound.js";
+import { setup, self, now, messageId, delivery } from "../support/thin-transport.js";
+import { MAX_RETRY_AFTER_S } from "../../src/transport-time.js";
 
 function sendDiagnosticsRequest(send) {
   const type = "diagnostics_request";
@@ -21,7 +23,7 @@ function sendDiagnosticsRequest(send) {
 test("flush retains only the newest 100 completed receipts across restart and never prunes pending sends", async t => {
   const { home } = setup(t), queue = createCipherFiles(home, "outbox");
   for (let n = 1; n <= 105; n++) queue.put({ msg_id: messageId(n), body: '{"kind":"control"}', kind: "control",
-    state: n === 1 ? "pending" : n % 2 ? "sent" : "failed", next_attempt_at: Number.MAX_SAFE_INTEGER });
+    state: n === 1 ? "pending" : n % 2 ? "sent" : "failed", next_attempt_at: now().getTime() + MAX_RETRY_AFTER_S * 1000 });
   const options = { home, now, relay: { postMessage: async () => assert.fail("pending retry is not due") } };
   let interrupted = false;
   const dir = `${home}/outbox`, lastRemoval = `${dir}/${messageId(5)}.json`;
@@ -71,6 +73,24 @@ test("send response extensions do not prevent a durable metadata receipt", async
   assert.equal(Object.hasOwn(receipts[0], "future"), false);
 });
 
+test("a look at Home is marked beside its envelope on each try, a change is not", async t => {
+  const { home, transport } = setup(t), send = createGenericSender({ home, transport, self, now });
+  for (const [id, change] of [["look", { op: "status" }], ["change", { op: "add", widget: "today" }]]) {
+    await send({ type: "commands", innerText: JSON.stringify({ v: 1, type: "commands",
+      commands: [{ command_id: id, version: 1, op: "action", type: "home", changes: [change] }] }) });
+  }
+  let at = now().getTime(); const urls = [];
+  const flush = () => createOutbox({ home, now: () => new Date(at), relay: createRelayClient({ baseUrl: "https://relay.example", token: "test-token", now: () => at,
+    fetch: async url => {
+      urls.push(new URL(url).pathname + new URL(url).search);
+      return urls.length === 1 ? Response.json({ error: "internal_error" }, { status: 503 }) : Response.json({ seq: urls.length }, { status: 201 });
+    } }) }).flush();
+  await flush(); at += 60000; await flush();
+  assert.equal(urls.length, 3);
+  assert.equal(urls.filter(url => url === "/v1/messages?look=1").length, 2);
+  assert.equal(urls.filter(url => url === "/v1/messages").length, 1);
+});
+
 test("429 and ambiguous timeout retries retain exact envelope and restart deadlines", async t => {
   const { home, transport } = setup(t);
   await createGenericSender({ home, transport, self, now })({ type: "commands", innerText: '{"type":"commands","caller_owned":true}' });
@@ -87,6 +107,54 @@ test("429 and ambiguous timeout retries retain exact envelope and restart deadli
   assert.equal(attempts, 3); assert.equal(new Set(bodies).size, 1);
   assert.equal(outbox().receipts()[0].state, "sent"); assert.equal(outbox().receipts()[0].seq, 9);
   assert.ok(!JSON.stringify(outbox().receipts()).includes("ciphertext"));
+});
+
+for (const seconds of [MAX_RETRY_AFTER_S, MAX_RETRY_AFTER_S * 1000]) test(`outbox resumes at the one-day retry limit (relay wait ${seconds}s)`, async t => {
+  const { home, transport } = setup(t);
+  await createGenericSender({ home, transport, self, now })({ type: "commands", innerText: '{"type":"commands"}' });
+  let at = now().getTime(), attempts = 0;
+  const relay = { postMessage: async () => {
+    if (++attempts === 1) throw { status: 429, retryAfterS: seconds };
+    return { seq: 1 };
+  } };
+  const create = () => createOutbox({ home, relay, now: () => new Date(at) });
+  const due = at + MAX_RETRY_AFTER_S * 1000;
+  await create().flush();
+  assert.equal(readHomeState(home).transport.send_lanes.data, due);
+  assert.equal(create().receipts()[0].next_attempt_at, due);
+  assert.equal(create().receipts()[0].retry_after_until, due);
+  at = due - 1; await create().flush(); assert.equal(attempts, 1);
+  at = due; await create().flush(); assert.equal(attempts, 2);
+  assert.equal(create().receipts()[0].state, "sent");
+});
+
+test("standalone flush recovers old oversized lane and entry deadlines and obeys the fresh wait", async t => {
+  const { home, transport } = setup(t), send = createGenericSender({ home, transport, self, now });
+  for (const type of ["commands", "future"]) await send({ type, innerText: JSON.stringify({ type }) });
+  let at = now().getTime(), attempts = [];
+  const huge = at + MAX_RETRY_AFTER_S * 1000 * 1000, seconds = 120, due = at + seconds * 1000;
+  updateHomeState(home, s => Object.assign(s.transport, { commands_retry_at: String(huge), send_lanes: { data: huge, control: huge } }));
+  const queue = createCipherFiles(home, "outbox");
+  for (const entry of queue.list()) queue.update(entry.msg_id, {
+    next_attempt_at: entry.kind === "data" ? huge : new Date(huge).toISOString(), retry_after_until: huge,
+  });
+  const relay = { postMessage: async body => {
+    const kind = JSON.parse(body).kind;
+    const repeated = attempts.includes(kind);
+    attempts.push(kind);
+    if (!repeated) throw { status: 429, retryAfterS: seconds };
+    return { seq: attempts.length };
+  } };
+  const create = () => createOutbox({ home, relay, now: () => new Date(at) });
+  await create().flush();
+  assert.equal(attempts.length, 2);
+  const saved = readHomeState(home).transport;
+  assert.equal(saved.commands_retry_at, 0);
+  assert.deepEqual(saved.send_lanes, { data: due, control: due });
+  assert.ok(create().receipts().every(e => e.next_attempt_at === due && e.retry_after_until === due));
+  at = due - 1; await create().flush(); assert.equal(attempts.length, 2);
+  at = due; await create().flush(); assert.equal(attempts.length, 4);
+  assert.ok(create().receipts().every(e => e.state === "sent"));
 });
 test("a stalled data lane does not block independent control and marker lanes", async t => {
   const { home, transport } = setup(t), send = createGenericSender({ home, transport, self, now });
@@ -227,6 +295,59 @@ test('sent correlation recovery survives a failed wait commit without another PO
   await assert.rejects(createOutbox({ home, relay, now, fs: diskFailure('renameSync', 1, /\.state\.json\./) }).flush());
   await createOutbox({ home, relay, now }).flush();
   assert.equal(posts, 1); assert.equal(Object.keys(readHomeState(home).transport.response_waits).length, 1);
+});
+
+async function sentCommand(t) {
+  const { home, transport } = setup(t), relay = { postMessage: async () => ({ seq: 1 }) };
+  await createGenericSender({ home, transport, self, now })({ type: 'commands', innerText: JSON.stringify({ v: 1, type: 'commands', commands: [{ command_id: 'one', version: 1 }] }) });
+  await createOutbox({ home, relay, now }).flush();
+  return { home, relay };
+}
+
+test('an idle flush after a sent command leaves the state file and the home lock alone', async t => {
+  const { home, relay } = await sentCommand(t), file = `${home}/state.json`, before = fs.statSync(file).ino;
+  const locks = t.mock.method(fs, 'mkdirSync');
+  for (let i = 0; i < 3; i++) await createOutbox({ home, relay, now }).flush();
+  assert.equal(fs.statSync(file).ino, before);
+  assert.equal(locks.mock.callCount(), 0);
+});
+
+test('an idle flush stays quiet after the phone of a sent command left', async t => {
+  const { home, relay } = await sentCommand(t), file = `${home}/state.json`;
+  updateHomeState(home, s => { for (const member of Object.values(s.members)) if (member.state === 'confirmed') member.state = 'revoked'; });
+  await createOutbox({ home, relay, now }).flush();
+  const before = fs.statSync(file).ino;
+  await createOutbox({ home, relay, now }).flush();
+  assert.equal(fs.statSync(file).ino, before);
+});
+
+test('wait recovery after a crash takes an answer that is already in the inbox', async t => {
+  const { home, transport } = setup(t), relay = { postMessage: async () => ({ seq: 1 }) };
+  await createGenericSender({ home, transport, self, now })({ type: 'commands', innerText: JSON.stringify({ v: 1, type: 'commands', commands: [{ command_id: 'one', version: 1 }] }) });
+  await assert.rejects(createOutbox({ home, relay, now, fs: diskFailure('renameSync', 1, /\.state\.json\./) }).flush());
+  const answer = await delivery(transport, 2, { v: 1, type: 'sync', acks: [{ command_id: 'one', version: 1, status: 'applied' }] });
+  assert.equal((await createThinInbound({ home, transport, self, now }).receive(answer)).status, 'stored');
+  await assert.rejects(createOutbox({ home, relay, now, fs: diskFailure('mkdirSync', 1, /\.state\.lock/) }).flush(), { code: 'ENOSPC' });
+  await createOutbox({ home, relay, now }).flush();
+  const waits = Object.values(readHomeState(home).transport.response_waits);
+  assert.equal(waits.length, 1);
+  assert.equal(waits[0].outcome.status, 'applied');
+});
+
+test('wait recovery keeps a change that another process saved just before the lock', async t => {
+  const { home, relay } = await sentCommand(t);
+  updateHomeState(home, s => { delete s.transport.response_waits; delete s.transport.command_wait_deadlines; });
+  const mkdir = fs.mkdirSync;
+  let changed = false;
+  const io = new Proxy(fs, { get: (target, key) => key !== 'mkdirSync' ? target[key] : (...args) => {
+    if (!changed) { changed = true; updateHomeState(home, s => { s.transport.cursor = 7; }); }
+    return mkdir(...args);
+  } });
+  await createOutbox({ home, relay, now, fs: io }).flush();
+  assert.equal(changed, true);
+  const { transport } = readHomeState(home);
+  assert.equal(transport.cursor, 7);
+  assert.deepEqual(Object.values(transport.response_waits).map(w => w.command_id), ['one']);
 });
 
 test('concurrent pruning preserves an old delayed send until its response wait is durable', async t => {

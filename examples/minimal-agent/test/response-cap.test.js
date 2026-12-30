@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 import { test } from 'node:test';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { relayCall } from '../agent.mjs';
 
 const MiB = 1024 * 1024;
@@ -72,4 +75,21 @@ test('registration refusal gives neutral guidance without repeating relay prose'
     code: 'registration_refused', message: 'The relay refused registration. Tell the owner and stop; do not retry.',
   });
   assert.equal(calls, 1);
+});
+
+test('an answer that stops halfway ends at the request limit', { timeout: 20000 }, async t => {
+  setFlagsFromString('--expose-gc');
+  const collect = runInNewContext('gc'), limit = new AbortController(), realFetch = globalThis.fetch;
+  const server = createServer((req, res) => { res.writeHead(200); res.write('{"messages":['); });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+  t.mock.method(AbortSignal, 'timeout', () => limit.signal);
+  let answerStarted;
+  const started = new Promise(resolve => { answerStarted = resolve; });
+  t.mock.method(globalThis, 'fetch', async (...request) => { const answer = await realFetch(...request); answerStarted(); return answer; });
+  const ended = assert.rejects(relayCall({ relay: `http://127.0.0.1:${server.address().port}` }, 'GET', '/v1/messages'), { code: 'network_error' });
+  await started;
+  for (let round = 0; round < 20; round++) { await new Promise(resolve => setImmediate(resolve)); collect(); }
+  limit.abort();
+  await ended;
 });

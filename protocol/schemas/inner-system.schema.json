@@ -12,6 +12,7 @@
         { "$ref": "#/$defs/unpaired" },
         { "$ref": "#/$defs/resync_request" },
         { "$ref": "#/$defs/agent_info" },
+        { "$ref": "#/$defs/agent_name" },
         { "$ref": "#/$defs/agent_update" },
         { "$ref": "#/$defs/agent_update_reply" },
         { "$ref": "#/$defs/pair_proof" },
@@ -22,6 +23,7 @@
         { "$ref": "#/$defs/access_reply" },
         { "$ref": "#/$defs/scope_release" },
         { "$ref": "#/$defs/question_answer" },
+        { "$ref": "#/$defs/card_event" },
         { "$ref": "#/$defs/clipboard" },
         { "$ref": "#/$defs/location" },
         { "$ref": "#/$defs/request_status" },
@@ -90,6 +92,18 @@
         "v": { "type": "integer", "const": 1 },
         "type": { "type": "string", "const": "resync_request" },
         "from": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+    "agent_name": {
+      "description": "Agent to phone: reports the current name. Phone to agent: requests this name; the agent MAY apply it and reports its current name even when it keeps the existing one, unless it was never renamed. Agents without support ignore the request. The rev of a report grows with every change, and a phone ignores one that is not higher than the last it applied.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "type", "name", "rev"],
+      "properties": {
+        "v": { "type": "integer", "const": 1 },
+        "type": { "type": "string", "const": "agent_name" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "rev": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
       }
     },
     "agent_info": {
@@ -716,6 +730,31 @@
       ],
       "dependentRequired": { "text_truncated": ["text"] }
     },
+    "card_event": {
+      "description": "Phone to agent: a press, a toggle or a live video message for one block of the agent's card. expires_at is after sent_at by at most 900 seconds; an agent must not act on the event at or after it. The serialized data is at most 12000 UTF-8 bytes. Implementations check these limits.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "type", "event_id", "card", "revision", "block", "kind", "sent_at", "expires_at"],
+      "properties": {
+        "v": { "type": "integer", "const": 1 },
+        "type": { "type": "string", "const": "card_event" },
+        "event_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}(?!\\s|\\S)" },
+        "card": { "type": "string", "pattern": "^[a-z0-9_-]{1,40}(?!\\s|\\S)" },
+        "revision": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "block": { "type": "string", "pattern": "^[a-z0-9_-]{1,40}(?!\\s|\\S)" },
+        "kind": { "type": "string", "enum": ["press", "toggle", "live_offer", "live_ice", "live_end"] },
+        "value": { "type": "boolean" },
+        "session": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}(?!\\s|\\S)" },
+        "data": { "type": "object" },
+        "sent_at": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "expires_at": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+      },
+      "oneOf": [
+        { "type": "object", "properties": { "kind": { "const": "press" }, "value": false, "session": false, "data": false } },
+        { "type": "object", "properties": { "kind": { "const": "toggle" }, "value": true, "session": false, "data": false }, "required": ["value"] },
+        { "type": "object", "properties": { "kind": { "enum": ["live_offer", "live_ice", "live_end"] }, "value": false, "session": true, "data": true }, "required": ["session"] }
+      ]
+    },
     "clipboard": {
       "description": "Phone to agent: owner-approved plain text of 1–4096 UTF-8 bytes. Line feeds are allowed. Implementations check the UTF-8 byte limit separately from maxLength. The answer to a clipboard_read command carries source request with that command's identity.",
       "type": "object",
@@ -785,7 +824,7 @@
         "type": {
           "type": "string",
           "pattern": "^[a-z_]{1,32}$",
-          "not": { "type": "string", "enum": ["unpair", "paused", "resumed", "confirmed", "unpaired", "resync_request", "agent_info", "agent_update", "agent_update_reply", "pair_proof", "pair_pick", "sync", "commands", "diagnostics", "diagnostics_request", "diagnostics_reply", "access_request", "access_reply", "scope_release", "question_answer", "clipboard", "location", "request_status"] }
+          "not": { "type": "string", "enum": ["unpair", "paused", "resumed", "confirmed", "unpaired", "resync_request", "agent_info", "agent_name", "agent_update", "agent_update_reply", "pair_proof", "pair_pick", "sync", "commands", "diagnostics", "diagnostics_request", "diagnostics_reply", "access_request", "access_reply", "scope_release", "question_answer", "card_event", "clipboard", "location", "request_status"] }
         }
       }
     },

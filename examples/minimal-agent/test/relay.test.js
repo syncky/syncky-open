@@ -9,8 +9,9 @@ import jsQR from "jsqr";
 
 import { sealEnvelope as sealMarkedEnvelope } from '../../../agent/test/support/envelope.js';
 import { b64uDecode } from '../../../agent/src/encoding.js';
+import { PAIRING_REPLY_MS } from "../../../agent/src/pairing-access.js";
 import { diagnosticsFixture } from "../../../agent/test/support/diagnostics.js";
-import { tempHome } from "../../../agent/test/support/helpers.js";
+import { tempDir, tempHome } from "../../../agent/test/support/helpers.js";
 import { textModules } from "../../../agent/test/support/qr-decode.js";
 import { b64u, buildPairUri, generateKeys, handleMessage, loadState, lockOwner, openEnvelope, pair, parsePairUri, publicPairCode, saveState, sealEnvelope, unb64u, updateState, uuidv7 } from "../agent.mjs";
 
@@ -44,6 +45,12 @@ function withHome(t) {
   return h;
 }
 
+function mockHome(t) {
+  const { dir, cleanup } = tempDir();
+  t.after(cleanup);
+  return { home: join(dir, "home") };
+}
+
 const secretsSeen = [];
 
 function run(args, { home, input = "", env = {} }) {
@@ -68,11 +75,21 @@ function run(args, { home, input = "", env = {} }) {
   });
 }
 
+function runWithReplies(args, home, replies) {
+  const stub = `const replies = ${JSON.stringify(replies)};
+    globalThis.fetch = async url => {
+      const reply = replies[new URL(url).pathname] ?? { status: 404, json: {} };
+      return Response.json(reply.json, { status: reply.status });
+    };`;
+  const module = `data:text/javascript;base64,${Buffer.from(stub).toString("base64")}`;
+  return run(args, { home, env: { NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=${module}` } });
+}
+
 const json = (status, body, headers) => ({ status, json: body, headers });
 const created = (status, expires_at) => json(200, { pairing_id: PAIRING_ID, status, expires_at });
 
-async function seeded(t, relayUrl, { deviceState = "confirmed", commands = {} } = {}) {
-  const h = withHome(t);
+async function seeded(t, relayUrl, { deviceState = "confirmed", commands = {}, fixture = withHome } = {}) {
+  const h = fixture(t);
   const agent = await generateKeys();
   const device = await generateKeys();
   secretsSeen.push(device.sk);
@@ -194,6 +211,17 @@ describe("init (E1)", () => {
     assert.equal(existsSync(h.home), false);
   });
 
+  it("refuses a registration token that cannot be used as a bearer header", async t => {
+    const token = `${TOKEN}\ninvalid`;
+    const { home } = mockHome(t);
+    const result = await runWithReplies(["init", "--relay", "https://relay.example"], home,
+      { "/v1/agents/register": json(201, { hub_id: HUB, member_id: "m_agent_1", token }) });
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, "");
+    assert.ok(!result.stderr.includes(token));
+    assert.equal(loadState(home), null);
+  });
+
   it("refuses to overwrite an existing registration", async (t) => {
     const relay = await startRelay(t, () => null);
     const s = await seeded(t, relay.url);
@@ -228,7 +256,7 @@ describe("pair (E2, E3, E9, the pair_pick check)", () => {
         return json(200, { ...created("completed", expiresAt).json, completed_at: "2026-10-13T08:01:00Z", member_id: "m_dev_1", device_name: "Test\u0007 iPhone\u202e\u2066", public_key: device.pk });
       }
       if (r.method === "GET" && r.url.startsWith("/v1/messages?")) {
-        const after = Number(new URLSearchParams(r.url.split("?")[1]).get("after"));
+        const after = Number(new URLSearchParams(r.url.split("?")[1]).get("after") ?? loadState(ctx.home)?.acked_seq ?? 0);
         if (messages) return messages(after);
         if (!delivery && ctx.choose) {
           const member = loadState(ctx.home).members.m_dev_1;
@@ -236,7 +264,7 @@ describe("pair (E2, E3, E9, the pair_pick check)", () => {
           ctx.answer = member.answer;
           delivery = await controlFrom(device, ctx.agent, after + 1, { v: 1, type: "pair_pick", choice: ctx.choose(member.answer) });
         }
-        return page(delivery?.seq > after ? [delivery] : []);
+        return delivery?.seq > after ? page([delivery]) : json(200, { messages: [], next_after: after, has_more: false });
       }
       if (r.method === "POST" && r.url === "/v1/messages") {
         return ctx.post === 201 ? json(201, { seq: 99, msg_id: JSON.parse(r.body).msg_id }) : json(ctx.post, { error: "invalid_envelope", message: "no" });
@@ -296,6 +324,95 @@ describe("pair (E2, E3, E9, the pair_pick check)", () => {
     return { stdout: print.mock.calls.map(call => call.arguments[0]).join("\n"), state, fingerprint: record.fingerprint };
   }
 
+  it("refuses malformed expiry dates before showing or saving the pairing", async t => {
+    const { home } = await seeded(t, "https://relay.example", { fixture: mockHome });
+    const state = loadState(home);
+    const valid = new Date(Date.UTC(2030, 1, 28, 12));
+    const inputs = [`${valid.toUTCString()} (untrusted\ncomment)`, valid.toUTCString(), valid.toISOString().replace("-28T", "-31T")];
+    let expires_at;
+    const request = t.mock.method(globalThis, "fetch", async () => Response.json({ pairing_id: PAIRING_ID, hub_id: HUB, public_join: true, expires_at, status: "expired" }));
+    const print = t.mock.method(console, "log", () => {});
+    for (expires_at of inputs) {
+      await assert.rejects(pair(home, state, {}), { code: "invalid_response" });
+      assert.equal(print.mock.callCount(), 0);
+      assert.deepEqual(loadState(home), state);
+    }
+    assert.equal(request.mock.callCount(), inputs.length);
+  });
+
+  it("normalizes valid whole-second and fractional expiry times and confirms the phone", async t => {
+    for (const fraction of [null, 0, 123]) {
+      await t.test(fraction === null ? "whole second" : `fraction ${fraction}`, async t => {
+        const { home, agent, device } = await seeded(t, "https://relay.example", { fixture: mockHome });
+        saveState(home, { ...loadState(home), members: {} });
+        const expiry = new Date(Date.now() + 600_000);
+        expiry.setUTCMilliseconds(fraction ?? 0);
+        const normalized = expiry.toISOString().replace(".000Z", "Z");
+        const expires_at = fraction === null ? normalized : expiry.toISOString().replace("Z", fraction === 0 ? "000Z" : "400Z");
+        let picked;
+        t.mock.method(globalThis, "fetch", async (url, init) => {
+          switch (new URL(url).pathname) {
+            case "/v1/pairings": return Response.json({ pairing_id: PAIRING_ID, hub_id: HUB, public_join: true, expires_at }, { status: 201 });
+            case `/v1/pairings/${PAIRING_ID}`: return Response.json({ status: "completed", member_id: "m_dev_1", public_key: device.pk });
+            case "/v1/messages": {
+              if (init.method === "POST") return Response.json({ seq: 2 }, { status: 201 });
+              const member = loadState(home).members.m_dev_1;
+              picked = member.pick_until;
+              const msg = await controlFrom(device, agent, 1, { v: 1, type: "pair_pick", choice: member.answer });
+              return Response.json({ messages: [msg], next_after: 1, has_more: false });
+            }
+            case "/v1/acks": return Response.json({});
+            default: assert.fail("unexpected relay request");
+          }
+        });
+        const print = t.mock.method(console, "log", () => {});
+        await pair(home, loadState(home), {});
+        assert.ok(print.mock.calls.some(call => call.arguments[0].split("\n").some(line => line.endsWith(normalized))));
+        if (fraction !== null) assert.ok(!print.mock.calls.some(call => call.arguments[0].includes(expires_at)));
+        assert.equal(picked, expiry.getTime() + PAIRING_REPLY_MS);
+        assert.equal(loadState(home).members.m_dev_1.state, "confirmed");
+      });
+    }
+  });
+
+  it("caps the displayed expiry and saved pick window when a relay returns a years-long pairing", async t => {
+    const dayMs = 24 * 60 * 60 * 1000;
+    for (const [label, offset] of [["years ahead", 5 * 365 * dayMs], ["at the limit", 0], ["inside the limit", -600_000]]) {
+      await t.test(label, async t => {
+        const { home, agent, device } = await seeded(t, "https://relay.example", { fixture: mockHome });
+        saveState(home, { ...loadState(home), members: {} });
+        let at = Date.UTC(2026, 11, 25, 12);
+        const answerAt = at + 1123;
+        const expires_at = new Date(answerAt + dayMs + offset).toISOString();
+        const expected = new Date(offset > 0 ? Math.floor((answerAt + dayMs) / 1000) * 1000 : Date.parse(expires_at));
+        t.mock.method(Date, "now", () => at);
+        t.mock.method(globalThis, "fetch", async (url, init) => {
+          switch (new URL(url).pathname) {
+            case "/v1/pairings":
+              at = answerAt;
+              return Response.json({ pairing_id: PAIRING_ID, hub_id: HUB, public_join: true, expires_at }, { status: 201 });
+            case `/v1/pairings/${PAIRING_ID}`: return Response.json({ status: "completed", member_id: "m_dev_1", public_key: device.pk, expires_at });
+            case "/v1/messages": {
+              if (init.method === "POST") return Response.json({ seq: 2 }, { status: 201 });
+              const member = loadState(home).members.m_dev_1;
+              const msg = await controlFrom(device, agent, 1, { v: 1, type: "pair_pick", choice: member.answer });
+              return Response.json({ messages: [msg], next_after: 1, has_more: false });
+            }
+            case "/v1/acks": return Response.json({});
+            default: assert.fail("unexpected relay request");
+          }
+        });
+        const print = t.mock.method(console, "log", () => {});
+        await pair(home, loadState(home), {});
+        const displayed = expected.toISOString().replace(".000Z", "Z");
+        assert.ok(print.mock.calls.some(call => call.arguments[0].split("\n").some(line => line.endsWith(displayed))));
+        const member = loadState(home).members.m_dev_1;
+        assert.equal(member.pick_until, expected.getTime() + PAIRING_REPLY_MS);
+        assert.equal(member.state, "confirmed");
+      });
+    }
+  });
+
   it("prints the short link and a 17x33 QR that decodes to it when the relay stores the record", async (t) => {
     const { stdout, fingerprint } = await printPairing(t, "https://relay.syncky.app", 201);
     unb64u(fingerprint, 16);
@@ -310,7 +427,7 @@ describe("pair (E2, E3, E9, the pair_pick check)", () => {
 
   it("prints a v3 URI, the QR and the code, confirms on a matching pair_pick", async (t) => {
     const device = await generateKeys();
-    const expiresAt = new Date(Date.now() + 600_000).toISOString();
+    const expiresAt = new Date(Date.now() + 600_000).toISOString().replace(/\.\d{3}Z$/, "Z");
     const relay = await pairingRelay(t, device, { expiresAt });
     const s = await agentFor(t, relay);
     const r = await run(["pair"], { home: s.home });
@@ -658,7 +775,7 @@ describe("poll (E11, E12)", () => {
     const r = await run(["poll", "--once"], { home: s.home });
     assert.equal(r.status, 0, r.stderr);
     const gets = r2.requests.filter((q) => q.method === "GET").map((q) => q.url);
-    assert.deepEqual(gets, ["/v1/messages?after=0&limit=100", "/v1/messages?after=5&limit=100"]);
+    assert.deepEqual(gets, ["/v1/messages?limit=100", "/v1/messages?after=5&limit=100"]);
     assert.ok(r2.requests.every((q) => q.headers.authorization === `Bearer ${TOKEN}`));
     assert.deepEqual(ackRequests(r2.requests), [5, 6]);
     assert.equal(r2.requests.find((q) => q.url === "/v1/acks").headers["content-type"], "application/json; charset=utf-8");
@@ -1044,11 +1161,12 @@ describe("poll (E11, E12)", () => {
     });
   });
 
-  it("a failed ack keeps the cursor and is resent by the next poll even with no new messages", async (t) => {
+  it("a failed ack keeps the cursor and is sent again after the next page", async (t) => {
     const pages = [];
     let acksFail = true;
     const relay = await startRelay(t, (r) => {
-      if (r.method === "GET") return pages.shift() ?? page([]);
+      if (r.method === "GET") return pages[0] ?? json(200, { messages: [], next_after: 2, has_more: false });
+      if (r.url === "/v1/acks" && !acksFail) pages.length = 0;
       if (r.url === "/v1/acks") return acksFail ? json(500, { error: "internal_error", message: "boom" }, { "retry-after": "0" }) : json(200, { acked: 2, cursor: 2 });
       return null;
     });
@@ -1153,7 +1271,7 @@ describe("poll (E11, E12)", () => {
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /seq 2: m_dev_2 picked the right code; confirmed\nseq 3: sync from m_dev_2: samples steps=1/);
     assert.deepEqual(ackRequests(relay.requests), [1, 3]);
-    assert.equal(relay.requests.filter((q) => q.method === "GET").at(-1).url, "/v1/messages?after=1&limit=100");
+    assert.equal(relay.requests.filter((q) => q.method === "GET").at(-1).url, "/v1/messages?limit=100");
     assert.deepEqual(posted.map((e) => [e.kind, e.recipients.map((x) => x.member_id)]), [["control", ["m_dev_2"]]]);
     assert.equal(await openEnvelope(posted[0], { hubId: HUB, memberId: "m_dev_2", sk: other.sk, registry: { m_agent_1: s.agent.pk }, kind: "control" }), '{"v":1,"type":"confirmed"}');
     assert.equal(loadState(s.home).members.m_dev_2.state, "confirmed");
@@ -1588,7 +1706,7 @@ describe('diagnostics transport tolerance', () => {
     assert.equal(loadState(s.home).acked_seq, 2);
     assert.deepEqual(ackRequests(relay.requests), [1, 2]);
     const fetches = relay.requests.filter(r => r.url.startsWith('/v1/messages?'));
-    assert.equal(new URL(fetches[1].url, relay.url).searchParams.get('after'), '1');
+    assert.equal(new URL(fetches[1].url, relay.url).searchParams.get('after'), null);
   });
 });
 

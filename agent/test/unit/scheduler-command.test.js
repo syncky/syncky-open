@@ -34,11 +34,28 @@ case "$tool" in
   timeout) [ "$1" = 30 ] || exit 2; shift; exec "$@" ;;
   sleep)
     root=$(dirname "$(dirname "$0")")
-    ours() { [ -n "$1" ] && case "$(/bin/ps -ww -o args= -p "$1" 2>/dev/null)" in *"$root/"*) true ;; *) false ;; esac; }
-    while ours "$(cat "$SYNCKY_AGENT_HOME/receive.pid" 2>/dev/null)" || {
-      owner=$(cat "$TEST_LOCK/pid" 2>/dev/null)
-      [ "$owner" != "$PPID" ] && ours "$owner"
-    }; do /bin/sleep 0.01; done ;;
+    wait_for_exit() {
+      case "$1" in ''|*[!0-9]*|0) return ;; esac
+      polls=0
+      while kill -0 "$1" 2>/dev/null; do
+        read -r status args <<EOF
+$(LC_ALL=C /bin/ps -ww -p "$1" -o stat= -o args= 2>/dev/null)
+EOF
+        case "$status" in Z*) return ;; esac
+        case "$args" in
+          ''|*"$root/"*) ;;
+          *[[:space:]]*) return ;;
+          '('?*')') ;; # macOS ps can show just (sh) during exec.
+          *) return ;;
+        esac
+        polls=$((polls + 1))
+        [ "$polls" -lt 500 ] || return
+        /bin/sleep 0.01
+      done
+    }
+    wait_for_exit "$(cat "$SYNCKY_AGENT_HOME/receive.pid" 2>/dev/null)"
+    owner=$(cat "$TEST_LOCK/pid" 2>/dev/null)
+    [ "$owner" = "$PPID" ] || wait_for_exit "$owner" ;;
   runner)
     [ "$1" = --home ] && [ "$2" = "$SYNCKY_AGENT_HOME" ] && [ "$3" = receive ] || exit 2
     printf '%s' "$SYNCKY_RELAY_URL" >"$TEST_STATE/received-value"
@@ -151,18 +168,20 @@ function fixture(t, { host = "openclaw", customHome = false, setsid = false, tim
     assertQuietExit(result);
     return result.stdout;
   }
-  const tick = overrides => spawnSync("/bin/sh", [jobScript], { env: { PATH: bin, HOME: home, TEST_STATE: state, TEST_PROCESS_ARGS: env.TEST_PROCESS_ARGS, ...overrides }, encoding: "utf8" });
+  const tick = overrides => {
+    // Wait for all tick children because ps can lose arguments during exec.
+    const result = spawnSync("/bin/sh", ["-c", 'trap "wait" EXIT; . "$0"', jobScript], {
+      env: { PATH: bin, HOME: home, TEST_STATE: state, TEST_PROCESS_ARGS: env.TEST_PROCESS_ARGS, ...overrides },
+      encoding: "utf8", timeout: 10_000, killSignal: "SIGKILL",
+    });
+    assert.equal(result.error, undefined);
+    return result;
+  };
   const jobsFile = host === "hermes" ? join(home, ".hermes/cron/jobs.json") : join(state, "jobs.json");
   const jobs = () => existsSync(jobsFile) ? JSON.parse(readFileSync(jobsFile, "utf8")).jobs : [];
   const setJobs = list => { mkdirSync(join(jobsFile, ".."), { recursive: true }); writeFileSync(jobsFile, JSON.stringify({ jobs: list })); };
-  const ours = pid => spawnSync("/bin/ps", ["-ww", "-o", "args=", "-p", pid], { encoding: "utf8" }).stdout.includes(root + "/");
-  const waitFor = (check, label) => {
-    const pidFile = join(agent, "receive.pid"), started = existsSync(pidFile) ? readFileSync(pidFile, "utf8").trim() : "";
-    while (started && ours(started)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
-    assert.ok(check(), label);
-  };
   return {
-    home, agent, state, script: jobScript, settings, lock, value, name, jobs, setJobs, tick, read, waitFor, installAsync,
+    home, agent, state, script: jobScript, settings, lock, value, name, jobs, setJobs, tick, read, installAsync,
     install: (expected, options) => run(expected, options),
     verify: (expected, options) => run(expected, { ...options, mode: "verify" }),
     remove: (expected, options) => run(expected, { ...options, mode: "remove" }),
@@ -188,7 +207,7 @@ for (const host of ["openclaw", "hermes"]) {
     rmSync(join(f.state, "running"));
     const tick = f.tick();
     assert.equal(tick.stdout + tick.stderr, "", "any tick output is delivered to the owner's chat");
-    f.waitFor(() => f.starts() === 2 && existsSync(join(f.state, "running")), "a tick must restart a stopped receiver");
+    assert.ok(f.starts() === 2 && existsSync(join(f.state, "running")), "a tick must restart a stopped receiver");
     assert.equal(f.read("received-value"), f.value, "a scheduler tick has none of the setup shell's settings");
     f.tick();
     assert.equal(f.starts(), 2, "a tick must not start a second receiver for this home");
@@ -326,7 +345,7 @@ for (const [role, args] of [["once", "runner receive"], ["receiver", "runner rec
     mkdirSync(dir);
     writeFileSync(join(dir, "4243-0123456789abcdef01234567.json"), JSON.stringify({ pid: 4243, role }));
     f.tick({ TEST_LOCK_ARGS: args });
-    f.waitFor(() => f.starts() === 2, "the watchdog adopted a one-shot lock owner instead of starting a persistent receiver");
+    assert.ok(f.starts() === 2, "the watchdog adopted a one-shot lock owner instead of starting a persistent receiver");
   });
 }
 
@@ -341,7 +360,7 @@ test("the watchdog starts a persistent receiver when the process list shows a on
   const f = fixture(t);
   f.install("scheduler-installed openclaw");
   f.tick({ TEST_PROCESS_ARGS: `runner --once --home ${f.agent} receive` });
-  f.waitFor(() => f.starts() === 2,
+  assert.ok(f.starts() === 2,
     "the watchdog adopted the one-shot process from the process list instead of starting a persistent receiver");
 });
 
@@ -445,12 +464,12 @@ test("a tick empties a receiver log over 1 MB before restarting the receiver", t
   writeFileSync(log, "x".repeat(1048577));
   rmSync(join(f.state, "running"));
   f.tick();
-  f.waitFor(() => f.starts() === 2, "the tick must restart the receiver");
+  assert.ok(f.starts() === 2, "the tick must restart the receiver");
   assert.ok(statSync(log).size < 1024, "a receiver restarting every minute must not grow its log without bound");
   writeFileSync(log, "y".repeat(1000));
   rmSync(join(f.state, "running"));
   f.tick();
-  f.waitFor(() => f.starts() === 3, "the tick must restart the receiver");
+  assert.ok(f.starts() === 3, "the tick must restart the receiver");
   assert.ok(readFileSync(log, "utf8").startsWith("y".repeat(1000)), "a small log is kept");
 });
 

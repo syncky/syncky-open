@@ -2,11 +2,19 @@ import { isTimestamp } from './encoding.js';
 import { readHomeState, updateHomeState } from './home-state.js';
 import { retryHomeLock } from './thin-lock.js';
 import { recordServiceNotice } from './service-notices.js';
+import { MAX_RETRY_AFTER_S, clearOversizedRetryDeadlines } from './transport-time.js';
 
 export function createHubObserver({ home, relay, now = () => new Date() }) {
   let active = false;
   return async ({ signal, deadline } = {}) => {
-    const before = (await retryHomeLock(() => readHomeState(home))).transport, at = now().getTime();
+    let before = (await retryHomeLock(() => readHomeState(home))).transport;
+    const at = now().getTime();
+    if (clearOversizedRetryDeadlines(before, ['hub_state_retry_at'], at)) {
+      before = await retryHomeLock(() => updateHomeState(home, s => {
+        clearOversizedRetryDeadlines(s.transport, ['hub_state_retry_at'], at);
+        return s.transport;
+      }));
+    }
     if (active || before.hub_revoked || at < (before.hub_state_retry_at ?? 0) ||
       (!before.hub_state_refresh && at < (before.hub_state_checked_at ?? -Infinity) + 300000)) return;
     active = true;
@@ -21,7 +29,7 @@ export function createHubObserver({ home, relay, now = () => new Date() }) {
         await mutate(s => {
           if (observationSuperseded(s.transport)) return;
           s.transport.hub_state_error = ['invalid_token', 'invalid_response', 'timeout', 'rate_limited'].includes(err.code) ? err.code : 'relay_error';
-          s.transport.hub_state_retry_at = at + Math.max(300000, Number.isFinite(err.retryAfterS) ? err.retryAfterS * 1000 : 0);
+          s.transport.hub_state_retry_at = at + Math.max(300000, Number.isFinite(err.retryAfterS) ? Math.min(MAX_RETRY_AFTER_S, err.retryAfterS) * 1000 : 0);
           if (err.code === 'invalid_token') s.transport.hub_revoked = true;
         });
         return;

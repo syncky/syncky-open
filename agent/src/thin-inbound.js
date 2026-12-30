@@ -1,4 +1,4 @@
-import { completeResponseWaits, maintainResponseWaits } from "./response-waits.js";
+import { completeResponseWaits, maintainResponseWaits, sentCommand } from "./response-waits.js";
 import { join } from "node:path";
 import { LocalStateError } from "./config.js";
 import { b64uDecode, isB64u } from "./encoding.js";
@@ -7,12 +7,14 @@ import { cipherEntries, createCipherFiles, readHomeState, updateHomeState, write
 import { appendInboxLocked, admissionInboxSequence, createInboxAdmission, refreshInboxAdmission, iterateInbox, inboxMetadata, INBOX_SEEN_RETENTION_MS, INBOX_SEEN_CLOCK_SKEW_MS, INBOX_SEEN_MAX_IDS, INBOX_SEEN_PROTECTED_MS, INBOX_SEEN_MAX_RECENT_IDS } from "./inbox.js";
 import { isMemberId, isUuidV7, uuidv7, uuidv7Timestamp } from "./ids.js";
 import { isPairChoice } from "./pair-code.js";
+import { isMessageSeq, MAX_MESSAGE_SEQ } from "./transport-time.js";
 import { createThinPairing, validateMemberPairing } from "./thin-pairing.js";
 import { retryHomeLock } from "./thin-lock.js";
 import { recordPairingReply } from './pairing-access.js';
 import { settleScopeRelease } from './scope-release.js';
-import { validActionTargets, validCardsCapability, validReadTargets, validReportedActions } from './action-availability.js';
+import { reportedTargetIds, validActionTargets, cardLiveReport, validCardLive, validCardLimitsCapability, validCardDocumentsCapability, validCardVarsCapability, validCardCallCapability, validCardPagesCapability, validCardsCapability, validHomeStacksCapability, validReadTargets, validReportedActions } from './action-availability.js';
 import { isUpdateRequest } from './self-update.js';
+import { isAgentNameRequest, nameDue, nameSent, saveAgentName, savedAgentName, shownNameRevision } from './agent-name.js';
 import { atomicPrivateWrite, privateDirectory, privateStat, removePrivateFile, syncDirectory, syncPrivateFile, withHomeLock } from "./protected-files.js";
 import metadata from "../package.json" with { type: "json" };
 
@@ -21,17 +23,17 @@ const isPairProof = inner => inner?.type === "pair_proof" && inner.v === 1 && is
 const isPairPick = inner => inner?.type === "pair_pick" && inner.v === 1 && isPairChoice(inner.choice) && Object.keys(inner).length === 3;
 const pairPickReceipt = Object.freeze({ v: 1, type: "pair_pick" });
 
-export function createThinInbound({ home, transport, self, relay, fs, now = () => new Date(), heldLimits = THIN_HELD_LIMITS, onRecord, version = metadata.version }) {
+export function createThinInbound({ home, transport, self, relay, fs, now = () => new Date(), heldLimits = THIN_HELD_LIMITS, onRecord, version = metadata.version, retryStateLock = retryHomeLock }) {
   const options = { fs }, held = createCipherFiles(home, "held", options), outbox = createCipherFiles(home, "outbox", options), pairing = createThinPairing(home, { fs, now });
   const poison = code => ({ status: "poison", code });
   function emit(record) {
-    onRecord?.(["question_answer", "home_result"].includes(record.type) ? { ...record, inner: undefined } : record);
+    onRecord?.(["question_answer", "home_result", "agent_name"].includes(record.type) ? { ...record, inner: undefined } : record);
   }
   function check({ signal, deadline = Infinity } = {}) {
     signal?.throwIfAborted();
     if (now().getTime() >= deadline) throw new LocalStateError("timeout", "receive deadline reached");
   }
-  const locked = (operation, context) => retryHomeLock(() => { check(context); return operation(); });
+  const locked = (operation, context) => retryStateLock(() => { check(context); return operation(); });
   const mutate = (change, context) => locked(() => updateHomeState(home, change, options), context);
   async function trimHeld(context) {
     if (!(await locked(() => cipherEntries(home, "held", options), context)).length) {
@@ -77,24 +79,51 @@ export function createThinInbound({ home, transport, self, relay, fs, now = () =
     const seen = state.transport.inbox_seen ??= {}, at = Math.max(state.transport.inbox_seen_at ?? 0, receivedAt, now().getTime());
     state.transport.inbox_seen_at = at;
     const ageFloor = at - INBOX_SEEN_RETENTION_MS - INBOX_SEEN_CLOCK_SKEW_MS;
-    const floors = state.transport.inbox_seen_floor ?? {};
-    const stale = (binding, id) => uuidv7Timestamp(id) <= Math.max(floors[binding] ?? -1, ageFloor);
+    const floors = state.transport.inbox_seen_floor ?? {}, ahead = state.transport.inbox_seen_ahead ?? {};
+    const floor = binding => Math.max(floors[binding] ?? -1, ageFloor);
+    for (const [binding, range] of Object.entries(ahead)) if (range[1] <= floor(binding)) delete ahead[binding];
+    if (!Object.keys(ahead).length) delete state.transport.inbox_seen_ahead;
     for (const [binding, ids] of Object.entries(seen)) {
-      for (const id of Object.keys(ids)) if (stale(binding, id)) delete ids[id];
+      const cutoff = floor(binding);
+      for (const id of Object.keys(ids)) if (uuidv7Timestamp(id) <= cutoff) delete ids[id];
       if (!Object.keys(ids).length) delete seen[binding];
     }
     const binding = bindingOf(record), ids = seen[binding] ??= {};
-    return { ids, count: Object.keys(ids).length, stale: stale(binding, record.msg_id) };
+    const mint = uuidv7Timestamp(record.msg_id), range = ahead[binding];
+    const stale = mint <= floor(binding) || (ids[record.msg_id] === undefined && !!range && mint >= range[0] && mint <= range[1]);
+    return { ids, count: Object.keys(ids).length, stale };
   }
   function trimSeenIds(state, record) {
     const binding = bindingOf(record), ids = state.transport.inbox_seen[binding];
     const keys = Object.keys(ids);
     if (keys.length <= INBOX_SEEN_MAX_IDS) return;
-    const times = keys.map(uuidv7Timestamp).sort((a, b) => a - b);
-    const floor = Math.min(times[times.length - INBOX_SEEN_MAX_IDS - 1], state.transport.inbox_seen_at - INBOX_SEEN_PROTECTED_MS - 1);
-    if (times[0] > floor) return;
-    (state.transport.inbox_seen_floor ??= {})[binding] = Math.max(state.transport.inbox_seen_floor?.[binding] ?? -1, floor);
-    for (const id of Object.keys(ids)) if (uuidv7Timestamp(id) <= floor) delete ids[id];
+    const at = state.transport.inbox_seen_at, cutoff = at - INBOX_SEEN_PROTECTED_MS;
+    const times = keys.map(id => ({ id, mint: uuidv7Timestamp(id) })).sort((a, b) => a.mint - b.mint);
+    const floor = Math.min(times[times.length - INBOX_SEEN_MAX_IDS - 1].mint, cutoff - 1);
+    let count = keys.length;
+    if (times[0].mint <= floor) {
+      (state.transport.inbox_seen_floor ??= {})[binding] = Math.max(state.transport.inbox_seen_floor?.[binding] ?? -1, floor);
+      for (const { id, mint } of times) {
+        if (mint > floor) break;
+        delete ids[id]; count--;
+      }
+      const ahead = state.transport.inbox_seen_ahead;
+      if (ahead?.[binding]?.[1] <= floor) {
+        delete ahead[binding];
+        if (!Object.keys(ahead).length) delete state.transport.inbox_seen_ahead;
+      }
+    }
+    if (count < INBOX_SEEN_MAX_RECENT_IDS) return;
+    const range = state.transport.inbox_seen_ahead?.[binding];
+    let low = range?.[0] ?? Infinity, high = range?.[1] ?? -1;
+    for (let i = times.length - 1, freed = 0; i >= 0 && freed < INBOX_SEEN_MAX_IDS; i--) {
+      const { id, mint } = times[i];
+      if (mint <= at) break;
+      if (ids[id] >= cutoff) continue;
+      low = Math.min(low, mint); high = Math.max(high, mint);
+      delete ids[id]; freed++;
+    }
+    if (high >= 0) (state.transport.inbox_seen_ahead ??= {})[binding] = [low, high];
   }
   function admitPairingControl(state, { inner, from, kind, accepted_at }) {
     if (kind === "control" && isPairPick(inner)) {
@@ -119,28 +148,58 @@ export function createThinInbound({ home, transport, self, relay, fs, now = () =
     }
     if (inner.type === "access_reply") recordPairingReply(state, from, public_key, inner);
     if (record.kind === "control" && member.role === "device" && isUpdateRequest(inner)) member.update_request = { ref: inner.request_ref, state: "requested" };
+    if (record.kind === "control" && member.state === "confirmed" && member.role === "device" && isAgentNameRequest(inner)) {
+      const saved = savedAgentName(home, options).rev ?? 0, prior = state.transport.agent_name_request;
+      // The cap uses the admission time, so a request that waits cannot pass a later local rename.
+      const rev = Math.max(saved + 1, Math.min(inner.rev, accepted_at));
+      if (inner.rev >= saved && rev >= (prior?.rev ?? 0)) state.transport.agent_name_request = { name: inner.name, rev };
+      delete member.agent_name_shown;
+      delete member.agent_name_sent;
+    }
     completeResponseWaits(state, from, public_key, inner, accepted_at, record);
     if (inner.type === "unpair" && inner.v === 1 && ["user", "reset", "replaced", "delete_relay_data"].includes(inner.reason)) {
-      member.unpair_reason ??= inner.reason; delete member.action_targets; delete member.read_targets; delete member.cards; maintainResponseWaits(state, accepted_at);
+      member.unpair_reason ??= inner.reason; delete member.action_targets; delete member.read_targets; delete member.target_ids; delete member.cards; delete member.card_live; delete member.card_pages; delete member.card_documents; delete member.card_vars; delete member.card_call; delete member.card_limits; delete member.home_stacks; delete member.removed_cards; maintainResponseWaits(state, accepted_at);
     }
     if (inner.type === "sync" && inner.scope && typeof inner.scope === "object") {
       const valid = side => side === "all" || side === "none" || (Array.isArray(side) && side.length <= 1000 && side.every(v => typeof v === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(v)));
       if (valid(inner.scope.read) && valid(inner.scope.write)) member.scope = { read: inner.scope.read, write: inner.scope.write, seq };
     }
-    if (inner.type === "sync" && member.role === "device" && validReportedActions(inner.actions) && seq > (member.actions_seq ?? -1)) {
+    if (inner.type === "sync" && member.role === "device" && validReportedActions(inner.actions)
+      && !(isMessageSeq(member.actions_seq) && seq <= member.actions_seq && member.actions_msg_id !== undefined
+        && uuidv7Timestamp(record.msg_id) <= uuidv7Timestamp(member.actions_msg_id))) {
       member.actions = inner.actions;
       if (member.unpair_reason == null && inner.actions.includes("card") && validCardsCapability(inner.cards)) member.cards = inner.cards;
       else delete member.cards;
+      if (member.unpair_reason == null && inner.actions.includes("card") && validCardLive(inner.card_live)) member.card_live = cardLiveReport(inner.card_live);
+      else delete member.card_live;
+      if (member.unpair_reason == null && inner.actions.includes("card") && validCardPagesCapability(inner.card_pages)) member.card_pages = inner.card_pages;
+      else delete member.card_pages;
+      if (member.unpair_reason == null && inner.actions.includes("card") && validCardDocumentsCapability(inner.card_documents)) member.card_documents = inner.card_documents;
+      else delete member.card_documents;
+      if (member.unpair_reason == null && inner.actions.includes("card") && validCardVarsCapability(inner.card_vars)) member.card_vars = inner.card_vars;
+      else delete member.card_vars;
+      if (member.unpair_reason == null && inner.actions.includes("card") && validCardCallCapability(inner.card_call)) member.card_call = inner.card_call;
+      else delete member.card_call;
+      if (member.unpair_reason == null && inner.actions.includes("card") && validCardLimitsCapability(inner.card_limits)) member.card_limits = inner.card_limits;
+      else delete member.card_limits;
+      if (member.unpair_reason == null && inner.actions.includes("home") && validHomeStacksCapability(inner.home_stacks)) member.home_stacks = inner.home_stacks;
+      else delete member.home_stacks;
       member.actions_seq = seq;
+      member.actions_msg_id = record.msg_id;
       if (member.unpair_reason == null && validActionTargets(inner.action_targets)) member.action_targets = inner.action_targets;
       else delete member.action_targets;
       const readTargets = member.unpair_reason == null && validReadTargets(inner.read_targets)
         ? Object.fromEntries(Object.entries(inner.read_targets).filter(([kind]) => inner.actions.includes(kind))) : {};
       if (Object.keys(readTargets).length > 0) member.read_targets = readTargets;
       else delete member.read_targets;
+      const targetIds = reportedTargetIds(inner.target_ids, member);
+      if (targetIds) member.target_ids = targetIds;
+      else delete member.target_ids;
     }
+    const shown = inner.type === "sync" && member.role === "device" ? shownNameRevision(inner.agent_name) : undefined;
+    if (shown !== undefined) member.agent_name_shown = shown;
     if (inner.type === "sync" && member.scope_release && !["applied", "failed"].includes(member.scope_release.state)) {
-      settleScopeRelease(member, seq, cipherEntries(home, "outbox", options));
+      settleScopeRelease(member, seq, cipherEntries(home, "outbox", options), accepted_at);
     }
     if (inner.type === "sync" && inner.more === false && state.transport.fast_poll?.devices) {
       state.transport.fast_poll.devices = state.transport.fast_poll.devices.filter(id => id !== from);
@@ -191,7 +250,7 @@ export function createThinInbound({ home, transport, self, relay, fs, now = () =
     const emitted = [];
     const result = await mutate(state => {
       emitted.length = 0;
-      const view = createInboxAdmission({ legacy: state.transport.inbox_committed_cursor === undefined });
+      const view = createInboxAdmission({ legacy: state.transport.inbox_committed_cursor === undefined, usesReplayState: true });
       reconcileState(state, emitted, Infinity, view);
       if (!trusted(state, record)) return poison("unknown_sender");
       const receipt = record.type === "pair_pick" ? { ...record, inner: pairPickReceipt } : record;
@@ -213,6 +272,10 @@ export function createThinInbound({ home, transport, self, relay, fs, now = () =
         const error = admitPairingControl(state, record);
         if (error) return poison(error);
       } else if (record.type === "pair_pick") return poison("unknown_sender");
+      if (record.type === "clipboard" && record.inner.source === "request"
+        && !sentCommand(state.transport, state.members[record.from], record.inner, () => cipherEntries(home, "outbox", options))) {
+        return poison("inner_invalid");
+      }
       const appended = appendInboxLocked(home, { ...receipt, accepted_at: record.accepted_at },
         { ...options, innerText: record.type === "pair_pick" ? undefined : innerText, view }), accepted = appended.record;
       if (accepted.msg_id !== undefined && accepted.cursor > state.transport.inbox_committed_cursor) {
@@ -280,6 +343,52 @@ export function createThinInbound({ home, transport, self, relay, fs, now = () =
       }, options), context);
     }
   }
+  async function applyAgentName(context) {
+    if (!(await locked(() => readHomeState(home, options).transport.agent_name_request, context))) return;
+    await locked(() => withHomeLock(home, () => {
+      const state = readHomeState(home, options), request = state.transport.agent_name_request;
+      if (!request) return;
+      if (request.rev > (savedAgentName(home, options).rev ?? 0)) {
+        // A config file that cannot be replaced must not stop receiving.
+        try {
+          saveAgentName(home, request.name, { ...options, requestedRevision: request.rev });
+          syncDirectory(home, options);
+        } catch {}
+      }
+      delete state.transport.agent_name_request;
+      writeHomeState(home, state, options);
+    }, options), context);
+  }
+  async function queueAgentName(context) {
+    const { name, rev } = await locked(() => savedAgentName(home, options), context);
+    if (rev === undefined) return false;
+    let queued = false;
+    const eligible = (state, member) => member?.role === "device" && member.state === "confirmed" && member.unpair_reason == null
+      && nameDue(member, rev, now().getTime()) && ![true, "1"].includes(state.transport.hub_revoked) && ![true, "1"].includes(state.transport.hub_deleted);
+    const state = await locked(() => readHomeState(home, options), context);
+    for (const member of Object.values(state.members).filter(m => eligible(state, m))) {
+      check(context);
+      const at = now();
+      const envelope = await locked(() => transport.sealMessage({ hubId: state.identity.hub_id, from: self.memberId, senderPrivateKey: self.privateKey,
+        recipients: [{ memberId: member.member_id, publicKey: b64uDecode(member.public_key) }],
+        innerText: JSON.stringify({ v: 1, type: "agent_name", name, rev }), msgId: uuidv7({ now: () => at.getTime() }), createdAt: at.toISOString() }), context);
+      const entry = await locked(() => ({ msg_id: envelope.msg_id, kind: envelope.kind, type: "agent_name", name_rev: rev, to: [member.member_id], lane: transport.lane(envelope), body: transport.serialize(envelope), state: "pending", attempts: 0, next_attempt_at: 0 }), context);
+      await locked(() => withHomeLock(home, () => {
+        const current = readHomeState(home, options), target = current.members[member.member_id];
+        if (!eligible(current, target) || savedAgentName(home, options).rev !== rev) return;
+        for (const prior of cipherEntries(home, "outbox", options)) {
+          if (prior.type !== "agent_name" || prior.to?.[0] !== member.member_id || prior.state !== "pending" || (prior.lease_until ?? 0) > at.getTime()) continue;
+          atomicPrivateWrite(join(home, "outbox", `${prior.msg_id}.json`), JSON.stringify({ ...prior, state: "failed", code: "send_failed" }) + "\n", options);
+        }
+        privateDirectory(join(home, "outbox"), options);
+        atomicPrivateWrite(join(home, "outbox", `${entry.msg_id}.json`), JSON.stringify(entry) + "\n", options);
+        target.agent_name_sent = nameSent(target, rev, at.getTime());
+        queued = true;
+        writeHomeState(home, current, options);
+      }, options), context);
+    }
+    return queued;
+  }
   async function system(message, context) {
     const body = message.body ?? {}, id = body.member_id;
     if (["hub_suspended", "hub_resumed", "hub_deleting"].includes(message.event)) {
@@ -302,16 +411,16 @@ export function createThinInbound({ home, transport, self, relay, fs, now = () =
       await locked(() => pairing.join({ ...member, pairing_id: member.pairing_id ?? body.pairing_id }, { verified: true }), context);
     }
     if (message.event === "member_revoked" && !member) {
-      await releaseHeld({ ...context, beforeSeq: message.seq });
+      await releaseHeld({ ...context, beforeHeld: context.heldId ?? null });
       if (id === self.memberId) await mutate(s => { s.transport.hub_revoked = true; }, context);
       else if ((await locked(() => readHomeState(home, options), context)).members[id]) await locked(() => pairing.revoke(id), context);
     }
     return { status: "metadata", code: "relay_event" };
   }
-  async function receive(message, { receivedAt = now().toISOString(), releasing = false, signal, deadline } = {}) {
-    const context = { signal, deadline }; check(context);
+  async function receive(message, { receivedAt = now().toISOString(), releasing = false, heldId, signal, deadline } = {}) {
+    const context = { signal, deadline, heldId }; check(context);
     await reconcile(context);
-    if (!Number.isSafeInteger(message?.seq) || message.seq < 0) return poison("malformed");
+    if (!isMessageSeq(message?.seq)) return poison("malformed");
     if (message.kind === "system") return (await locked(() => transport.hasMarker(message), context)) ? poison("malformed") : system(message, context);
     const { seq, ...envelope } = message;
     if (!isUuidV7(envelope.msg_id) || (await locked(() => transport.validateShape(envelope, { caller: envelope.from, allowUnknown: true }), context)).status !== 201) return poison("malformed");
@@ -326,7 +435,7 @@ export function createThinInbound({ home, transport, self, relay, fs, now = () =
       if (isPairProof(parsed?.inner) || isPairPick(parsed?.inner)) {
         const result = await admit({ seq, msg_id: envelope.msg_id, public_key: member.public_key, from: envelope.from,
           kind: envelope.kind, type: parsed.inner.type, received_at: receivedAt, inner: parsed.inner }, parsed.innerText, context);
-        if (result.status === "stored") await releaseHeld({ ...context, beforeSeq: seq });
+        if (result.status === "stored") await releaseHeld({ ...context, beforeHeld: heldId ?? null });
         return result;
       }
 
@@ -353,7 +462,7 @@ export function createThinInbound({ home, transport, self, relay, fs, now = () =
     return result.status === "stored" ? { ...result, releasing } : result;
   }
 
-  async function releaseHeld({ beforeSeq = Infinity, signal, deadline } = {}) {
+  async function releaseHeld({ beforeHeld, signal, deadline } = {}) {
     const context = { signal, deadline };
     await reconcile(context);
     await queueConfirmations(context);
@@ -361,20 +470,25 @@ export function createThinInbound({ home, transport, self, relay, fs, now = () =
     const { entries } = await trimHeld(context);
     for (const entry of entries) {
       check(context);
-      if (entry.seq >= beforeSeq) continue;
+      if (entry.msg_id === beforeHeld) break;
       const state = await locked(() => readHomeState(home, options), context), member = state.members[entry.from];
       if (entry.kind !== "system" && entry.legacy_state !== "new" && member?.state === "joined") continue;
       let message, result;
       try { message = JSON.parse(entry.body); }
       catch { result = poison("malformed"); }
-      result ??= await receive({ ...message, seq: entry.seq }, { ...context, receivedAt: entry.received_at ?? now().toISOString(), releasing: true });
+      const seq = Math.min(entry.seq, MAX_MESSAGE_SEQ);
+      result ??= await receive({ ...message, seq }, { ...context, receivedAt: entry.received_at ?? now().toISOString(), releasing: true, heldId: entry.msg_id });
       if (result.status === "held") continue;
       if (["poison", "metadata"].includes(result.status)) await mutate(s => {
-        s.transport.events = [...(s.transport.events ?? []).filter(e => e.seq !== entry.seq), { seq: entry.seq, status: result.status, code: result.code }].slice(-100);
+        s.transport.events = [...(s.transport.events ?? []).filter(e => e.seq !== seq), { seq, status: result.status, code: result.code }].slice(-100);
       }, context);
       await locked(() => held.remove(entry.msg_id), context);
     }
+    if (beforeHeld !== undefined) return false;
+    await applyAgentName(context);
+    return queueAgentName(context);
   }
+  const holdsSystemMessage = context => locked(() => held.list().some(entry => entry.kind === "system"), context);
   async function removeFailedPicks(context) {
     const state = await locked(() => readHomeState(home, options), context);
     for (const member of Object.values(state.members)) {
@@ -389,5 +503,5 @@ export function createThinInbound({ home, transport, self, relay, fs, now = () =
       }, context);
     }
   }
-  return { receive, releaseHeld, reconcile, removeFailedPicks };
+  return { receive, releaseHeld, holdsSystemMessage, reconcile, removeFailedPicks, queueAgentName };
 }

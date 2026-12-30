@@ -111,6 +111,11 @@ export function maintainResponseWaits(state, at) {
     if (hubGone || !m || m.public_key !== w.public_key || m.state !== 'confirmed' || m.unpair_reason) delete state.transport.command_wait_deadlines[key];
     else if (w.outcome && !waits[key] && !isHomeAction(w.action)) delete w.outcome;
   }
+  const questions = state.transport.questions;
+  if (questions) {
+    for (const key of Object.keys(questions)) if (!state.transport.command_wait_deadlines?.[key]) delete questions[key];
+    if (!Object.keys(questions).length) delete state.transport.questions;
+  }
   const checked = state.transport.if_free_waits;
   if (checked) {
     for (const key of Object.keys(checked)) if (!waits[key]) delete checked[key];
@@ -126,6 +131,13 @@ export function maintainResponseWaits(state, at) {
   }
   if (before !== undefined || Object.keys(waits).length) state.transport.response_waits = waits;
   return before !== JSON.stringify(state.transport.response_waits) || deadlinesBefore !== JSON.stringify(state.transport.command_wait_deadlines);
+}
+
+// A card that the phone refused is not there, and removing it could take the card of another question with the same ID.
+export function knownQuestion(transport, { card, ...question }, { member_id, public_key }) {
+  const key = responseWaitKey({ kind: 'command', command_id: card, version: 1, member_id, public_key });
+  const outcome = transport.command_wait_deadlines?.[key]?.outcome ?? transport.response_waits?.[key]?.outcome;
+  return { ...question, ...(card && (outcome === undefined || outcome.status === 'applied') && { card }) };
 }
 
 export function activateResponseWaits(state, entries, at) {
@@ -158,6 +170,8 @@ export function activateResponseWaits(state, entries, at) {
           if (prior?.completed_at !== undefined) deadline.completed_at = prior.completed_at;
           if (!prior) activated.push(correlation);
         }
+        // Beside the wait, because an older agent refuses a wait with a field it does not know.
+        if (entry.question) (state.transport.questions ??= {})[key] ??= knownQuestion(state.transport, entry.question, correlation);
         const deadline = deadlines[key];
         if (correlation.action && deadline.action === undefined && deadline.opened_at === sentAt && deadline.inbox_after === correlation.inbox_after) {
           deadline.action = correlation.action;
@@ -207,6 +221,13 @@ const sameCommand = (a, b) => a.command_id === b.command_id && a.member_id === b
 const beforeSend = (w, record) => record && ((record.public_key !== undefined && record.public_key !== w.public_key)
   || (w.inbox_after !== undefined ? (record.cursor ?? record.seq) <= w.inbox_after
     : (record.accepted_at ?? Date.parse(record.received_at)) < w.opened_at));
+
+export function sentCommand(transport, member, { command_id, version }, outboxEntries) {
+  const key = responseWaitKey({ kind: 'command', command_id, version, member_id: member.member_id, public_key: member.public_key });
+  // The relay can have taken a request whose outbox entry is still pending or has failed.
+  return transport.command_wait_deadlines?.[key] !== undefined || transport.response_waits?.[key] !== undefined
+    || outboxEntries().some(entry => entry.response_waits?.some(wait => responseWaitKey(wait) === key));
+}
 
 export function commandResult(transport, member, command, inbox) {
   const { command_id, version } = command;
@@ -297,9 +318,13 @@ function completeCommandWaits(state, memberId, publicKey, acks, at, record) {
       delete waits[key];
     } else if (ack.status !== 'awaiting_user') {
       deadline.completed_at = at;
+      if (ack.status !== 'applied') {
+        for (const question of Object.values(state.transport.questions ?? {})) if (question.card === w.command_id) delete question.card;
+      }
       const originalExpiry = w.opened_at + RESPONSE_WAIT_MS;
       const wasAwaiting = deadline.awaiting_user_at !== undefined || waitState === 'awaiting_user';
-      const expires_at = wasAwaiting ? Math.max(originalExpiry, at + RESPONSE_WAIT_MS) : originalExpiry;
+      // The first ack of a question can be its last and come hours later; its outcome must still be readable then.
+      const expires_at = wasAwaiting || state.transport.questions?.[key] ? Math.max(originalExpiry, at + RESPONSE_WAIT_MS) : originalExpiry;
       if (expires_at > at || isHomeAction(w.action)) {
         const { status, reason, detail } = ack;
         deadline.outcome = { status, ...(reason !== undefined && { reason }), ...(detail !== undefined && { detail }),
@@ -395,12 +420,14 @@ export function completeResponseWaits(state, memberId, publicKey, inner, at, rec
 const unanswered = w => w.completed_at === undefined && (w.state === 'sent' || w.state === 'awaiting_user' || w.kind === 'pairing');
 export const hasResponseWait = (state, at = 0) => Object.values(state.transport.response_waits ?? {}).some(w => w.expires_at > at && unanswered(w));
 
-export function latestFastPollWaitStart(state, at) {
+const fastPollWaitStart = (wait, dataSent) => wait.kind === 'command' ? wait.opened_at : Math.max(wait.opened_at, dataSent ?? -1);
+
+export function latestFastPollWaitStart(state, at, { controlSends = true } = {}) {
   const dataSent = state.transport.last_data_send_at;
   let latest = -1;
   for (const wait of Object.values(state.transport.response_waits ?? {})) {
     if (wait.kind === 'pairing' || wait.opened_at > at || wait.expires_at <= at || !unanswered(wait)) continue;
-    const sent = wait.kind === 'command' ? wait.opened_at : dataSent;
+    const sent = !controlSends && wait.kind !== 'command' ? dataSent : fastPollWaitStart(wait, dataSent);
     if (sent <= at && at < sent + RESPONSE_WAIT_MS) latest = Math.max(latest, sent);
   }
   return latest;
@@ -410,8 +437,8 @@ export function responseWaitUntil(state) {
   let until = 0;
   for (const wait of Object.values(state.transport.response_waits ?? {})) {
     if (!unanswered(wait)) continue;
-    const sent = wait.kind === 'command' ? wait.opened_at : state.transport.last_data_send_at ?? -Infinity;
-    const expires = wait.kind === 'pairing' ? wait.expires_at : Math.min(wait.expires_at, sent + RESPONSE_WAIT_MS);
+    const expires = wait.kind === 'pairing' ? wait.expires_at
+      : Math.min(wait.expires_at, fastPollWaitStart(wait, state.transport.last_data_send_at) + RESPONSE_WAIT_MS);
     until = Math.max(until, expires);
   }
   return until;
@@ -424,7 +451,7 @@ export function responseWaitView(w, at, ifFree = false, identity) {
     view.confirm_number = confirmNumber({ hubId: identity.hub_id, from: identity.member_id, commandId: w.command_id, version: w.version });
     if (view.state === 'awaiting_user') view.notice = CONFIRM_NUMBERS_NOTICE;
   }
-  if (['unsupported_on_device', 'declined', 'bad_expires_at', 'expired', 'slot_taken', 'read_off'].includes(w.outcome?.detail)) view.notice = errorHint(w.outcome.reason, w.outcome.detail);
+  if (['unsupported_on_device', 'declined', 'bad_expires_at', 'expired', 'slot_taken', 'read_off', 'empty', 'too_long', 'unsupported_text'].includes(w.outcome?.detail)) view.notice = errorHint(w.outcome.reason, w.outcome.detail);
   if (ifFree && w.outcome?.reason === 'invalid' && w.outcome.detail === 'unexpected_field') {
     view.notice = errorHint('action_unavailable', 'busy_unsupported');
   }

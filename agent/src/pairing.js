@@ -4,7 +4,7 @@ import { randomInt } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { LocalStateError, validateUrlScheme } from './config.js';
 import { randomBytes } from './crypto.js';
-import { b64uEncode, deviceName, isB64u, isTimestamp } from './encoding.js';
+import { b64uEncode, deviceName, formatTimestamp, isB64u, isTimestamp, parseTimestamp } from './encoding.js';
 import { isHubId, isPairingId, isPairingToken } from './ids.js';
 import { pairCode, publicPairCode } from './pair-code.js';
 import { buildShortPairUri, isShortName, linkFingerprint, parseShortPairUri, shortLinkSite } from './pair-link.js';
@@ -136,10 +136,13 @@ export function createPairingService({ home, relay, publicKey, agentName, urlSch
         }
       }
       const result = await relay.createPairing(undefined, { public: true });
+      const limit = now().getTime() + 86_400_000;
       if (result?.public_join !== true) throw new LocalStateError('pairing_public_unsupported', errorHint('pairing_public_unsupported'));
       const hubId = result.hub_id ?? identity.hub_id;
+      const expiry = parseTimestamp(result.expires_at);
       if (!isHubId(hubId) || hubId !== identity.hub_id || !isPairingId(result.pairing_id)
-        || !isTimestamp(result.expires_at)) throw new RelayError({ status: 200, code: 'invalid_response', message: 'malformed pairing response' });
+        || expiry === null) throw new RelayError({ status: 200, code: 'invalid_response', message: 'malformed pairing response' });
+      const expiresAt = expiry > limit ? formatTimestamp(Math.floor(limit / 1000) * 1000) : result.expires_at;
       const assertSameIdentity = currentIdentity => {
         if (JSON.stringify(currentIdentity) !== JSON.stringify(identity)) throw new LocalStateError('key_mismatch', 'home identity changed during pairing');
       };
@@ -157,7 +160,7 @@ export function createPairingService({ home, relay, publicKey, agentName, urlSch
       }
       const answer = publicPairCode(hubId, result.pairing_id, publicKey).choices[randomInt(3)];
       const v1Scope = requestedScope ? { read: requestedScope.read, write: requestedScope.write } : undefined;
-      const doc = { pairing_id: result.pairing_id, expires_at: result.expires_at, uri, ...(shortUri && { short_uri: shortUri }),
+      const doc = { pairing_id: result.pairing_id, expires_at: expiresAt, uri, ...(shortUri && { short_uri: shortUri }),
         ...(v1Scope && { v1_scope: v1Scope }) };
       const images = await retryHomeLock(() => withHomeLock(home, () => {
         const current = readHomeState(home, options);
@@ -253,6 +256,7 @@ export function createPairingService({ home, relay, publicKey, agentName, urlSch
       catch (e) { if (e.status !== 404) throw e; await retryHomeLock(() => expire(id)); return await retryHomeLock(() => completedResult(id)) ?? { status: 'expired' }; }
       if (result.status === 'expired') { await retryHomeLock(() => expire(id)); return await retryHomeLock(() => completedResult(id)) ?? result; }
       if (result.status !== 'completed') return { status: 'pending' };
+      if (result.completed_at != null && !isTimestamp(result.completed_at)) throw new RelayError({ status: 200, code: 'invalid_response', message: 'malformed pairing response' });
       const listed = await relay.listMembers({ signal, deadline, onRetryAfter });
       const member = listed?.members?.find(m => m.member_id === result.member_id && m.role === 'device' && m.public_key === result.public_key);
       if (!member) throw new LocalStateError('invalid_response', 'pairing requires current relay membership');

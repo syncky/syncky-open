@@ -1,4 +1,5 @@
 import { isUuidV7 } from './ids.js';
+import { isMessageSeq, oversizedRetryDeadline } from './transport-time.js';
 
 const NAME = /^[a-z][a-z0-9_]{0,63}$/;
 const names = v => Array.isArray(v) && v.every((n, i) => typeof n === 'string' && NAME.test(n) && (!i || v[i - 1] < n));
@@ -24,14 +25,15 @@ export function recordScopeRelease(member, inner, msgId, at, outbox) {
 
 // The phone sends no reply. A sync the relay accepted after the release tells the outcome:
 // a phone that knows scope_release has narrowed the scope by then, an older phone ignored the message.
-export function settleScopeRelease(member, seq, outbox) {
+export function settleScopeRelease(member, seq, outbox, at) {
   const release = member.scope_release;
   if (!release || !member.scope) return;
   const entry = outbox.find(e => e.msg_id === release.msg_id);
   if (entry?.state === 'failed') { release.state = 'failed'; return; }
   if (entry?.state === 'sent' && Number.isSafeInteger(entry.seq)) release.sent_seq = entry.seq;
   // Receipts are pruned; without a recorded send the release was never seen leaving, so it is not judged.
-  if (release.sent_seq === undefined || seq <= release.sent_seq) return;
+  if (release.sent_seq === undefined || (release.state === 'pending' && isMessageSeq(release.sent_seq) && seq <= release.sent_seq
+    && !oversizedRetryDeadline(at, release.requested_at) && !oversizedRetryDeadline(release.requested_at, at))) return;
   const kept = release.read.some(n => holds(member.scope.read, n)) || release.write.some(n => holds(member.scope.write, n));
   release.state = kept ? 'not_supported' : 'applied';
 }
