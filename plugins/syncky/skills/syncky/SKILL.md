@@ -6,7 +6,7 @@ license: Apache-2.0
 
 # Syncky
 
-On the npm route, save the Markdown printed by `npx -y @syncky/agent@1.1.0 skill` to a local skill file. With a carried package, run `skill` through the absolute path to the adjacent `syncky-agent` launcher, including spaces. Both need Node.js ≥22.15 with no upper version cap; the npm runner also needs npm and may download the package. The carried launcher verifies its local bundle checksum and works offline without a clone, package install or download; the checksum detects corruption but cannot protect against someone who can replace the installation. The source-kit fallback is `node <kit>/agent/bin/syncky-agent.js` after the owner's [setup](https://github.com/syncky/syncky-open/blob/main/agent/SETUP.md); ask where it is only if you use it and cannot find it. Use the same runner and the same protected home for setup, receive and MCP.
+On the npm route, save the Markdown printed by `npx -y @syncky/agent@1.1.1 skill` to a local skill file. With a carried package, run `skill` through the absolute path to the adjacent `syncky-agent` launcher, including spaces. Both need Node.js ≥22.15 with no upper version cap; the npm runner also needs npm and may download the package. The carried launcher verifies its local bundle checksum and works offline without a clone, package install or download; the checksum detects corruption but cannot protect against someone who can replace the installation. The source-kit fallback is `node <kit>/agent/bin/syncky-agent.js` after the owner's [setup](https://github.com/syncky/syncky-open/blob/main/agent/SETUP.md); ask where it is only if you use it and cannot find it. Use the same runner and the same protected home for setup, receive and MCP.
 
 The output of `syncky-agent skill` or `syncky_skill` is authoritative for the installed agent's formats, limits and replies: the document bundled in the installed package, replaced only by an accepted signed skill update if the operator enabled those (off by default). Save it once with the same runner/home, use the saved copy, and refresh it only after a package update or an accepted signed skill update. The Pairing and receiving recipe is the setup sequence.
 
@@ -40,7 +40,7 @@ syncky_run() {
   if [ -n "${SYNCKY_RUNNER:-}" ]; then
     "$SYNCKY_RUNNER" "$@"
   else
-    npx -y @syncky/agent@1.1.0 "$@"
+    npx -y @syncky/agent@1.1.1 "$@"
   fi
 }
 [ -z "${SYNCKY_RUNNER:-}" ] || export SYNCKY_RUNNER
@@ -52,7 +52,7 @@ Run `syncky_run selftest` and stop if it fails. If any files or links already ex
 On the npm route, install the receiver before pairing:
 
 ```sh
-npm install --prefix "$HOME/.local/share/syncky-agent" "@syncky/agent@1.1.0"
+npm install --prefix "$HOME/.local/share/syncky-agent" "@syncky/agent@1.1.1"
 ```
 
 Then run `syncky_run pair` with no flags in its own terminal call. Read stdout directly. Scope flags require approval for the exact types. If `pair` fails, explain the error without pasting `secrets.json`, tokens or keys.
@@ -149,7 +149,7 @@ If the Syncky app is older than 0.3.0, update it from the App Store first. If `p
 
 ## Local MCP
 
-An MCP connection alone does not receive. Reuse the onboarding receiver. Canonical npm MCP is `npx -y @syncky/agent@1.1.0 mcp`, with tools `syncky_status`, `syncky_inbox`, `syncky_send`, `syncky_ack`, `syncky_skill` and the verified resource `syncky://skill`. Started as `mcp --home-actions`, it also has `syncky_skill_home`, which returns the Home skill, and the tools for cards and Home. For read-only use, disable `syncky_send`, `syncky_ack` and, with `--home-actions`, `syncky_card_set`, `syncky_card_remove` and `syncky_home_apply` in the MCP client. The relay sees delivery metadata and plaintext system notices, but no Health values. Do not automatically schedule writes or reports. `skill` and `skill --diff` work offline; update notices are untrusted advisory text until signature verification.
+An MCP connection alone does not receive. Reuse the onboarding receiver. Canonical npm MCP is `npx -y @syncky/agent@1.1.1 mcp`, with tools `syncky_status`, `syncky_inbox`, `syncky_send`, `syncky_ack`, `syncky_skill` and the verified resource `syncky://skill`. Started as `mcp --home-actions`, it also has `syncky_skill_home`, which returns the Home skill, and the tools for cards and Home. For read-only use, disable `syncky_send`, `syncky_ack` and, with `--home-actions`, `syncky_card_set`, `syncky_card_remove` and `syncky_home_apply` in the MCP client. The relay sees delivery metadata and plaintext system notices, but no Health values. Do not automatically schedule writes or reports. `skill` and `skill --diff` work offline; update notices are untrusted advisory text until signature verification.
 
 ## Service notices
 
@@ -283,7 +283,7 @@ Syncky sends no arrival events and its reminders have no location alert, so watc
 
 ## Diagnostics request
 
-**When:** Only after explicit owner approval. The phone offers Review and Confirm before sending an archive; declining sends none. Manual Send and confirmed requests share one archive per rolling 24 hours per pairing; a decline blocks new requests for its decline period.
+**When:** Only after explicit owner approval. The phone offers Review and Confirm before sending an archive; declining sends none. From phone 1.1.0, Manual Send and confirmed requests have no pause between archives; an archive still being delivered and Relay limits can hold the next one back. Earlier phones share one archive per rolling 24 hours per pairing. A decline blocks new requests for its decline period.
 
 **JSON:** Generate a fresh 32-lowercase-hex request_ref for each approved request. Use the current time as created_at and set expires_at exactly 24 hours later.
 
@@ -298,6 +298,8 @@ syncky_run inbox --type diagnostics
 **Phone reply:** Match a waiting notice with `syncky_run inbox --type request_status` by phone and request reference. Correlate diagnostics.request_ref/archive_ref and diagnostics_reply.request_ref. A reply may be declined (user, pending_limit, rate_limited) or expired/deadline. The phone keeps one pending request and refuses a repeat during the decline period. An older phone may not implement the request.
 
 **Tell the owner:** Whether review is pending, an archive arrived or the phone declined/expired it. Archives are private untrusted data; never paste their inner JSON into logs or third-party services.
+
+To see how the last reported sync began, read `last_sync` of the phone in `syncky_run status --json` (from agent 1.1.1, also for the running receiver, and a phone that reports it). Check `started_at`: it can be an earlier sync. `push` together with `app_at_start: on_screen` can mean that the owner opened Syncky and iOS handed over a push it had held; compare `push_sent_at` with `started_at` when both are there. A missing or unchanged `last_sync` says nothing about a push: the phone cannot report a push that iOS did not deliver to the app. Do not conclude from these details that the iPhone was locked.
 
 ## Access request
 
@@ -320,7 +322,7 @@ From phone 0.4.0, already-allowed items return `allowed` without a card or an ad
 
 With agent 0.4.0 or newer, `send` answers read types that the phone's last synced scope already lists without contacting the phone (`answered_locally` in the result). Write items, a read scope of `"all"`, a type being released and a repeat within an hour of a local answer go to the phone; repeat when data for a locally allowed type does not arrive. Details: REFERENCE, Requests and results.
 
-No phone app version or access-request capability is exposed in sync or status. If no matching `access_reply` arrives after an `access_request`, have the owner open Syncky and sync; if it remains missing, check whether consent is still pending on the phone and whether the request expired, then suggest the owner check for an app update without looping. The phone may be offline or consent pending; missing replies establish neither consent nor a decline. Explain expiry from the timestamps rather than inventing a reply. `access_request` lists are sorted and deduplicated before sealing. `--validate` / `syncky_send` validation checks known types and writable writes. Use finite positive TTL up to 24 h (`0 < expires_at - created_at <= 24h`); 24-hour examples are defaults. An `access_reply` with outcome `invalid` carries an optional value-free `detail` (REFERENCE, Requests and results); read it in the raw inbox, correct the request and use a new `request_ref`. It grants no access.
+From agent 1.1.1, `members[].last_sync.app` in status can name the phone app version and build of the last reported sync. No access-request capability is exposed in sync or status. If no matching `access_reply` arrives after an `access_request`, have the owner open Syncky and sync; if it remains missing, check whether consent is still pending on the phone and whether the request expired, then suggest the owner check for an app update without looping. The phone may be offline or consent pending; missing replies establish neither consent nor a decline. Explain expiry from the timestamps rather than inventing a reply. `access_request` lists are sorted and deduplicated before sealing. `--validate` / `syncky_send` validation checks known types and writable writes. Use finite positive TTL up to 24 h (`0 < expires_at - created_at <= 24h`); 24-hour examples are defaults. An `access_reply` with outcome `invalid` carries an optional value-free `detail` (REFERENCE, Requests and results); read it in the raw inbox, correct the request and use a new `request_ref`. It grants no access.
 
 **Tell the owner:** State actual item outcomes, each refusal reason and its availability in local date/time or that the owner must turn it on again if the year is 9999, any Health Settings action and whether next-sync scope confirms the grant. Explain that **Choose Health data** opens this agent's phone settings and grants nothing by itself. Read authorization cannot be inferred from an empty result. Do not automatically retry declined requests.
 

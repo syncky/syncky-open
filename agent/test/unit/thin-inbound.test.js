@@ -871,18 +871,20 @@ test('command replies match every target, id and version and unpair clears remai
   assert.equal(Object.keys(readHomeState(home).transport.command_wait_deadlines).length, 0);
 });
 
-for (const result of ['archive', 'declined', 'expired']) test(`diagnostics ${result} completes the matching wait while malformed and unrelated replies retain it`, async t => {
+for (const result of ['archive', 'nse_poke', 'declined', 'expired']) test(`diagnostics ${result} completes the matching wait while malformed and unrelated replies retain it`, async t => {
   const { home, transport } = setup(t), ref = 'd'.repeat(32);
   await createGenericSender({ home, transport, self, now })({ type: 'diagnostics_request', innerText: JSON.stringify({ v: 1, type: 'diagnostics_request', request_ref: ref,
     created_at: now().toISOString(), expires_at: new Date(now().getTime() + 86400000).toISOString() }) });
   await createOutbox({ home, now, relay: { postMessage: async () => ({ seq: 1 }) } }).flush();
   const archive = loadVectors('envelopes').cases.map(v => v.plaintext && JSON.parse(v.plaintext)).find(v => v?.type === 'diagnostics');
-  const inner = result === 'archive' ? { ...archive, request_ref: ref } : { v: 1, type: 'diagnostics_reply', request_ref: ref, outcome: result, reason: result === 'declined' ? 'user' : 'deadline' };
+  if (result === 'nse_poke') archive.events.push({ at: archive.generated_at, kind: 'sync_started', trigger: 'nse_poke', reason: 'none', counts: {} });
+  const isArchive = result === 'archive' || result === 'nse_poke';
+  const inner = isArchive ? { ...archive, request_ref: ref } : { v: 1, type: 'diagnostics_reply', request_ref: ref, outcome: result, reason: result === 'declined' ? 'user' : 'deadline' };
   const inbound = createThinInbound({ home, transport, self, now });
   const active = () => Object.values(readHomeState(home).transport.response_waits).filter(w => w.completed_at === undefined);
   await inbound.receive(await delivery(transport, 1, { ...inner, request_ref: 'e'.repeat(32) }));
   assert.equal(active().length, 1);
-  await inbound.receive(await delivery(transport, 2, { ...inner, ...(result === 'archive' ? { events: 'invalid' } : { reason: 'invalid' }) }));
+  await inbound.receive(await delivery(transport, 2, { ...inner, ...(isArchive ? { events: 'invalid' } : { reason: 'invalid' }) }));
   assert.equal(active().length, 1);
   await inbound.receive(await delivery(transport, 3, inner));
   assert.equal(active().length, 0);

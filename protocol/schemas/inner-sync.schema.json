@@ -139,12 +139,35 @@
         "video": { "type": "array", "uniqueItems": true, "items": { "type": "string" }, "description": "The video sources the phone plays: clip, webrtc, hls." }
       }
     },
+    "run_cause": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$" },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["started_by", "started_at", "app_at_start", "app_now", "process_age_s"],
+      "properties": {
+        "started_by": { "$ref": "#/$defs/run_cause" },
+        "joined_by": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/run_cause" }
+        },
+        "started_at": { "$ref": "#/$defs/timestamp" },
+        "push_sent_at": { "$ref": "#/$defs/timestamp" },
+        "app_at_start": { "enum": ["on_screen", "background", "just_started"] },
+        "app_now": { "enum": ["on_screen", "background"] },
+        "process_age_s": { "type": "integer", "minimum": 0, "maximum": 31536000 },
+        "app": { "type": "string", "minLength": 1, "maxLength": 40 }
+      }
+    },
     "sync": {
       "type": "object",
       "required": ["v", "type", "device", "samples", "deleted", "acks", "more"],
       "properties": {
         "v": { "type": "integer", "const": 1 },
         "type": { "type": "string", "const": "sync" },
+        "run": { "$ref": "#/$defs/run" },
         "device": { "anyOf": [{ "$ref": "#/$defs/member_id" }, { "$ref": "#/$defs/webhook_device" }] },
         "samples": {
           "type": "array",
@@ -227,6 +250,7 @@
         "summaries": { "type": "array", "items": { "$ref": "#/$defs/summary" } }
       },
       "dependentSchemas": {
+        "run": { "type": "object", "properties": { "device": { "$ref": "#/$defs/member_id" } } },
         "actions": { "type": "object", "properties": { "device": { "$ref": "#/$defs/member_id" } } }
       }
     },

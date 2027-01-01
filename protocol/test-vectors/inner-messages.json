@@ -96,6 +96,79 @@
       "dropped": []
     },
     {
+      "name": "sync_with_run",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"samples\":[{\"uuid\":\"Q-1\",\"type\":\"steps\",\"value\":812,\"unit\":\"count\",\"start\":\"2026-10-11T08:00:00Z\",\"end\":\"2026-10-11T08:30:00Z\",\"source\":{\"app\":\"com.apple.Health\",\"device\":\"iPhone\"}}],\"scope\":{\"read\":\"all\",\"write\":\"all\"},\"run\":{\"started_by\":\"push\",\"joined_by\":[\"foreground\",\"background\",\"future_2\"],\"started_at\":\"2026-10-11T08:00:00Z\",\"push_sent_at\":\"2026-10-11T08:00:00Z\",\"app_at_start\":\"just_started\",\"app_now\":\"on_screen\",\"process_age_s\":12,\"app\":\"1.1.0 (102)\"}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "run": {
+          "started_by": "push",
+          "joined_by": [
+            "foreground",
+            "background",
+            "future_2"
+          ],
+          "started_at": "2026-10-11T08:00:00Z",
+          "push_sent_at": "2026-10-11T08:00:00Z",
+          "app_at_start": "just_started",
+          "app_now": "on_screen",
+          "process_age_s": 12,
+          "app": "1.1.0 (102)"
+        },
+        "samples": [
+          {
+            "uuid": "Q-1",
+            "type": "steps",
+            "value": 812,
+            "unit": "count",
+            "start": "2026-10-11T08:00:00Z",
+            "end": "2026-10-11T08:30:00Z",
+            "source": {
+              "app": "com.apple.Health",
+              "device": "iPhone"
+            }
+          }
+        ],
+        "deleted": [],
+        "acks": [],
+        "more": false,
+        "scope": {
+          "read": "all",
+          "write": "all"
+        }
+      },
+      "dropped": []
+    },
+    {
+      "name": "sync_bad_run_keeps_ack",
+      "json": "{\"v\":1,\"type\":\"sync\",\"device\":\"m_dev_1\",\"acks\":[{\"command_id\":\"c_1\",\"version\":1,\"status\":\"applied\"}],\"scope\":{\"read\":\"all\",\"write\":\"all\"},\"run\":{\"started_by\":\"push\",\"joined_by\":[\"push\"],\"started_at\":\"2026-10-11T08:00:00Z\",\"push_sent_at\":\"2026-10-11T08:00:00Z\",\"app_at_start\":\"just_started\",\"app_now\":\"on_screen\",\"process_age_s\":12,\"app\":\"1.1.0 (102)\"}}",
+      "expect": "ok",
+      "normalized": {
+        "v": 1,
+        "type": "sync",
+        "device": "m_dev_1",
+        "samples": [],
+        "deleted": [],
+        "acks": [
+          {
+            "command_id": "c_1",
+            "version": 1,
+            "status": "applied"
+          }
+        ],
+        "more": false,
+        "scope": {
+          "read": "all",
+          "write": "all"
+        }
+      },
+      "dropped": [
+        "/run"
+      ]
+    },
+    {
       "name": "sync_minimal_defaults",
       "json": "{\"v\":1,\"type\":\"sync\"}",
       "expect": "ok",
@@ -6503,6 +6576,76 @@
         },
         "connections": [],
         "events": [],
+        "generated_at": "2026-11-03T12:00:00Z",
+        "ledger_counts": {
+          "status": "unavailable"
+        },
+        "pairing": {
+          "status": "unavailable"
+        },
+        "relay_summary": {
+          "agent_activity": [],
+          "as_of": null,
+          "history_since": null,
+          "http_status": null,
+          "is_stale": false,
+          "local_last_relay_exchange_at": null,
+          "local_last_run_as_of": "2026-11-03T12:00:00Z",
+          "local_last_run_at": null,
+          "local_last_run_source": "unknown",
+          "pending": null,
+          "phone_last_contact_at": null,
+          "phone_last_contact_source": "unknown",
+          "push_sends": null,
+          "reason": null,
+          "status": "not_collected"
+        },
+        "request_ref": null,
+        "truncation": {
+          "archive_events": 0,
+          "archive_expired": 0,
+          "available_history_start": "2026-11-03T12:00:00Z",
+          "connections": 0,
+          "findings": 0,
+          "history_status": "available",
+          "push_sends": 0,
+          "store_evicted": 0,
+          "store_expired": 0
+        },
+        "type": "diagnostics",
+        "v": 1,
+        "window_end": "2026-11-03T12:00:00Z",
+        "window_start": "2026-11-01T12:00:00Z"
+      },
+      "dropped": []
+    },
+    {
+      "name": "diagnostics_nse_poke",
+      "json": "{\"app\":{\"build\":\"1\",\"channel\":\"release\",\"os\":\"26.0\",\"version\":\"1.0\"},\"archive_ref\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"checks\":{\"checked_at\":\"2026-11-03T12:00:00Z\",\"findings\":[],\"relay_state\":\"missing\"},\"connections\":[],\"events\":[{\"at\":\"2026-11-03T11:00:00Z\",\"kind\":\"sync_started\",\"trigger\":\"nse_poke\",\"reason\":\"none\",\"counts\":{}}],\"generated_at\":\"2026-11-03T12:00:00Z\",\"ledger_counts\":{\"status\":\"unavailable\"},\"pairing\":{\"status\":\"unavailable\"},\"relay_summary\":{\"agent_activity\":[],\"as_of\":null,\"history_since\":null,\"http_status\":null,\"is_stale\":false,\"local_last_relay_exchange_at\":null,\"local_last_run_as_of\":\"2026-11-03T12:00:00Z\",\"local_last_run_at\":null,\"local_last_run_source\":\"unknown\",\"pending\":null,\"phone_last_contact_at\":null,\"phone_last_contact_source\":\"unknown\",\"push_sends\":null,\"reason\":null,\"status\":\"not_collected\"},\"request_ref\":null,\"truncation\":{\"archive_events\":0,\"archive_expired\":0,\"available_history_start\":\"2026-11-03T12:00:00Z\",\"connections\":0,\"findings\":0,\"history_status\":\"available\",\"push_sends\":0,\"store_evicted\":0,\"store_expired\":0},\"type\":\"diagnostics\",\"v\":1,\"window_end\":\"2026-11-03T12:00:00Z\",\"window_start\":\"2026-11-01T12:00:00Z\"}",
+      "expect": "ok",
+      "normalized": {
+        "app": {
+          "build": "1",
+          "channel": "release",
+          "os": "26.0",
+          "version": "1.0"
+        },
+        "archive_ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "checks": {
+          "checked_at": "2026-11-03T12:00:00Z",
+          "findings": [],
+          "relay_state": "missing"
+        },
+        "connections": [],
+        "events": [
+          {
+            "at": "2026-11-03T11:00:00Z",
+            "counts": {},
+            "kind": "sync_started",
+            "reason": "none",
+            "trigger": "nse_poke"
+          }
+        ],
         "generated_at": "2026-11-03T12:00:00Z",
         "ledger_counts": {
           "status": "unavailable"

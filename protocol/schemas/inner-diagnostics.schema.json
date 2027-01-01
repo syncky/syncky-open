@@ -526,7 +526,8 @@
                       "resend",
                       "unknown",
                       "healthkit_observer",
-                      "bg_refresh"
+                      "bg_refresh",
+                      "nse_poke"
                     ]
                   },
                   {

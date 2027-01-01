@@ -23,9 +23,16 @@ export function phoneFor(state, to) {
   return phones[0];
 }
 
+export function actionsUnknown(phone) {
+  return phone !== undefined && phone.actions === undefined;
+}
+
 function sourceChange(phone, { widget, names }) {
   if (!phone.actions?.includes('home')) {
-    throw new LocalStateError('action_unavailable', homeActionHint('home', 'action_off'), { detail: 'action_off' });
+    const options = { actionsUnknown: actionsUnknown(phone) };
+    const error = new LocalStateError('action_unavailable', homeActionHint('home', 'action_off', options), { detail: 'action_off' });
+    error.actionsUnknown = options.actionsUnknown;
+    throw error;
   }
   const { field, read, write } = homeSourceKind(widget);
   const grants = [[write, phone.action_targets?.[write]], [read, phone.read_targets?.[read]]];
@@ -46,24 +53,25 @@ export function currentResult(runtime, kind, id, to, card) {
   return retryHomeLock(() => {
     const state = readHomeState(runtime.home), phone = phoneFor(state, to);
     const result = commandResult(state.transport, phone, { type: kind, command_id: id, version: 1 }, createInbox(runtime.home));
-    if (result) return present(kind, id, result, card && largerTileLines(card, phone, result));
+    if (result) return present(kind, id, phone, result, card && largerTileLines(card, phone, result));
     const queued = cipherEntries(runtime.home, 'outbox').find(entry => entry.response_waits?.some(wait => wait.kind === 'command'
       && wait.action === kind && wait.command_id === id && wait.version === 1
       && wait.member_id === phone.member_id && wait.public_key === phone.public_key));
     if (!queued) {
       const key = responseWaitKey({ kind: 'command', command_id: id, version: 1, member_id: phone.member_id, public_key: phone.public_key });
       const deadline = state.transport.command_wait_deadlines?.[key];
-      return present(kind, id, { state: deadline?.action === kind ? 'sent' : 'unknown' });
+      return present(kind, id, phone, { state: deadline?.action === kind ? 'sent' : 'unknown' });
     }
     const receipt = sendReceipt(queued);
-    return present(kind, id, {
+    return present(kind, id, phone, {
       state: receipt.state === 'failed' ? 'refused' : receipt.state === 'sent' ? 'sent' : 'pending',
       receipt,
     });
   });
 }
 
-function present(kind, command_id, result, larger = []) {
+function present(kind, command_id, phone, result, larger = []) {
+  const options = { actionsUnknown: actionsUnknown(phone) };
   const { outcome, receipt: sendReceipt, result: reply, layout_request, status_request, warnings: ackWarnings, ...view } = result;
   const { warnings: localWarnings = [], ...receipt } = sendReceipt ?? {};
   const warnings = [...localWarnings, ...(kind === 'card' ? cardDiagnosticLines({ clipped: view.clipped, warnings: ackWarnings }) : []), ...larger];
@@ -73,9 +81,9 @@ function present(kind, command_id, result, larger = []) {
   const invited = kind === 'home' && receipt?.invited === true ? true : undefined;
   const invite_after = kind === 'home' ? receipt?.invite_after : undefined;
   const reasons = reply?.failures?.map(failure => failure.reason) ?? [reply?.failed?.reason];
-  const hints = [...new Set(reasons)].map(reason => homeActionHint(kind, reason === 'rate_limited' ? 'show_rate_limited' : reason)).filter(Boolean);
+  const hints = [...new Set(reasons)].map(reason => homeActionHint(kind, reason === 'rate_limited' ? 'show_rate_limited' : reason, options)).filter(Boolean);
   const inviteHint = invited ? HOME_INVITED_HINT : invite_after ? homeInviteAfterHint(invite_after) : undefined;
-  const hint = not_before ? undefined : inviteHint ?? (hints.join('\n') || homeActionHint(kind, detail, { layoutRequest: layout_request, statusRequest: status_request }));
+  const hint = not_before ? undefined : inviteHint ?? (hints.join('\n') || homeActionHint(kind, detail, { ...options, layoutRequest: layout_request, statusRequest: status_request }));
   return { command_id, version: 1, ...view, ...(outcome && { outcome }), ...(sendReceipt && { receipt }),
     ...(warnings.length && { warnings }),
     ...(reply && { result: replyFields }), ...(home && { home }),
@@ -146,9 +154,10 @@ export async function sendHomeAction(runtime, kind, request, to, { now }, depend
     : `{"v":1,"type":"commands","commands":[${JSON.stringify(command).slice(0, -1)},"card":${request.rawCard}}]}`;
   const receipt = await runtime.send({ type: 'commands', inner: { v: 1, type: 'commands', commands: [command] },
     innerText, to, validate: true, ...(dependsOn && { dependsOn }) });
+  const phone = await retryHomeLock(() => readHomeState(runtime.home).members[receipt.to[0]]).catch(() => undefined);
   const statusRequest = kind === 'home' && body.changes?.length === 1 && body.changes[0]?.op === 'status';
-  if (receipt.state === 'failed') return noted(present(kind, id, { state: 'refused', receipt, status_request: statusRequest }));
-  return noted(present(kind, id, { state: receipt.state, receipt }));
+  if (receipt.state === 'failed') return noted(present(kind, id, phone, { state: 'refused', receipt, status_request: statusRequest }));
+  return noted(present(kind, id, phone, { state: receipt.state, receipt }));
 }
 
 export async function waitHomeAction(runtime, kind, initial, deadline, { now, sleep, signal }, request) {

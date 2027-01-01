@@ -82,6 +82,14 @@ describe("protocol files validate against protocol/schemas", () => {
     });
   }
 
+  it("accepts background as either the first or a joined sync cause", () => {
+    const run = { started_at: "2026-11-05T12:00:00Z", app_at_start: "background", app_now: "on_screen", process_age_s: 12 };
+    for (const [started_by, joined] of [["background", "foreground"], ["foreground", "background"]]) {
+      const result = validator.validate("inner-sync.schema.json", "run", { ...run, started_by, joined_by: [joined] });
+      assert.deepEqual(result.errors, []);
+    }
+  });
+
   it("accepts opted-in server interims and requires versions without rejection details on them", () => {
     const schema = "inner-commands.schema.json";
     const reply = { v: 1, type: "commands", commands: [] };

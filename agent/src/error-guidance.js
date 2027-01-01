@@ -218,14 +218,16 @@ export function homeInviteAfterHint(time) {
   return `Relay cannot accept another Home invitation before ${time}.`;
 }
 
-export function homeActionHint(kind, detail, { layoutRequest, statusRequest, card_bytes, max_frames } = {}) {
+export function homeActionHint(kind, detail, { actionsUnknown, layoutRequest, statusRequest, card_bytes, max_frames } = {}) {
   if (kind === 'card' && max_frames !== undefined) return `Use at most ${max_frames} frames in one frames block. Send the later part of a longer schedule in a new revision.`;
   if (kind === 'card' && detail === 'too_large' && card_bytes !== undefined) {
     return `Keep the serialized card object within ${card_bytes} UTF-8 bytes.`;
   }
-  if (detail === 'feature_off' || detail === 'action_off') {
-    if (kind === 'home') return 'Allow me to arrange Home in Syncky: Settings › Home › Agents.';
-    if (kind === 'card') return 'Allow my cards on Home in Syncky: Settings › Home › Agents.';
+  if ((detail === 'feature_off' || detail === 'action_off') && (kind === 'card' || kind === 'home')) {
+    const hint = kind === 'home'
+      ? 'Allow me to arrange Home in Syncky: Settings › Home › Agents.'
+      : 'Allow my cards on Home in Syncky: Settings › Home › Agents.';
+    return actionsUnknown ? `${hint} If that setting is missing, update Syncky on the iPhone and sync before sending again.` : hint;
   }
   if (kind === 'home') {
     if (detail === 'paused' && statusRequest) return `Wait; status reads are limited to ${HOME_STATUS_PER_HOUR} an hour.`;

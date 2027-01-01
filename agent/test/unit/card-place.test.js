@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { runHomeAction } from '../../src/home-action-results.js';
+import { homeInviteAfterHint } from '../../src/error-guidance.js';
 import { cardPlaceOutput, runCardPlace } from '../../src/card-place.js';
 import { cardDiagnosticLines } from '../../src/home-cards.js';
 import { STATE_FILE, cipherEntries, createCipherFiles, readHomeState, updateHomeState } from '../../src/home-state.js';
@@ -390,6 +391,29 @@ test('CLI reports both queued command IDs without needing a phone reply', async 
   assert.ok(result.stdout.includes(ids[0]) && result.stdout.indexOf(ids[1]) > result.stdout.indexOf(ids[0]));
 });
 
+test('feature_off adds conditional update advice only when actions are unknown and invitations take priority', async t => {
+  const details = {};
+  const { home, runtime, clock, set } = phone(t, [], () => { throw { status: 403, code: 'feature_off', details }; });
+  const cardsHint = 'Allow my cards on Home in Syncky: Settings › Home › Agents.';
+  const homeHint = 'Allow me to arrange Home in Syncky: Settings › Home › Agents.';
+  const status = () => runHomeAction(runtime, 'home', { body: { changes: [{ op: 'status' }] } }, {}, clock);
+  for (const [kind, hint] of [['card', cardsHint], ['home', homeHint]]) {
+    const result = kind === 'card' ? await set() : await status();
+    const expected = `${hint} If that setting is missing, update Syncky on the iPhone and sync before sending again.`;
+    assert.equal(result.state, 'refused');
+    assert.equal(result.hint, expected);
+    const later = await runHomeAction(runtime, kind, { resultId: result.command_id }, {}, clock);
+    assert.equal(later.hint, expected);
+  }
+  details.invite_after = '2027-01-02T00:00:00.000Z';
+  assert.equal((await status()).hint, homeInviteAfterHint(details.invite_after));
+  delete details.invite_after;
+  reportActions(home);
+  assert.equal((await set()).hint, cardsHint);
+  reportActions(home, 'home');
+  assert.equal((await set()).hint, cardsHint);
+});
+
 test('a terminal card send failure never queues a Home request', async t => {
   const { run, commands, home } = phone(t, [], () => { throw { status: 403, code: 'feature_off' }; });
   const result = await run();
@@ -440,10 +464,17 @@ test('a live card lease blocks its Home batch while an unrelated card still leav
 });
 
 test('phone action_off keeps the stored card and stops placement attempts', async t => {
-  const { run, posts } = phone(t, [{ status: 'rejected', reason: 'type_not_allowed', detail: 'action_off' }]);
-  const result = await run();
-  assert.equal(result.state, 'ok');
-  assert.equal(result.placement.detail, 'action_off');
-  assert.ok(result.placement.hint);
-  assert.deepEqual(posts, ['card', 'home']);
+  const hint = 'Allow me to arrange Home in Syncky: Settings › Home › Agents.';
+  for (const [actions, expected] of [
+    [undefined, `${hint} If that setting is missing, update Syncky on the iPhone and sync before sending again.`],
+    [[], hint],
+  ]) {
+    const { run, posts, home } = phone(t, [{ status: 'rejected', reason: 'type_not_allowed', detail: 'action_off' }]);
+    if (actions) reportActions(home, ...actions);
+    const result = await run();
+    assert.equal(result.state, 'ok');
+    assert.equal(result.placement.detail, 'action_off');
+    assert.equal(result.placement.hint, expected);
+    assert.deepEqual(posts, ['card', 'home']);
+  }
 });

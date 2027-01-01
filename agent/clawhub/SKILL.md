@@ -9,13 +9,13 @@ metadata: {"openclaw":{"requires":{"bins":["node","npx"]}}}
 
 Syncky Health is an iPhone app. It sends the Apple Health types the owner chooses to a local Syncky agent, end-to-end encrypted, and applies writes only for the types the owner allows on the iPhone. With features the owner turns on, the agent can also use iPhone actions and show cards on Home in Syncky. Agent delivery needs the Sync + Relay plan or Agent Toolkit, unless Launch covers the owner; see https://syncky.app/pricing.
 
-Run the agent pinned to this release: `npx -y @syncky/agent@1.1.0`. It needs Node.js ≥22.15 and npm. Network access is required on first use to download the package from npm.
+Run the agent pinned to this release: `npx -y @syncky/agent@1.1.1`. It needs Node.js ≥22.15 and npm. Network access is required on first use to download the package from npm.
 
 The agent package is Apache-2.0 on npm; the MIT-0 licence covers only this instructions text.
 
 ## Setup
 
-Save the skill (`npx -y @syncky/agent@1.1.0 skill`). For cards and widgets on the owner’s Syncky Home, also save the Home skill: run the same command with `skill home`. New connection: follow [Pairing and receiving](https://github.com/syncky/syncky-open/blob/main/agent/skills/syncky/SKILL.md#pairing-and-receiving). Existing connection: use its saved home and receiver. Refresh the saved skills after a package update or, if the operator has enabled signed skill updates (off by default), an accepted signed skill update.
+Save the skill (`npx -y @syncky/agent@1.1.1 skill`). For cards and widgets on the owner’s Syncky Home, also save the Home skill: run the same command with `skill home`. New connection: follow [Pairing and receiving](https://github.com/syncky/syncky-open/blob/main/agent/skills/syncky/SKILL.md#pairing-and-receiving). Existing connection: use its saved home and receiver. Refresh the saved skills after a package update or, if the operator has enabled signed skill updates (off by default), an accepted signed skill update.
 
 ## Rules
 
@@ -31,4 +31,4 @@ If the rules cannot be read, these always apply:
 - Keep one protected agent home for setup, receiving and MCP. Never edit its files by hand.
 - Syncky is not a medical device: report data, do not diagnose.
 
-Local MCP: `npx -y @syncky/agent@1.1.0 mcp`. Read-only configurations disable `syncky_send` and `syncky_ack`.
+Local MCP: `npx -y @syncky/agent@1.1.1 mcp`. Read-only configurations disable `syncky_send` and `syncky_ack`.

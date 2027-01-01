@@ -217,7 +217,7 @@
         "normalized": { "type": "object" },
         "dropped": {
           "type": "array",
-          "items": { "type": "string", "pattern": "^(/(samples|deleted|acks|commands|summaries)/(0|[1-9][0-9]*)|/acks/(0|[1-9][0-9]*)/detail|/scope|/actions|/action_targets|/read_targets|/target_ids|/agent_name|/cards|/card_live|/home_stacks|/card_pages|/card_documents|/card_vars|/card_call|/card_limits|/summaries|/type)$" }
+          "items": { "type": "string", "pattern": "^(/(samples|deleted|acks|commands|summaries)/(0|[1-9][0-9]*)|/acks/(0|[1-9][0-9]*)/detail|/scope|/actions|/action_targets|/read_targets|/target_ids|/agent_name|/cards|/card_live|/home_stacks|/card_pages|/card_documents|/card_vars|/card_call|/card_limits|/run|/summaries|/type)$" }
         }
       },
       "if": { "type": "object", "properties": { "expect": { "type": "string", "const": "ok" } } },

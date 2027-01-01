@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { generateKeys, loadState, MAX_MESSAGE_SEQ, pollOnce, saveState, sealEnvelope, uuidv7 } from '../agent.mjs';
 
-async function fixture(t, last_seq, acked_seq) {
+async function fixture(t, last_seq, acked_seq, run) {
   const home = mkdtempSync(join(tmpdir(), 'minimal-poll-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const agent = await generateKeys(), device = await generateKeys();
@@ -14,10 +14,24 @@ async function fixture(t, last_seq, acked_seq) {
     members: { [from]: { pk: device.pk, state: 'confirmed' } },
     commands: { one: { to: from, msg_id: uuidv7(), version: 1, state: 'sent' } } });
   const envelope = await sealEnvelope({ hubId: hub_id, from, sk: device.sk, recipients: [{ member_id, pk: agent.pk }],
-    plaintext: JSON.stringify({ v: 1, type: 'sync', device: from, samples: [], deleted: [], acks: [{ command_id: 'one', version: 1, status: 'applied' }] }) });
+    plaintext: JSON.stringify({ v: 1, type: 'sync', device: from, ...(run && { scope: { read: 'all', write: 'all' }, run }), samples: [], deleted: [], acks: [{ command_id: 'one', version: 1, status: 'applied' }] }) });
   t.mock.method(console, 'log', () => {});
   return { home, envelope, agent, device, hub_id, member_id, from };
 }
+
+for (const push of [false, true]) test(`sync run with a future trigger ${push ? 'with' : 'without'} push time still applies the command ACK`, async t => {
+  const run = { started_by: 'future_start', started_at: '2026-11-05T12:00:00Z',
+    app_at_start: 'background', app_now: 'background', process_age_s: 2,
+    ...(push && { joined_by: ['background', 'push'], push_sent_at: '2026-11-05T11:59:59.500Z' }) };
+  const { home, envelope, from } = await fixture(t, 0, 0, run);
+  t.mock.method(globalThis, 'fetch', async (url, init) => Response.json(init.method === 'GET'
+    ? { messages: [{ ...envelope, seq: 1 }], next_after: 1 } : { cursor: 1 }));
+  await pollOnce(home);
+  const state = loadState(home);
+  assert.equal(state.commands.one.state, 'applied');
+  assert.equal(state.acked_seq, 1);
+  assert.equal(state.members[from].last_sync, undefined);
+});
 
 for (const pending of [true, false]) test(`poll resumes at the relay mark${pending ? ' after a refused ACK' : ''}`, async t => {
   const high = Number.MAX_SAFE_INTEGER, { home, envelope } = await fixture(t, high, pending ? 0 : high);

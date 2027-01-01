@@ -1,6 +1,6 @@
 import { LocalStateError, errorDetail } from './config.js';
 import { errorHint, homeActionHint, safeErrorCode } from './error-guidance.js';
-import { currentResult, homeActionOutput, phoneFor, runHomeAction, sendHomeAction, waitHomeAction, waitSeconds } from './home-action-results.js';
+import { currentResult, homeActionOutput, phoneFor, actionsUnknown, runHomeAction, sendHomeAction, waitHomeAction, waitSeconds } from './home-action-results.js';
 import { isCardId, isHomeWidget, validHomeResult } from './home-cards.js';
 import { readHomeState } from './home-state.js';
 import { committedInboxRecord, iterateInbox } from './inbox.js';
@@ -25,7 +25,7 @@ function lastSnapshot(home, to) {
         && record.public_key === phone.public_key && committedInboxRecord(record, state)
         && record.inner?.home && validHomeResult(record.inner)) latest = record;
   }
-  return { to: phone.member_id, snapshot: latest?.inner.home, removed: phone.removed_cards ?? [] };
+  return { to: phone.member_id, actionsUnknown: actionsUnknown(phone), snapshot: latest?.inner.home, removed: phone.removed_cards ?? [] };
 }
 
 async function destination(runtime, to, id) {
@@ -58,7 +58,7 @@ export async function runCardPlace(runtime, request, flags, options) {
   if (flags['no-place'] === true) throw new LocalStateError('invalid_input', 'choose either --place or --no-place');
   const placement = placementOptions(request.rawCard === undefined ? request.body.card : JSON.parse(request.rawCard), flags);
   const seconds = waitSeconds(flags);
-  const { to, snapshot } = await destination(runtime, flags.to, placement.widget.slice('card:'.length));
+  const { to, snapshot, actionsUnknown } = await destination(runtime, flags.to, placement.widget.slice('card:'.length));
   const card = await sendHomeAction(runtime, 'card', request, to, options);
   if (card.state === 'refused') return { ...card, placement: { state: 'not_sent' } };
 
@@ -68,7 +68,7 @@ export async function runCardPlace(runtime, request, flags, options) {
     catch (error) {
       if (error.name === 'AbortError') throw error;
       const local_code = safeErrorCode(error), details = errorDetail(error);
-      return { state: details.detail === 'save_unknown' ? 'unknown' : 'not_sent', local_code, ...details, hint: homeActionHint('home', details.detail ?? local_code, details) ?? errorHint(local_code, details.detail, details) };
+      return { state: details.detail === 'save_unknown' ? 'unknown' : 'not_sent', local_code, ...details, hint: homeActionHint('home', details.detail ?? local_code, { ...details, actionsUnknown }) ?? errorHint(local_code, details.detail, details) };
     }
   };
   const initial = await send(original, card.receipt.state === 'pending' ? card.receipt.msg_id : undefined);

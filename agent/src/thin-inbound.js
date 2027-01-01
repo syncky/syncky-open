@@ -7,6 +7,7 @@ import { cipherEntries, createCipherFiles, readHomeState, updateHomeState, write
 import { appendInboxLocked, admissionInboxSequence, createInboxAdmission, refreshInboxAdmission, iterateInbox, inboxMetadata, INBOX_SEEN_RETENTION_MS, INBOX_SEEN_CLOCK_SKEW_MS, INBOX_SEEN_MAX_IDS, INBOX_SEEN_PROTECTED_MS, INBOX_SEEN_MAX_RECENT_IDS } from "./inbox.js";
 import { isMemberId, isUuidV7, uuidv7, uuidv7Timestamp } from "./ids.js";
 import { isPairChoice } from "./pair-code.js";
+import { lastSyncReport } from "./sync-run.js";
 import { isMessageSeq, MAX_MESSAGE_SEQ } from "./transport-time.js";
 import { createThinPairing, validateMemberPairing } from "./thin-pairing.js";
 import { retryHomeLock } from "./thin-lock.js";
@@ -22,6 +23,11 @@ export const THIN_HELD_LIMITS = Object.freeze({ rows: 2000, bytes: 64 * 1024 * 1
 const isPairProof = inner => inner?.type === "pair_proof" && inner.v === 1 && isB64u(inner.proof, { length: 32 });
 const isPairPick = inner => inner?.type === "pair_pick" && inner.v === 1 && isPairChoice(inner.choice) && Object.keys(inner).length === 3;
 const pairPickReceipt = Object.freeze({ v: 1, type: "pair_pick" });
+
+function newerReport(record, seq, msgId) {
+  return !isMessageSeq(seq) || record.seq > seq || msgId === undefined
+    || uuidv7Timestamp(record.msg_id) > uuidv7Timestamp(msgId);
+}
 
 export function createThinInbound({ home, transport, self, relay, fs, now = () => new Date(), heldLimits = THIN_HELD_LIMITS, onRecord, version = metadata.version, retryStateLock = retryHomeLock }) {
   const options = { fs }, held = createCipherFiles(home, "held", options), outbox = createCipherFiles(home, "outbox", options), pairing = createThinPairing(home, { fs, now });
@@ -164,9 +170,17 @@ export function createThinInbound({ home, transport, self, relay, fs, now = () =
       const valid = side => side === "all" || side === "none" || (Array.isArray(side) && side.length <= 1000 && side.every(v => typeof v === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(v)));
       if (valid(inner.scope.read) && valid(inner.scope.write)) member.scope = { read: inner.scope.read, write: inner.scope.write, seq };
     }
+    if (inner.type === "sync" && member.role === "device" && member.state === "confirmed" && member.unpair_reason == null
+      && newerReport(record, member.last_sync_seq, member.last_sync_msg_id)) {
+      const report = lastSyncReport(inner.run, record.received_at);
+      if (report) {
+        member.last_sync = report;
+        member.last_sync_seq = seq;
+        member.last_sync_msg_id = record.msg_id;
+      }
+    }
     if (inner.type === "sync" && member.role === "device" && validReportedActions(inner.actions)
-      && !(isMessageSeq(member.actions_seq) && seq <= member.actions_seq && member.actions_msg_id !== undefined
-        && uuidv7Timestamp(record.msg_id) <= uuidv7Timestamp(member.actions_msg_id))) {
+      && newerReport(record, member.actions_seq, member.actions_msg_id)) {
       member.actions = inner.actions;
       if (member.unpair_reason == null && inner.actions.includes("card") && validCardsCapability(inner.cards)) member.cards = inner.cards;
       else delete member.cards;

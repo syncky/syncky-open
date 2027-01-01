@@ -680,7 +680,7 @@ export async function main(argv, { env = process.env, stdout = process.stdout, s
     const usage = error instanceof UsageError, relay = error instanceof RelayError;
     const code = usage ? 'invalid_arguments' : safeErrorCode(error);
     const details = errorDetail(error);
-    const actionHint = ['card', 'home'].includes(parsed?.command) && homeActionHint(parsed.command, details.detail ?? code, details);
+    const actionHint = ['card', 'home'].includes(parsed?.command) && homeActionHint(parsed.command, details.detail ?? code, { ...details, actionsUnknown: error?.actionsUnknown });
     stderr.write(JSON.stringify({ error: code, ...details, ...(code === 'not_initialized' && { agent_version: AGENT_VERSION }), hint: hint ?? (error instanceof PageError ? error.hint : actionHint || errorHint(code, details.detail, details)), ...(usage && parsed?.command && commands[parsed.command] ? { usage: commandHelp(parsed.command).trim() } : {}) }) + '\n');
     return usage ? 1 : relay ? error.code === 'invalid_token' ? 3 : 2 : 4;
   }

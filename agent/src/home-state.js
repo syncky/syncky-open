@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { LocalStateError } from "./config.js";
 import { isHubId, isMemberId, isPairingId, isUuidV7, uuidv7Timestamp } from "./ids.js";
+import { validLastSync } from "./sync-run.js";
+import { isMessageSeq } from "./transport-time.js";
 import { isB64u } from "./encoding.js";
 import { isPairChoice } from "./pair-code.js";
 import { atomicPrivateWrite, parsePrivateJson, privateDirectory, privateStat, readPrivateFile, removePrivateFile, syncDirectory, syncPrivateFile, withHomeLock } from "./protected-files.js";
@@ -29,6 +31,9 @@ export function detectLegacyFiles(home, { fs = nodeFs } = {}) {
 
 const phoneReports = {
   actions_msg_id: [null, isUuidV7],
+  last_sync: [null, (value, member) => member.role === "device" && validLastSync(value)],
+  last_sync_seq: [null, isMessageSeq],
+  last_sync_msg_id: [null, isUuidV7],
   cards: ["card", validCardsCapability], card_live: ["card", validCardLive], card_pages: ["card", validCardPagesCapability],
   card_documents: ["card", validCardDocumentsCapability], card_vars: ["card", validCardVarsCapability], card_call: ["card", validCardCallCapability], card_limits: ["card", validCardLimitsCapability],
   home_stacks: ["home", validHomeStacksCapability],
@@ -239,12 +244,30 @@ function restoreHomeCommandWaits(state) {
   return state;
 }
 
+function hubEnded(state) {
+  return [true, "1"].includes(state.transport?.hub_revoked) || [true, "1"].includes(state.transport?.hub_deleted);
+}
+
+function dropStaleSyncRuns(state) {
+  const hubGone = hubEnded(state);
+  for (const member of Object.values(state.members)) {
+    if (hubGone || member.state !== "confirmed" || member.unpair_reason != null || !member.last_sync) {
+      delete member.last_sync;
+      delete member.last_sync_seq;
+      delete member.last_sync_msg_id;
+    }
+  }
+}
+
 export function writeHomeState(home, state, options) {
   validateHomeState(state);
   dropCardPlacements(state);
+  dropStaleSyncRuns(state);
   // The names a phone shared must not outlive the hub, whichever path learned that it ended.
-  if ([true, "1"].includes(state.transport?.hub_revoked) || [true, "1"].includes(state.transport?.hub_deleted)) {
-    for (const member of Object.values(state.members ?? {})) { delete member.action_targets; delete member.read_targets; delete member.target_ids; delete member.cards; delete member.card_live; delete member.card_pages; delete member.card_documents; delete member.card_vars; delete member.card_call; delete member.card_limits; delete member.home_stacks; delete member.removed_cards; }
+  if (hubEnded(state)) {
+    for (const member of Object.values(state.members)) {
+      delete member.action_targets; delete member.read_targets; delete member.target_ids; delete member.cards; delete member.card_live; delete member.card_pages; delete member.card_documents; delete member.card_vars; delete member.card_call; delete member.card_limits; delete member.home_stacks; delete member.removed_cards;
+    }
   }
   const transport = { ...state.transport }, extensions = {}, holdExtensions = {}, requestExtensions = {}, homeWaits = {};
   for (const field of waitFields) {
@@ -302,6 +325,7 @@ export function readHomeState(home, { fs = nodeFs } = {}) {
   if (!bytes) throw new LocalStateError(detectLegacyFiles(home, { fs }).length ? "migration_required" : "not_initialized", "thin home state is required");
   const state = validateHomeState(dropUnknownPhoneReports(restoreHomeCommandWaits(restoreRequestWaits(restoreCommandHolds(parsePrivateJson(bytes))))));
   dropCardPlacements(state);
+  dropStaleSyncRuns(state);
   if (state.migration) {
     const marker = readPrivateFile(join(home, MIGRATION_FILE), { fs, optional: true });
     if (!marker) throw new LocalStateError("migration_required", "offline migration has not activated");

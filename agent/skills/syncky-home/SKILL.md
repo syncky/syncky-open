@@ -11,9 +11,11 @@ Use this skill for **Cards** and **Arrange Home** (widgets, goals, layouts and t
 
 Both features are **off until the user allows them for this agent** in the app, under Settings › Home › Agents. App 1.1.0 has one Home switch there; older apps have two, Cards and Arrange Home. You cannot turn them on.
 
-- If `feature_off` includes `not_before`, tell the user the date it opens. Otherwise, give the matching Settings instruction below.
-- `feature_off` or `action_off` on a card: tell the user "Allow my cards on Home in Syncky: Settings › Home › Agents."
-- `action_off` on a Home change, or `feature_off` without `invited` or `invite_after`: tell the user "Allow me to arrange Home in Syncky: Settings › Home › Agents."
+- Give the opening date for `not_before`. Otherwise follow `invited`, `invite_after` or the result’s `hint`.
+- Only if all four are absent, for `feature_off` or `action_off` say:
+  - Card: "Allow my cards on Home in Syncky: Settings › Home › Agents."
+  - Home change: "Allow me to arrange Home in Syncky: Settings › Home › Agents."
+  - If the setting is missing, ask the user to update Syncky.
 - While Arrange Home is off for you, Relay refuses Home requests with `feature_off`. At most once every 24 hours it also sends the phone an invitation with nothing from your request. `invited: true` in the reply says that it did. Do not resend. When `status` lists `home` for the phone, send the request again. It waits for the user only if they chose Ask first.
 - `plan_required`: cards need Agent Toolkit, arranging Home needs Sync + Relay or Agent Toolkit; Launch covers both. Say so once; do not retry.
 - Do not resend a refused command unchanged.
@@ -616,7 +618,7 @@ syncky_run home status [--to <phone>] [--wait <seconds>]
 
 - You can see and change every layout and rule, including the user's. Layouts and rules use one ID space. Use 1–40 characters from `a–z`, `0–9`, `_` and `-`.
 - There is no limit on layouts, rules or widgets per layout. Use a non-empty single-line name; narrow places in the app cut a long name. Only older phone versions return `too_many_layouts` or `too_many_rules`.
-Layouts, rules, the schedule, status and the snapshot need the user's current Arrange Home consent; on `action_off`, give the Settings instruction above.
+Layouts, rules, the schedule, status and the snapshot need the user's current Arrange Home consent. For `not_before`, give the opening date. Otherwise, follow the invitation or the result’s `hint`.
 
 - `layout save` saves Home as it is now, including earlier changes in the batch. `layout set` replaces the whole layout in the given widget order. A layout rebuilt from the snapshot loses other agents' cards, which you cannot see. Replacing an existing layout keeps its name. Use distinct widgets, with `compact`, `expanded` or `large` if supported. Removing a layout also removes its rules. Removing the default layout turns the schedule off.
 - Rules use the phone's local time and run every day if you omit `--days`. With `--until`, the rule ends at that time. An end earlier than the start falls on the next day. `until` must differ from `from`. The default shows when no rule is active. Without `--until`, the rule lasts until another rule starts. If rules overlap, the first one in the user's list wins.
