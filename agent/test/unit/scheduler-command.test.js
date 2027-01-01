@@ -296,24 +296,41 @@ test("refresh skips a locked scheduler and preserves the header when unlocked", 
   assert.ok(!existsSync(f.lock));
 });
 
-test("the gateway job restarts the installed receiver after Node moves to nvm", t => {
-  const f = fixture(t);
+function installGatewayReceiver(f) {
   const dist = join(f.home, ".local/share/syncky-agent/node_modules/@syncky/agent/dist");
   mkdirSync(dist, { recursive: true });
   writeFileSync(join(dist, "syncky-agent.mjs"), `import { writeFileSync } from "node:fs";
 writeFileSync(${JSON.stringify(join(f.state, "started"))}, JSON.stringify(process.argv.slice(2)));
 `);
   f.running();
-  f.install("scheduler-installed openclaw", { overrides: { SYNCKY_RUNNER: "" } });
+  f.install("scheduler-installed openclaw", { pathOnly: true, overrides: { SYNCKY_RUNNER: "" } });
   rmSync(join(f.state, "running"));
-  rmSync(join(f.bin, "node"));
-  const nvm = join(f.home, ".nvm/versions/node/v24.1.0/bin");
-  mkdirSync(nvm, { recursive: true });
-  symlinkSync(process.execPath, join(nvm, "node"));
+}
+
+function checkGatewayReceiver(f) {
+  assert.equal(f.read("started"), "");
   const tick = f.tick({ HOME: undefined, PATH: "/usr/bin:/bin" });
   assert.equal(tick.status, 0);
   assert.ok(f.read("started"), "gateway job did not start the installed receiver");
   assert.deepEqual(JSON.parse(f.read("started")), ["--home", f.agent, "receive"]);
+}
+
+test("scheduler install and tick accept Node in a world-writable PATH directory", t => {
+  const f = fixture(t);
+  chmodSync(f.bin, 0o777);
+  installGatewayReceiver(f);
+  checkGatewayReceiver(f);
+});
+
+test("the gateway job restarts the installed receiver after Node moves to nvm", t => {
+  const f = fixture(t);
+  installGatewayReceiver(f);
+  rmSync(join(f.bin, "node"));
+  const nvm = join(f.home, ".nvm/versions/node/v24.1.0/bin");
+  mkdirSync(nvm, { recursive: true });
+  const node = process.execPath.replaceAll("'", "'\\''");
+  writeFileSync(join(nvm, "node"), `#!/bin/sh\nexec '${node}' "$@"\n`, { mode: 0o700 });
+  checkGatewayReceiver(f);
 });
 
 test("concurrent Hermes installs add one job and start one receiver", async t => {

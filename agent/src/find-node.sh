@@ -12,7 +12,7 @@ safe_mode() {
   while :; do
     mode_line=$(LC_ALL=C command -p ls -ldLn "$path") || return 1
     case "$mode_line" in ????????-*|d???????w[tT]*) ;; *) return 1 ;; esac
-    if [ "$2" != hint ] && { [ "$path" = "$1" ] || [ "$path" = "$parent" ]; }; then
+    if [ "$path" = "$1" ] || [ "$path" = "$parent" ]; then
       owned_node_path "$mode_line" || return 1
       if [ -L "$path" ]; then
         owned_node_path "$(LC_ALL=C command -p ls -ldn "$path")" || return 1
@@ -57,7 +57,7 @@ try_node() {
   case "${resolved##*/}" in node|nodejs) ;; *) return 1 ;; esac
   for location in "$candidate" "$resolved"; do
     case "$location" in */shims/*|*/.volta/bin/*|*/fnm[_]multishells/*) return 1 ;; esac
-    safe_mode "$location" "$2" || return 1
+    [ "$2" = hint ] || safe_mode "$location" || return 1
     [ "$candidate" != "$resolved" ] || break
   done
   node_probe "$candidate" || return 1

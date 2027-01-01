@@ -717,8 +717,13 @@ test("without ps, verify sees a launcher still searching through proc", t => {
   f.verify("service-stopped systemd");
 });
 
+const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
+
+function writeNode(bin) {
+  writeFileSync(join(bin, "node"), `#!/bin/sh\nexec ${quote(process.execPath)} "$@"\n`, { mode: 0o700 });
+}
+
 function oldNpmLauncher(f, node, installed) {
-  const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
   return `#!/bin/sh
 export SYNCKY_AGENT_HOME=${quote(f.agent)}
 umask 077
@@ -748,6 +753,29 @@ writeFileSync(${JSON.stringify(marker)}, JSON.stringify(process.argv.slice(2)));
   return { f, installed, checkReceiver };
 }
 
+test("service install and launcher accept Node in a world-writable PATH directory", t => {
+  const { f, checkReceiver } = npmService(t, "systemd");
+  symlinkSync(process.execPath, join(f.env.PATH, "node"));
+  chmodSync(f.env.PATH, 0o777);
+  f.install("service-installed systemd", { SYNCKY_RUNNER: "" });
+  checkReceiver();
+});
+
+test("refresh appends a world-writable receiver Node directory to the old launcher PATH", t => {
+  const { f, installed, checkReceiver } = npmService(t, "systemd");
+  f.install("service-installed systemd");
+  const bin = join(f.home, "custom node");
+  mkdirSync(bin);
+  chmodSync(bin, 0o777);
+  const node = join(bin, "node");
+  symlinkSync(process.execPath, node);
+  writeFileSync(f.launcher, oldNpmLauncher(f, node, installed));
+  f.env.RECEIVER_NODE_DIR = bin;
+  f.refresh();
+  assert.ok(readFileSync(f.launcher, "utf8").includes(`export PATH=${quote(f.env.PATH + ":" + bin)}`));
+  checkReceiver();
+});
+
 function installNpmService(t, supervisor) {
   const service = npmService(t, supervisor);
   const { f } = service;
@@ -757,7 +785,7 @@ function installNpmService(t, supervisor) {
   const nvm = join(f.home, ".nvm/versions/node/v24.1.0/bin");
   rmSync(node);
   mkdirSync(nvm, { recursive: true });
-  symlinkSync(process.execPath, join(nvm, "node"));
+  writeNode(nvm);
   return { ...service, node, nvm };
 }
 
@@ -768,7 +796,7 @@ test("install and repair keep fnm session paths out of the service launcher", t 
   const version = join(versions, "v22.15.0");
   const bin = join(version, "installation/bin");
   mkdirSync(bin, { recursive: true });
-  symlinkSync(process.execPath, join(bin, "node"));
+  writeNode(bin);
   mkdirSync(dirname(session));
   symlinkSync(join(version, "installation"), session);
   f.env.PATH = `${session}/bin:${f.env.PATH}`;
@@ -784,7 +812,7 @@ test("install and repair keep fnm session paths out of the service launcher", t 
   rmSync(version, { recursive: true });
   const next = join(versions, "v24.1.0/installation/bin");
   mkdirSync(next, { recursive: true });
-  symlinkSync(process.execPath, join(next, "node"));
+  writeNode(next);
   checkReceiver();
   writeFileSync(f.launcher, old);
   f.refresh();
@@ -800,7 +828,7 @@ test("install and reinstall save the active Node from a custom fnm root", t => {
   for (const version of ["v23", "v24"]) {
     const bin = join(root, "node-versions", version, "installation/bin");
     mkdirSync(bin, { recursive: true });
-    symlinkSync(process.execPath, join(bin, "node"));
+    writeNode(bin);
     symlinkSync(dirname(bin), session);
     f.install(version === "v23" ? "service-installed systemd" : "service-reused systemd",
       { FNM_DIR: root, PATH: `${session}/bin:${f.env.PATH}`, SYNCKY_RUNNER: "" });
@@ -831,7 +859,7 @@ test("refresh saves the current Node directory once and the launcher also finds 
   rmSync(join(bin, "node"));
   const nodenv = join(f.home, ".nodenv/versions/24.1.0/bin");
   mkdirSync(nodenv, { recursive: true });
-  symlinkSync(process.execPath, join(nodenv, "node"));
+  writeNode(nodenv);
   checkReceiver();
 });
 
