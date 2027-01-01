@@ -150,11 +150,13 @@ function fixture(t, { host = "openclaw", customHome = false, setsid = false, tim
     assert.equal(result.status, 0, "the script must exit successfully for each result");
     assert.ok(!result.stdout.includes("recipe.invalid") && result.stderr === "", "the script exposed a setting or command diagnostic");
   }
-  function run(expected, { mode, overrides } = {}) {
-    const result = spawnSync("/bin/sh", args(mode), { ...options(overrides), encoding: "utf8" });
+  function run(expected, { mode, overrides, pathOnly } = {}) {
+    const command = args(mode);
+    if (pathOnly) command[1] = script.replace(/for dir in \/opt\/homebrew.*; do/, "for dir in; do");
+    const result = spawnSync("/bin/sh", command, { ...options(overrides), encoding: "utf8" });
     assert.equal(result.error, undefined);
     assertQuietExit(result);
-    assert.equal(result.stdout, expected + "\n", `expected exactly one result line (${expected})`);
+    assert.equal(result.stdout, expected ? expected + "\n" : "", `expected exactly one result line (${expected})`);
   }
   async function installAsync(overrides) {
     const result = await new Promise((resolve, reject) => {
@@ -181,8 +183,9 @@ function fixture(t, { host = "openclaw", customHome = false, setsid = false, tim
   const jobs = () => existsSync(jobsFile) ? JSON.parse(readFileSync(jobsFile, "utf8")).jobs : [];
   const setJobs = list => { mkdirSync(join(jobsFile, ".."), { recursive: true }); writeFileSync(jobsFile, JSON.stringify({ jobs: list })); };
   return {
-    home, agent, state, script: jobScript, settings, lock, value, name, jobs, setJobs, tick, read, installAsync,
+    home, agent, bin, state, script: jobScript, settings, lock, value, name, jobs, setJobs, tick, read, installAsync,
     install: (expected, options) => run(expected, options),
+    refresh: () => run("", { mode: "refresh" }),
     verify: (expected, options) => run(expected, { ...options, mode: "verify" }),
     remove: (expected, options) => run(expected, { ...options, mode: "remove" }),
     starts: () => read("starts").split("\n").filter(Boolean).length,
@@ -256,6 +259,61 @@ test("reuse keeps the existing watchdog when the requested runner cannot be reso
 
   f.install("scheduler-reused openclaw", { overrides: { SYNCKY_RUNNER: join(f.state, "missing-runner") } });
   assert.equal(readFileSync(f.script, "utf8"), existingScript, "reuse replaced a working watchdog with one whose runner is missing");
+});
+
+test("remove can read jobs with only an old Node on PATH", t => {
+  const f = fixture(t);
+  f.install("scheduler-installed openclaw");
+  const node = join(f.bin, "node");
+  rmSync(node);
+  writeFileSync(node, `#!/bin/sh
+case "$2" in *process.versions.node*) exit 1 ;; esac
+exec "${process.execPath}" "$@"
+`, { mode: 0o700 });
+  f.install("scheduler-unavailable none", { pathOnly: true });
+  f.verify("scheduler-registered openclaw", { pathOnly: true });
+  f.remove("scheduler-removed openclaw", { pathOnly: true });
+  assert.equal(f.jobs().length, 0);
+});
+
+test("refresh skips a locked scheduler and preserves the header when unlocked", t => {
+  const f = fixture(t);
+  const dist = join(f.home, ".local/share/syncky-agent/node_modules/@syncky/agent/dist");
+  mkdirSync(dist, { recursive: true });
+  writeFileSync(join(dist, "syncky-agent.mjs"), "");
+  f.running();
+  f.install("scheduler-installed openclaw", { overrides: { SYNCKY_RUNNER: "" } });
+  const expected = readFileSync(f.script, "utf8").replace("export PATH=", "export HTTPS_PROXY=proxy\nexport PATH=");
+  writeFileSync(f.script, expected + ":\n");
+  rmSync(join(f.bin, "node"));
+  mkdirSync(f.lock);
+  f.refresh();
+  assert.equal(readFileSync(f.script, "utf8"), expected + ":\n");
+  assert.deepEqual(readdirSync(f.lock), []);
+  rmSync(f.lock, { recursive: true });
+  f.refresh();
+  assert.equal(readFileSync(f.script, "utf8"), expected);
+  assert.ok(!existsSync(f.lock));
+});
+
+test("the gateway job restarts the installed receiver after Node moves to nvm", t => {
+  const f = fixture(t);
+  const dist = join(f.home, ".local/share/syncky-agent/node_modules/@syncky/agent/dist");
+  mkdirSync(dist, { recursive: true });
+  writeFileSync(join(dist, "syncky-agent.mjs"), `import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(join(f.state, "started"))}, JSON.stringify(process.argv.slice(2)));
+`);
+  f.running();
+  f.install("scheduler-installed openclaw", { overrides: { SYNCKY_RUNNER: "" } });
+  rmSync(join(f.state, "running"));
+  rmSync(join(f.bin, "node"));
+  const nvm = join(f.home, ".nvm/versions/node/v24.1.0/bin");
+  mkdirSync(nvm, { recursive: true });
+  symlinkSync(process.execPath, join(nvm, "node"));
+  const tick = f.tick({ HOME: undefined, PATH: "/usr/bin:/bin" });
+  assert.equal(tick.status, 0);
+  assert.ok(f.read("started"), "gateway job did not start the installed receiver");
+  assert.deepEqual(JSON.parse(f.read("started")), ["--home", f.agent, "receive"]);
 });
 
 test("concurrent Hermes installs add one job and start one receiver", async t => {

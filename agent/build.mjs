@@ -249,7 +249,8 @@ export async function buildAgent({ outdir = join(ROOT, "dist") } = {}) {
   const homeSkill = await readFile(join(ROOT, "skills/syncky-home/SKILL.md"), "utf8");
   const homeBootstrapBase64 = (await readFile(join(ROOT, "skills/syncky-home/bootstrap.json"))).toString("base64");
   const scripts = {};
-  for (const kind of ["service", "scheduler"]) scripts[kind] = await readFile(join(ROOT, "src", `${kind}.sh`), "utf8");
+  const search = await readFile(join(ROOT, "src/find-node.sh"), "utf8");
+  for (const kind of ["service", "scheduler"]) scripts[kind] = search + await readFile(join(ROOT, "src", `${kind}.sh`), "utf8");
   const bundlePath = resolve(outdir, "syncky-agent.mjs");
   const result = await build({
     absWorkingDir: ROOT,

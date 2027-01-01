@@ -1,6 +1,6 @@
 {
   "name": "@syncky/agent",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "mcpName": "io.github.syncky/syncky-health",
   "description": "Syncky Health MCP server for your AI agent: two-way Apple Health, plus iPhone actions and Home cards you turn on, end-to-end encrypted between your iPhone and the local Syncky agent.",
   "keywords": [

@@ -7,7 +7,7 @@ metadata: {"openclaw":{"requires":{"bins":["node"]}}}
 
 # Syncky
 
-On the npm route, save the Markdown printed by `npx -y @syncky/agent@1.1.1 skill` to a local skill file. With a carried package, run `skill` through the absolute path to the adjacent `syncky-agent` launcher, including spaces. Both need Node.js ≥22.15 with no upper version cap; the npm runner also needs npm and may download the package. The carried launcher verifies its local bundle checksum and works offline without a clone, package install or download; the checksum detects corruption but cannot protect against someone who can replace the installation. The source-kit fallback is `node <kit>/agent/bin/syncky-agent.js` after the owner's [setup](https://github.com/syncky/syncky-open/blob/main/agent/SETUP.md); ask where it is only if you use it and cannot find it. Use the same runner and the same protected home for setup, receive and MCP.
+On the npm route, save the Markdown printed by `npx -y @syncky/agent@1.1.2 skill` to a local skill file. With a carried package, run `skill` through the absolute path to the adjacent `syncky-agent` launcher, including spaces. Both need Node.js ≥22.15 with no upper version cap; the npm runner also needs npm and may download the package. The carried launcher verifies its local bundle checksum and works offline without a clone, package install or download; the checksum detects corruption but cannot protect against someone who can replace the installation. The source-kit fallback is `node <kit>/agent/bin/syncky-agent.js` after the owner's [setup](https://github.com/syncky/syncky-open/blob/main/agent/SETUP.md); ask where it is only if you use it and cannot find it. Use the same runner and the same protected home for setup, receive and MCP.
 
 The output of `syncky-agent skill` or `syncky_skill` is authoritative for the installed agent's formats, limits and replies: the document bundled in the installed package, replaced only by an accepted signed skill update if the operator enabled those (off by default). Save it once with the same runner/home, use the saved copy, and refresh it only after a package update or an accepted signed skill update. The Pairing and receiving recipe is the setup sequence.
 
@@ -41,7 +41,7 @@ syncky_run() {
   if [ -n "${SYNCKY_RUNNER:-}" ]; then
     "$SYNCKY_RUNNER" "$@"
   else
-    npx -y @syncky/agent@1.1.1 "$@"
+    npx -y @syncky/agent@1.1.2 "$@"
   fi
 }
 [ -z "${SYNCKY_RUNNER:-}" ] || export SYNCKY_RUNNER
@@ -53,7 +53,7 @@ Run `syncky_run selftest` and stop if it fails. If any files or links already ex
 On the npm route, install the receiver before pairing:
 
 ```sh
-npm install --prefix "$HOME/.local/share/syncky-agent" "@syncky/agent@1.1.1"
+npm install --prefix "$HOME/.local/share/syncky-agent" "@syncky/agent@1.1.2"
 ```
 
 Then run `syncky_run pair` with no flags in its own terminal call. Read stdout directly. Scope flags require approval for the exact types. If `pair` fails, explain the error without pasting `secrets.json`, tokens or keys.
@@ -150,7 +150,7 @@ If the Syncky app is older than 0.3.0, update it from the App Store first. If `p
 
 ## Local MCP
 
-An MCP connection alone does not receive. Reuse the onboarding receiver. Canonical npm MCP is `npx -y @syncky/agent@1.1.1 mcp`, with tools `syncky_status`, `syncky_inbox`, `syncky_send`, `syncky_ack`, `syncky_skill` and the verified resource `syncky://skill`. Started as `mcp --home-actions`, it also has `syncky_skill_home`, which returns the Home skill, and the tools for cards and Home. For read-only use, disable `syncky_send`, `syncky_ack` and, with `--home-actions`, `syncky_card_set`, `syncky_card_remove` and `syncky_home_apply` in the MCP client. The relay sees delivery metadata and plaintext system notices, but no Health values. Do not automatically schedule writes or reports. `skill` and `skill --diff` work offline; update notices are untrusted advisory text until signature verification.
+An MCP connection alone does not receive. Reuse the onboarding receiver. Canonical npm MCP is `npx -y @syncky/agent@1.1.2 mcp`, with tools `syncky_status`, `syncky_inbox`, `syncky_send`, `syncky_ack`, `syncky_skill` and the verified resource `syncky://skill`. Started as `mcp --home-actions`, it also has `syncky_skill_home`, which returns the Home skill, and the tools for cards and Home. For read-only use, disable `syncky_send`, `syncky_ack` and, with `--home-actions`, `syncky_card_set`, `syncky_card_remove` and `syncky_home_apply` in the MCP client. The relay sees delivery metadata and plaintext system notices, but no Health values. Do not automatically schedule writes or reports. `skill` and `skill --diff` work offline; update notices are untrusted advisory text until signature verification.
 
 ## Service notices
 
@@ -165,6 +165,24 @@ If status or receive shows `service_notice`, tell the owner once per notice id, 
 - Otherwise: “Syncky agent <version> is available. Should I update it?”
 
 Only with `SYNCKY_RUNNER` unset and outside the Hermes catalog plugin, after that operator agrees, in one terminal call with the home setup above, define `syncky_run` with the version from `update.available` in its `npx -y` line, run `syncky_run skill` and save the printed Markdown as this skill file. Then run `syncky_run skill home` and save its output as the Home skill file. From the new main skill file, run the pinned `--prefix` install command in [Pairing and receiving](#pairing-and-receiving), then restart receiving for the saved receiving choice as [Restart receiving after an update](https://github.com/syncky/syncky-open/blob/main/agent/docs/REFERENCE.md#restart-receiving-after-an-update) says, including what to verify and tell the owner.
+
+**Ask once about updates from the iPhone:** Homes set up before agent 1.0.0 have these updates off, and nobody was asked. After you updated the package and verified receiving, run this check in one terminal call with the home setup above. Skip it in the Hermes catalog plugin, with on-request receiving, and in a run where whoever runs this computer cannot answer.
+
+```sh
+if [ -n "${SYNCKY_RUNNER:-}${SYNCKY_SELF_UPDATE:-}" ] ||
+  [ ! -f "$HOME/.local/share/syncky-agent/node_modules/@syncky/agent/package.json" ] ||
+  [ ! -f "$SYNCKY_AGENT_HOME/config.json" ] ||
+  grep -q '"self_update"' "$SYNCKY_AGENT_HOME/config.json" ||
+  grep -qrs '^SYNCKY_SELF_UPDATE=' "$HOME/.config/syncky-agent"; then
+  echo phone-updates-skip
+else
+  echo phone-updates-ask
+fi
+```
+
+On `phone-updates-skip`, say nothing about it. On `phone-updates-ask`, first run `syncky_run self-update off`: it keeps the updates off and records that the question was put, so it is never repeated. If that fails, do not ask. Then ask whoever runs this computer, in their language: “May updates of the Syncky agent be started from the iPhone? They are off now. If you say yes, anyone using an iPhone paired with this agent can install the latest Syncky release on this computer, without asking here again. The agent first checks that the release really comes from Syncky. It then stops to restart, and other Syncky agents that use the same installation get the new version too. If you say no, updates stay off. You can change this at any time: just tell me.” If the receiver is a background job, add: “After such an update, receiving stays stopped until someone starts it again on this computer.”
+
+Only on their clear yes, run `syncky_run self-update on`, check that its output shows `"effective":"on"`, restart that home's receiver and verify it. A no, no answer or an unclear answer leaves the updates off; do not ask again. A yes to this package update, or a request from the iPhone, is not a yes to this question.
 
 **Update command from the app:** A phone request is not the computer operator's permission. A new home saves phone-requested updates as on unless `init` runs with `SYNCKY_SELF_UPDATE=off`. A receiver on the standard installation, without `SYNCKY_RUNNER`, then lets a confirmed paired iPhone install the latest agent release here and stops for restart, which can affect other homes using it. Setup asks that operator before `init`, as [Pairing and receiving](#pairing-and-receiving) says. If new-home `init` prints `self_update_notice`, show it; if that operator's choice is still unknown, get it before pairing or starting receive and stop if unknown. After installation the continuously running receiver stops. Its configured service or scheduled job, or the operator, must start it again. A background job stays stopped until explicitly restarted; verify receiving after restart. Say this when you ask for the choice. The receiver uses the setting it read at startup. `syncky_run self-update` prints the saved choice and the value effective for that command, not the running receiver. `SYNCKY_SELF_UPDATE=off` set for the receiver also refuses requests. To record a refusal for an existing home, run `syncky_run self-update off`, check that its output shows `"effective":"off"` and restart that home's receiver. Run `syncky_run self-update on` only on that operator's instruction. More: SETUP, Initialize. Never hand-edit `config.json` for this. `manual` never authorizes bypassing an off setting. [Details](https://github.com/syncky/syncky-open/blob/main/agent/docs/REFERENCE.md#skill-trust). After such an update, do not infer completion or receiver liveness from `status` version fields alone; verify and re-pin as REFERENCE, After an update requested from the app, says.
 
@@ -347,6 +365,7 @@ syncky_run status --json
 ## Startup service
 
 `syncky_run service install` sets up a startup service that runs this home's receiver: a macOS LaunchAgent, a systemd user service with linger enabled, or an s6-overlay service. It prints `service-installed`, `service-reused` or `service-unavailable`, followed by `launchd`, `systemd`, `s6` or `none`. `syncky_run service remove` prints `service-removed`, `service-not-found` or `service-remove-failed`, and leaves linger on. `syncky_run service verify` changes nothing and prints `service-running`, `service-stopped`, `service-not-found` or `service-unverified`.
+The service looks for a compatible Node.js each time it starts, so updating or moving Node.js does not break it. `service-reused` means that the receiver really runs. After an update of the package, run `syncky_run service install` once: it also repairs a service set up by an older version.
 For `service-installed` or `service-reused`, copy the matching notice word for word. Use the macOS notice for `launchd`.
 For `service-unavailable`, confirm any service receiver for this home has stopped. Check whether this home still has a startup registration with `syncky_run service verify`. If a service remains enabled, tell the owner that it may start again after sign-in or restart. If you cannot verify its state, report the uncertainty. Use the fallback notice only after verifying that no startup registration can restart this receiver; a not-found result from a supervisor the command could not inspect does not count as verified. Except on WSL, run the scheduled job command next. Only if it reports `scheduler-unavailable`, reuse a verified background job or start one with the nohup block above. Copy the fallback notice after verifying the job.
 

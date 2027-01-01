@@ -4,7 +4,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createInterface } from "node:readline";
 import { test } from "node:test";
+import { acquireHomeLock } from "../../src/protected-files.js";
+import { commandReceiveHome } from "../support/command-phone.js";
+import { runCli, tempDir } from "../support/helpers.js";
 import { createFakePhone } from "../support/fake-phone.js";
 import { startLegacyPairing } from "../support/legacy-pairing.js";
 import { startRelayDouble } from "../support/relay-double.js";
@@ -49,4 +53,59 @@ test("commands beside a receiver in separate sandboxes succeed and the receiver 
     pending = JSON.parse((await ok(["status", "--json"])).stdout).outbox.pending > 0;
   }
   assert.equal(new Set((await phone.fetchCommands()).map(command => command.command_id)).size, 2 * rounds);
+});
+
+test("SIGTERM lets the supervisor restart a ready receiver", { timeout: 30000 }, async t => {
+  const relay = await startRelayDouble({ invite: null });
+  const { dir, cleanup } = tempDir();
+  const home = join(dir, "home");
+  let receiver, closed;
+  t.after(async () => {
+    receiver?.kill("SIGKILL");
+    await closed;
+    await relay.stop();
+    cleanup();
+  });
+  const init = await runCli(["--home", home, "init", "--relay", relay.url, "--name", "Test agent"]);
+  assert.equal(init.code, 0, init.stderr);
+  receiver = spawn(process.execPath, [bin, "--home", home, "receive"], {
+    env: { HOME: dir, PATH: process.env.PATH, SYNCKY_SELF_UPDATE: "off", SYNCKY_LOG_LEVEL: "info" },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  closed = new Promise(resolve => receiver.once("close", resolve));
+  const lines = createInterface({ input: receiver.stderr });
+  let ready = false;
+  for await (const line of lines) {
+    if (JSON.parse(line).event !== "receive_ready") continue;
+    ready = true;
+    assert.ok(receiver.kill("SIGTERM"));
+    break;
+  }
+  assert.ok(ready, "receiver exited before readiness");
+  const code = await closed;
+  assert.ok(Number.isInteger(code) && ![0, 1, 3].includes(code), `supervisor will not restart receiver after exit ${code}`);
+});
+
+test("SIGTERM exits 143 while receive waits for the receiver lock", { timeout: 10000 }, async t => {
+  const { home } = commandReceiveHome(t);
+  const lock = acquireHomeLock(home, "receiver");
+  const receiver = spawn(process.execPath, ["--input-type=module", "-e", `
+    import { main } from "${new URL("../../src/cli.js", import.meta.url)}";
+    const sleep = ms => new Promise(resolve => {
+      process.send(ms);
+      process.once("message", resolve);
+    });
+    process.exit(await main(["--home", process.env.HOME, "receive"], { sleep }));
+  `], { env: { HOME: home, PATH: process.env.PATH, SYNCKY_SELF_UPDATE: "off" }, stdio: ["ignore", "ignore", "inherit", "ipc"] });
+  const closed = new Promise(resolve => receiver.once("close", resolve));
+  try {
+    const waiting = new Promise(resolve => receiver.once("message", resolve));
+    assert.equal(await Promise.race([waiting, closed]), 100);
+    assert.ok(receiver.kill("SIGTERM"));
+    assert.equal(await closed, 143);
+  } finally {
+    receiver.kill("SIGKILL");
+    await closed;
+    lock.release();
+  }
 });

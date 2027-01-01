@@ -1,16 +1,19 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
-  existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync,
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import os, { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { main } from "../../src/cli.js";
 import { runServiceScript, serviceScript } from "../../src/service.js";
+import { commandReceiveHome } from "../support/command-phone.js";
+import { copyPrivateHome, runCli } from "../support/helpers.js";
 
 const skill = readFileSync(new URL("../../skills/syncky/SKILL.md", import.meta.url), "utf8");
 const script = serviceScript("service");
+const systemNodes = /for dir in \/opt\/homebrew.*; do/;
 
 test("the skill runs the reviewed service and scheduler commands instead of piping shell from its own text", () => {
   assert.ok(!/\| *sh\b/.test(skill), "a signed skill update could run its own shell through a pipe into sh");
@@ -38,6 +41,7 @@ test("the CLI prints exactly one result line or JSON, rejects other modes and re
   assert.deepEqual(await cli("service", "install"), { code: 0, stdout: "service-unavailable none\n", stderr: "" });
   assert.deepEqual(await cli("scheduler", "verify", "--json"), { code: 0, stdout: '{"result":"scheduler-not-found","gateway":"none"}\n', stderr: "" });
   assert.equal((await cli("service", "start")).code, 1);
+  assert.equal((await cli("service", "refresh")).code, 1);
   assert.equal((await cli("service")).code, 1);
   let stdout = "";
   assert.equal(await main(["--home", "relative-home", "service", "verify"], { env, stdout: { write: s => { stdout += s; } }, stderr: { write: () => {} } }), 1);
@@ -102,6 +106,9 @@ case "$tool" in
         printf '%s\n' "$TEST_MANAGER"
         [ "$TEST_MANAGER" = running ] ;;
       show)
+        if [ "$2" = --property=MainPID ]; then
+          if [ "$TEST_FAILURE" = dying ]; then echo "$$"; elif [ -f "$TEST_STATE/restarted" ]; then echo 4322; else echo 4321; fi
+        fi
         [ "$2" != --property=FragmentPath ] || [ ! -f "$TEST_STATE/fragment" ] || cat "$TEST_STATE/fragment"
         [ "$2" != --property=DropInPaths ] || [ ! -f "$TEST_STATE/dropins" ] || cat "$TEST_STATE/dropins" ;;
       is-active)
@@ -112,10 +119,10 @@ case "$tool" in
       enable)
         touch "$TEST_STATE/active" "$TEST_STATE/enabled"
         [ "$TEST_FAILURE" != enable ] ;;
-      start) touch "$TEST_STATE/active" ;;
+      restart) touch "$TEST_STATE/active" ;;
       stop) rm -f "$TEST_STATE/active" ;;
       disable) rm -f "$TEST_STATE/active" "$TEST_STATE/enabled" ;;
-      daemon-reload) : ;;
+      reset-failed|daemon-reload) : ;;
       *) exit 2 ;;
     esac ;;
   loginctl)
@@ -148,11 +155,12 @@ case "$tool" in
         [ -f "$TEST_STATE/loaded" ] || exit 1
         status=running
         if [ "$TEST_FAILURE" = launchd-waiting ] || [ -f "$TEST_STATE/waiting" ]; then status=waiting; fi
-        printf '\tpath = %s\n\tstate = %s\n' "$(cat "$TEST_STATE/loaded")" "$status" ;;
+        printf '\tpath = %s\n\tstate = %s\n\tpid = 4321\n' "$(cat "$TEST_STATE/loaded")" "$status" ;;
       bootstrap) printf '%s\n' "$3" >"$TEST_STATE/loaded" ;;
       kickstart)
         [ -f "$TEST_STATE/loaded" ] || exit 1
-        printf '%s\n' "$2" >"$TEST_STATE/kickstarted"
+        [ "$2" = -k ] || exit 1
+        printf '%s\n' "$3" >"$TEST_STATE/kickstarted"
         rm -f "$TEST_STATE/waiting" ;;
       bootout) rm -f "$TEST_STATE/loaded" ;;
       *) exit 2 ;;
@@ -185,14 +193,17 @@ case "$tool" in
   s6-svscanctl) : ;;
   s6-svstat)
     case "$2" in
-      up) [ "$TEST_FAILURE" != svstat ] || exit 1; printf 'false\n' ;;
+      pid) echo 4321 ;;
+      up) [ "$TEST_FAILURE" != svstat ] || exit 1; [ "$TEST_FAILURE" = stopped ] && echo false || echo true ;;
       up,wantedup,normallyup)
         if [ "$TEST_FAILURE" = s6-unwanted ]; then printf 'true false true\n'
         else printf 'true true true\n'
         fi ;;
       *) exit 2 ;;
     esac ;;
-  s6-svc|sleep) : ;;
+  sleep)
+    if [ "$1" = 10 ] && [ "$TEST_FAILURE" = searching ]; then touch "$TEST_STATE/restarted"; fi ;;
+  s6-svc) : ;;
   runner)
     printf '%s' "$SYNCKY_RELAY_URL" >"$TEST_STATE/received-value"
     [ "$1" = --home ] && [ "$2" = "$SYNCKY_AGENT_HOME" ] && [ "$3" = receive ] || exit 2
@@ -217,7 +228,7 @@ function fixture(t, { supervisor = "systemd", customHome = false, persistent = t
   for (const dir of [agent, bin, state, scan, hermes, ...(persistent ? [boot] : [])]) {
     mkdirSync(dir, { recursive: true });
   }
-  for (const file of ["awk", "basename", "cat", "chmod", "cksum", "grep", "id", "ln", "mkdir", "rm", "sed", "sh", "touch"]) {
+  for (const file of ["awk", "basename", "cat", "chmod", "cksum", "grep", "id", "ln", "mkdir", "rm", "sed", "sh", "touch", "wc"]) {
     const path = ["/usr/bin", "/bin"].map(dir => join(dir, file)).find(existsSync);
     assert.ok(path, "missing shell utility " + file);
     symlinkSync(path, join(bin, file));
@@ -257,14 +268,14 @@ function fixture(t, { supervisor = "systemd", customHome = false, persistent = t
     ...(customHome ? { SYNCKY_AGENT_HOME: agent } : {}),
   };
   function run(mode, expected, overrides) {
-    const body = script.replaceAll("/etc/services.d", boot).replaceAll("/run/service", scan);
+    const body = script.replace(systemNodes, "for dir in; do").replace("/proc/$main", "$TEST_STATE/proc/$main").replaceAll("/etc/services.d", boot).replaceAll("/run/service", scan);
     const result = spawnSync("/bin/sh", ["-c", 'kill() { "$TEST_STATE/../bin/kill" "$@"; }\n' + body, "syncky-service", mode], {
       env: { ...env, ...overrides }, encoding: "utf8",
     });
     assert.equal(result.error, undefined);
     assert.equal(result.status, 0, "the script must exit successfully for each result");
     assert.ok(!result.stdout.includes(value) && result.stderr === "", "the script exposed a setting or command diagnostic");
-    assert.ok(result.stdout === expected + "\n", `expected exactly one result line (${expected}), got ${JSON.stringify(result.stdout)}`);
+    assert.ok(result.stdout === (expected ? expected + "\n" : ""), `expected exactly one result line (${expected}), got ${JSON.stringify(result.stdout)}`);
   }
   function setDefinition(text) {
     mkdirSync(dirname(definition), { recursive: true });
@@ -282,6 +293,7 @@ function fixture(t, { supervisor = "systemd", customHome = false, persistent = t
   const calls = () => readState("calls").split("\n").filter(Boolean);
   return {
     home, agent, state, boot, scan, hermes, definition, live, privateDir, launcher, settings, runner, pidFile, value, env,
+    refresh: () => run("refresh", ""),
     install: (expected, overrides) => run("install", expected, overrides),
     verify: (expected, overrides) => run("verify", expected, overrides),
     remove: (expected, overrides) => run("remove", expected, overrides),
@@ -325,6 +337,7 @@ test("a daemon shell with unset or empty user runtime and D-Bus variables gets t
   assert.equal(f.env.DBUS_SESSION_BUS_ADDRESS, undefined);
   f.install("service-installed systemd");
   f.remove("service-removed systemd", { XDG_RUNTIME_DIR: "", DBUS_SESSION_BUS_ADDRESS: "" });
+  assert.ok(f.calls().some(call => call === "systemctl action reset-failed"));
   const runtime = "/run/user/" + process.getuid();
   const calls = f.calls().filter(call => call.startsWith("systemctl action ")).length;
   assert.deepEqual(f.readState("bus").trimEnd().split("\n"),
@@ -359,6 +372,18 @@ test("an existing healthy legacy systemd unit is reused without rewriting its de
   assert.ok(!f.calls().some(call => /linger enable|systemctl action (enable|start|daemon-reload)/.test(call)));
 });
 
+test("install restarts a stopped legacy systemd unit without rewriting it", t => {
+  const f = fixture(t);
+  const unit = '[Service]\nEnvironment="SYNCKY_AGENT_HOME=%h/.syncky-agent"\nExecStart=/usr/bin/node /opt/syncky/syncky-agent.mjs receive\n';
+  f.setDefinition(unit);
+  f.healthy();
+  rmSync(join(f.state, "active"));
+  f.install("service-reused systemd");
+  assert.ok(f.calls().some(call => call === "systemctl action restart"));
+  assert.equal(readFileSync(f.definition, "utf8"), unit);
+  assert.ok(!existsSync(f.privateDir));
+});
+
 test("a registered legacy systemd fragment can name the paired home by absolute path", t => {
   const f = fixture(t);
   const agentHome = join(dirname(f.home), "alternate agent home");
@@ -384,7 +409,7 @@ test("restoring a stopped systemd service starts its enabled unit without replac
   const before = f.calls().length;
   f.install("service-reused systemd");
   assert.ok(readFileSync(f.launcher, "utf8") === launcher);
-  assert.ok(f.calls().slice(before).includes("systemctl action start"));
+  assert.ok(f.calls().slice(before).some(call => call === "systemctl action restart"));
   assert.ok(!f.calls().slice(before).some(call => /linger enable|systemctl action (enable|daemon-reload)/.test(call)));
 });
 
@@ -546,6 +571,7 @@ test("s6 reuses a matching legacy run script and leaves a foreign live definitio
   f.remove("service-remove-failed s6");
   assert.equal(readFileSync(join(f.live, "run"), "utf8"), "export SYNCKY_AGENT_HOME='/another-home'\n");
   writeFileSync(join(f.live, "run"), legacy);
+  f.verify("service-running s6", { TEST_PROCESS_ARGS: "/bin/sh ./run" });
   f.install("service-reused s6");
   f.remove("service-removed s6");
   noDefinition(f);
@@ -603,7 +629,246 @@ test("the npm fallback resolves Node and the installed script in the documented 
   writeFileSync(join(dist, "syncky-agent.mjs"), "");
   f.install("service-installed systemd", { SYNCKY_RUNNER: "" });
   const launcher = readFileSync(f.launcher, "utf8");
-  assert.ok(launcher.includes(node) && launcher.includes("/@syncky/agent/dist/syncky-agent.mjs' --home "));
+  assert.ok(!launcher.includes(node) && launcher.includes("/@syncky/agent/dist/syncky-agent.mjs' --home "));
+});
+
+function searchFixture(t) {
+  const f = fixture(t);
+  const versions = join(f.home, ".nvm/versions/node");
+  const candidate = (version, body) => {
+    const dir = join(versions, version, "bin");
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, "node");
+    if (body) writeFileSync(file, "#!/bin/sh\n" + body, { mode: 0o755 });
+    return file;
+  };
+  const expected = candidate("v24.0.0", "exit 0");
+  candidate("v9.0.0", "exit 0");
+  const search = script.split("exec 3>&1")[0].replace(systemNodes, "for dir in; do").replace("sleep 5", "sleep 1");
+  const check = (body = search) => {
+    const result = spawnSync("/bin/sh", ["-c", body + '\neval "$(node_search)"; find_node && echo "$node"'], {
+      env: f.env, encoding: "utf8", timeout: 1900,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.stdout.trim(), expected);
+    assert.ok(!existsSync(join(f.state, "used")));
+  };
+  return { candidate, check, search };
+}
+
+test("Node search skips a world-writable directory", t => {
+  const { candidate, check } = searchFixture(t);
+  chmodSync(dirname(candidate("v25", 'touch "$TEST_STATE/used"')), 0o777);
+  const unsafe = candidate("v26", 'touch "$TEST_STATE/used"');
+  chmodSync(dirname(dirname(unsafe)), 0o777);
+  symlinkSync("../../v26/bin/node", candidate("v27"));
+  symlinkSync("../../v9.0.0/bin/node", candidate("v28"));
+  chmodSync(dirname(dirname(candidate("v28"))), 0o777);
+  check();
+});
+
+test("Node search skips a version with a foreign bin owner", t => {
+  const { candidate, check, search } = searchFixture(t);
+  candidate("v25", 'touch "$TEST_STATE/used"');
+  check(search.replace('command -p ls -ldLn "$path"', `$& | awk '/\\/v25\\/bin$/ { $3 = 99999999 } { print }'`));
+});
+
+test("Node search never invokes a shim", t => {
+  const { candidate, check } = searchFixture(t);
+  const node = candidate("v25");
+  writeFileSync(join(dirname(node), "volta-shim"), '#!/bin/sh\ntouch "$TEST_STATE/used"', { mode: 0o755 });
+  symlinkSync("volta-shim", node);
+  check();
+});
+
+test("a hung candidate cannot block the next Node", t => {
+  const { candidate, check } = searchFixture(t);
+  candidate("v25", "exec /bin/sleep 30");
+  check();
+});
+
+test("refresh preserves a runner launcher byte for byte", t => {
+  const f = fixture(t);
+  f.install("service-installed systemd");
+  const before = readFileSync(f.launcher);
+  f.refresh();
+  assert.deepEqual(readFileSync(f.launcher), before);
+});
+
+test("install rejects a service whose main PID keeps changing", t => {
+  const f = fixture(t);
+  f.install("service-installed systemd");
+  f.verify("service-stopped systemd", { TEST_PROCESS_ARGS: "/bin/sh " + f.launcher });
+  f.verify("service-stopped systemd", { TEST_PROCESS_ARGS: "/bin/sh ./run" });
+  f.verify("service-running systemd", { TEST_FAILURE: "ps" });
+  assert.deepEqual(f.calls().filter(call => call.startsWith("sleep ")).slice(-2), ["sleep 2", "sleep 10"]);
+  f.install("service-unavailable systemd", { TEST_FAILURE: "dying" });
+  assert.ok(f.calls().some(call => call === "systemctl action restart"));
+});
+
+test("without ps, verify sees a launcher still searching through proc", t => {
+  const f = fixture(t);
+  f.install("service-installed systemd");
+  rmSync(join(f.env.PATH, "ps"));
+  f.verify("service-stopped systemd", { TEST_FAILURE: "searching" });
+  const proc = join(f.state, "proc/4322");
+  mkdirSync(proc, { recursive: true });
+  writeFileSync(join(proc, "cmdline"), `/bin/sh\0${f.launcher}\0`);
+  f.verify("service-stopped systemd");
+});
+
+function oldNpmLauncher(f, node, installed) {
+  const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
+  return `#!/bin/sh
+export SYNCKY_AGENT_HOME=${quote(f.agent)}
+umask 077
+set -a
+. ${quote(f.settings)}
+set +a
+export PATH=${quote(f.env.PATH)}
+exec ${quote(node)} ${quote(installed)} --home "$SYNCKY_AGENT_HOME" receive </dev/null >/dev/null 2>>"$SYNCKY_AGENT_HOME/receive.stderr.log"
+`;
+}
+
+function npmService(t, supervisor) {
+  const f = fixture(t, { supervisor });
+  const installed = join(f.home, ".local/share/syncky-agent/node_modules/@syncky/agent/dist/syncky-agent.mjs");
+  const marker = join(f.state, "started");
+  mkdirSync(dirname(installed), { recursive: true });
+  writeFileSync(installed, `import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(marker)}, JSON.stringify(process.argv.slice(2)));
+`);
+  function checkReceiver(env = { HOME: f.home }) {
+    rmSync(marker, { force: true });
+    const result = spawnSync("/bin/sh", [f.launcher], { env: { PATH: "/usr/bin:/bin", ...env } });
+    assert.ifError(result.error);
+    assert.ok(existsSync(marker), `installed receiver did not start (launcher exit ${result.status})`);
+    assert.deepEqual(JSON.parse(readFileSync(marker, "utf8")), ["--home", f.agent, "receive"]);
+  }
+  return { f, installed, checkReceiver };
+}
+
+function installNpmService(t, supervisor) {
+  const service = npmService(t, supervisor);
+  const { f } = service;
+  const node = join(f.env.PATH, "node");
+  symlinkSync(process.execPath, node);
+  f.install(`service-installed ${supervisor}`, { SYNCKY_RUNNER: "" });
+  const nvm = join(f.home, ".nvm/versions/node/v24.1.0/bin");
+  rmSync(node);
+  mkdirSync(nvm, { recursive: true });
+  symlinkSync(process.execPath, join(nvm, "node"));
+  return { ...service, node, nvm };
+}
+
+test("install and repair keep fnm session paths out of the service launcher", t => {
+  const { f, installed, checkReceiver } = npmService(t, "systemd");
+  const versions = join(f.home, ".local/share/fnm/node-versions");
+  const session = join(f.home, "fnm_multishells/123_456");
+  const version = join(versions, "v22.15.0");
+  const bin = join(version, "installation/bin");
+  mkdirSync(bin, { recursive: true });
+  symlinkSync(process.execPath, join(bin, "node"));
+  mkdirSync(dirname(session));
+  symlinkSync(join(version, "installation"), session);
+  f.env.PATH = `${session}/bin:${f.env.PATH}`;
+  f.install("service-installed systemd", { SYNCKY_RUNNER: "" });
+  const launcher = readFileSync(f.launcher, "utf8");
+  assert.doesNotMatch(launcher, /fnm_multishells/);
+  assert.ok(launcher.includes("/node-versions/v22.15.0/installation/bin:"));
+  const old = oldNpmLauncher(f, join(session, "bin/node"), installed);
+  writeFileSync(f.launcher, old);
+  f.refresh();
+  assert.equal(readFileSync(f.launcher, "utf8"), launcher);
+  rmSync(session);
+  rmSync(version, { recursive: true });
+  const next = join(versions, "v24.1.0/installation/bin");
+  mkdirSync(next, { recursive: true });
+  symlinkSync(process.execPath, join(next, "node"));
+  checkReceiver();
+  writeFileSync(f.launcher, old);
+  f.refresh();
+  assert.doesNotMatch(readFileSync(f.launcher, "utf8"), /fnm_multishells/);
+  checkReceiver();
+});
+
+test("install and reinstall save the active Node from a custom fnm root", t => {
+  const { f, checkReceiver } = npmService(t, "systemd");
+  const root = join(f.home, "custom fnm");
+  const session = join(f.home, "fnm_multishells/123");
+  mkdirSync(dirname(session));
+  for (const version of ["v23", "v24"]) {
+    const bin = join(root, "node-versions", version, "installation/bin");
+    mkdirSync(bin, { recursive: true });
+    symlinkSync(process.execPath, join(bin, "node"));
+    symlinkSync(dirname(bin), session);
+    f.install(version === "v23" ? "service-installed systemd" : "service-reused systemd",
+      { FNM_DIR: root, PATH: `${session}/bin:${f.env.PATH}`, SYNCKY_RUNNER: "" });
+    rmSync(session);
+    const line = readFileSync(f.launcher, "utf8").split("\n").find(line => line.startsWith("export PATH="));
+    assert.ok(line.includes(`/${version}/installation/bin`));
+    assert.ok(!line.includes("fnm_multishells"));
+    checkReceiver();
+    rmSync(join(bin, "node"));
+  }
+});
+
+test("refresh saves the current Node directory once and the launcher also finds nodenv", t => {
+  const { f, node, installed, nvm, checkReceiver } = installNpmService(t, "systemd");
+  const bin = join(f.home, "custom node");
+  mkdirSync(bin);
+  rmSync(join(nvm, "node"));
+  symlinkSync(process.execPath, join(bin, "node"));
+  writeFileSync(f.launcher, oldNpmLauncher(f, node, installed));
+  f.env.RECEIVER_NODE_DIR = bin;
+  f.refresh();
+  const repaired = readFileSync(f.launcher, "utf8");
+  const quoted = bin.replaceAll("'", "'\\''");
+  assert.ok(repaired.includes(`export PATH='${f.env.PATH}:${quoted}'`));
+  f.refresh();
+  assert.equal(readFileSync(f.launcher, "utf8"), repaired);
+  checkReceiver();
+  rmSync(join(bin, "node"));
+  const nodenv = join(f.home, ".nodenv/versions/24.1.0/bin");
+  mkdirSync(nodenv, { recursive: true });
+  symlinkSync(process.execPath, join(nodenv, "node"));
+  checkReceiver();
+});
+
+test("the npm service starts receive after Node moves to nvm", t => {
+  installNpmService(t, "systemd").checkReceiver();
+});
+
+test("s6 starts receive without HOME after Node moves to nvm", t => {
+  const { checkReceiver } = installNpmService(t, "s6");
+  checkReceiver({});
+  checkReceiver({ HOME: "" });
+});
+
+test("receive without HOME repairs an old s6 launcher", async t => {
+  const { f, node, installed, checkReceiver } = installNpmService(t, "s6");
+  writeFileSync(f.launcher, oldNpmLauncher(f, node, installed));
+  rmSync(f.agent, { recursive: true });
+  copyPrivateHome(commandReceiveHome(t).home, f.agent);
+  t.mock.method(os, "homedir", () => f.home);
+  const result = await runCli(["--home", f.agent, "receive"], {
+    env: { PATH: f.env.PATH },
+    createPoller: () => ({ start: () => ({ done: Promise.resolve({ reason: "stopped" }), stop() {} }) }),
+  });
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(readFileSync(f.launcher, "utf8"), /find_node/);
+  checkReceiver({});
+});
+
+test("service install repairs a registered LaunchAgent whose original Node is gone", t => {
+  const { f, node, installed, nvm, checkReceiver } = installNpmService(t, "launchd");
+  const original = readFileSync(f.launcher, "utf8");
+  writeFileSync(f.launcher, oldNpmLauncher(f, node, installed));
+  f.install("service-reused launchd", { SYNCKY_RUNNER: "", PATH: `${nvm}:${f.env.PATH}` });
+  const quoted = nvm.replaceAll("'", "'\\''");
+  assert.equal(readFileSync(f.launcher, "utf8"), original.replace(/^(export PATH=.*)'$/m, (_, path) => `${path}:${quoted}'`));
+  assert.ok(f.calls().includes("launchctl kickstart"));
+  checkReceiver();
 });
 
 for (const supervisor of ["systemd", "launchd", "s6"]) {
@@ -733,7 +998,7 @@ test("with systemctl present but no user manager, an s6 definition for this home
 test("verify reports an unreadable runtime state as unverified rather than stopped", t => {
   const f = fixture(t, { supervisor: "s6" });
   f.install("service-installed s6");
-  f.verify("service-stopped s6");
+  f.verify("service-stopped s6", { TEST_FAILURE: "stopped" });
   f.verify("service-unverified s6", { TEST_FAILURE: "svstat" });
 });
 

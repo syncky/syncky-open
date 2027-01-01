@@ -2,7 +2,7 @@
 
 ## 1. Runtime
 
-Use Node.js ≥22.15. The npm runner is `npx -y @syncky/agent@1.1.1`; carried packages use an absolute local checksum-verifying launcher and need no source tree or network. The source kit runs `node <kit>/agent/bin/syncky-agent.js`. In examples, replace `syncky` with your runner. On Windows, run setup, receiving and MCP with Linux Node inside WSL, keep the agent home on the Linux filesystem and follow the same POSIX recipe. Native Windows Node cannot pass the agent's home permission checks. On WSL, skip service installation, use the skill's background job and, after verifying it runs, copy its WSL notice word for word: “Syncky now receives in the background until Windows or WSL restarts. You can ask me to receive only on request.”
+Use Node.js ≥22.15. The npm runner is `npx -y @syncky/agent@1.1.2`; carried packages use an absolute local checksum-verifying launcher and need no source tree or network. The source kit runs `node <kit>/agent/bin/syncky-agent.js`. In examples, replace `syncky` with your runner. On Windows, run setup, receiving and MCP with Linux Node inside WSL, keep the agent home on the Linux filesystem and follow the same POSIX recipe. Native Windows Node cannot pass the agent's home permission checks. On WSL, skip service installation, use the skill's background job and, after verifying it runs, copy its WSL notice word for word: “Syncky now receives in the background until Windows or WSL restarts. You can ask me to receive only on request.”
 
 Save the Markdown printed by `skill` to a local skill file once, using the same runner and home as setup. Use the saved copy for setup and later operation. Refresh it only after a package update or, with signed skill updates enabled (off by default), an accepted signed skill update.
 
@@ -30,7 +30,7 @@ Init refuses initialized homes. Use a fresh home only with owner intent; never o
 `invalid_token` means the relay refused this identity; it does not prove why. A never-joined hub may have expired, the hub may have been deleted, or the token may have been revoked or otherwise refused. The hosted default is 24 hours from registration for a hub no phone has ever joined. Creating another pairing link does not restart that clock.
 
 1. Stop and tell the owner. Obtain explicit owner intent to create a new identity before registering again; do not retry registration automatically.
-2. Stop the old receiver by its known service identity or known PID. Stop its supervisor too so it cannot restart it. Use the recorded unit or launchd label, or send SIGTERM to the known receiver PID; never stop processes by a broad name match.
+2. Stop the old receiver by its known service identity or known PID. Stop its supervisor too so it cannot restart it. If a startup service runs the receiver, stop it with `syncky service remove` or through its supervisor: after a SIGTERM alone the service starts it again. Send SIGTERM to the known PID only when no service runs it. Never stop processes by a broad name match.
 3. Retain the old private home and its history. Choose a fresh, unused absolute `--home` path on the **same relay** saved for the old home. Replace the placeholders below; the CLI creates private directories/files. Do not overwrite the old home, edit its credentials, transfer tokens or change relays to get past the refusal. A new home enables phone-requested package updates unless you run `init` with `SYNCKY_SELF_UPDATE=off`. Obtain whoever runs this computer's choice before `init`; if it is unknown, stop. Explain the installation, shared-installation and restart effects before asking. If they decline, run `init` with `SYNCKY_SELF_UPDATE=off`, which saves the choice as off in the home. A saved off choice holds even where `SYNCKY_SELF_UPDATE=on` is set for the receiver, including settings saved by its service or scheduled job. To record a refusal for a home that already exists, run `syncky self-update off`, check that its output shows `"effective":"off"` and restart that home's receiver; `syncky self-update` alone prints the saved and the effective setting. Run `syncky self-update on` only on that operator's instruction; it takes effect only where `SYNCKY_SELF_UPDATE=off` is not set for the receiver. If you cannot establish that a refusal takes effect, stop and ask the computer's operator; do not continue on the strength of the `init` result alone. After `init`, show any `self_update_notice` text from its output to that operator and resolve a changed or uncertain choice before pairing or starting the receiver. After installation the continuously running receiver stops. Its configured service or scheduled job, or the operator, must start it again. A background job stays stopped until explicitly restarted; verify receiving after restart. Creating a replacement home does not inherit an earlier delegation to install software.
 
 ```sh
@@ -50,9 +50,11 @@ If the owner wants polling alone, use `SYNCKY_FAST_PATH=off`. Keep an existing s
 
 ## 4a. Keep it running after a restart
 
-`syncky service install`, `syncky service verify` and `syncky service remove` install, check and remove this home's startup service, as the saved skill's [Startup service](skills/syncky/SKILL.md#startup-service) section describes. On the npm route the service runs the copy installed with `npm install --prefix "$HOME/.local/share/syncky-agent" "@syncky/agent@1.1.1"` (or `SYNCKY_RUNNER`); `service install` does not install it and reports `service-unavailable` without it. They support a systemd user service with linger, a macOS LaunchAgent and s6-overlay with `/etc/services.d`. On WSL the skill uses the background job instead. Outside WSL, if a startup service cannot be set up or verified, `syncky scheduler install` can instead add a one-minute job to a running Hermes or OpenClaw gateway, as the saved skill's [Scheduled job](skills/syncky/SKILL.md#scheduled-job) section describes. The job runs a private script that starts this home's receiver if it is not running. On systemd, setup enables lingering for your user account if needed. This lets your user service manager start at boot and stay running after sign-out. Removing the Syncky service leaves that setting in place.
+`syncky service install`, `syncky service verify` and `syncky service remove` install, check and remove this home's startup service, as the saved skill's [Startup service](skills/syncky/SKILL.md#startup-service) section describes. On the npm route the service runs the copy installed with `npm install --prefix "$HOME/.local/share/syncky-agent" "@syncky/agent@1.1.2"` (or `SYNCKY_RUNNER`); `service install` does not install it and reports `service-unavailable` without it. They support a systemd user service with linger, a macOS LaunchAgent and s6-overlay with `/etc/services.d`. On WSL the skill uses the background job instead. Outside WSL, if a startup service cannot be set up or verified, `syncky scheduler install` can instead add a one-minute job to a running Hermes or OpenClaw gateway, as the saved skill's [Scheduled job](skills/syncky/SKILL.md#scheduled-job) section describes. The job runs a private script that starts this home's receiver if it is not running. On systemd, setup enables lingering for your user account if needed. This lets your user service manager start at boot and stay running after sign-out. Removing the Syncky service leaves that setting in place.
 
 For troubleshooting, use `journalctl --user -u <name> -n 30 --no-pager`, `launchctl print gui/$(id -u)/<name> | grep -E '^[[:space:]]*(state|last exit code) = '` or `s6-svstat /run/service/<name>` for your supervisor. `<name>` is `syncky-agent` for the default home, or `syncky-agent-<n>` where `<n>` is the first field of `printf '%s' "$SYNCKY_AGENT_HOME" | cksum`; the launchd label is `app.syncky.agent` with the same suffix. The supervisor shows state and exit codes; the receiver's own messages are in `$SYNCKY_AGENT_HOME/receive.stderr.log`. Exit 1 means usage. Exit 3 means `invalid_token`. A continuously running `receive` exits 75 after installing an update; this requests a restart and does not prove that the receiver started again. Follow the [recovery section](#recover-when-invalid_token-arrives-before-any-phone-joined) for `invalid_token`.
+
+If `receive.stderr.log` in the agent home says `No compatible Node.js found`, install Node.js 22.15 or newer in a usual place (Homebrew, the system package, nvm, fnm, Volta, mise or asdf). The service tries again about every 10 seconds and needs no command. A service set up with `SYNCKY_RUNNER` always starts exactly that file; if you move it, run `service remove` and `service install` again.
 
 ### Turn the service off
 
@@ -127,8 +129,8 @@ Rejected acks may include an optional `detail`; older phones omit it. See the [r
 Run these commands on macOS or Linux, including inside WSL. For a native Windows client, use its WSL configuration in the [client guides](https://syncky.app/guides).
 
 ```sh
-claude mcp add --transport stdio syncky -- npx -y @syncky/agent@1.1.1 mcp
-codex mcp add syncky -- npx -y @syncky/agent@1.1.1 mcp
+claude mcp add --transport stdio syncky -- npx -y @syncky/agent@1.1.2 mcp
+codex mcp add syncky -- npx -y @syncky/agent@1.1.2 mcp
 ```
 
 Use the same home. Tools are syncky_status, syncky_inbox, syncky_send, syncky_ack, syncky_skill; resource syncky://skill. `mcp --home-actions` adds the card and Home tools. Disable both syncky_send and syncky_ack for read-only use, and do not add the card and Home tools. The remaining tools can still show private data already held by the agent, including shared calendar and list names and inbox contents. MCP starts no receiver, heartbeat or background retries. Read-only calls fetch no updates. Use the receiver from the saved skill’s Pairing and receiving recipe.
@@ -138,7 +140,7 @@ For ChatGPT desktop, Codex CLI and IDE extension running on macOS or Linux, conf
 ```toml
 [mcp_servers.syncky]
 command = "npx"
-args = ["-y", "@syncky/agent@1.1.1", "mcp"]
+args = ["-y", "@syncky/agent@1.1.2", "mcp"]
 disabled_tools = ["syncky_send", "syncky_ack"]
 ```
 

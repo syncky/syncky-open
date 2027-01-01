@@ -30,7 +30,7 @@ async function pairedAgent(t, { fastPath = 'on', receiveFixture = false } = {}) 
   assert.ok(new URL(RELAY).hostname === '127.0.0.1' || process.env.SYNCKY_PASS_REMOTE === '1', 'the test requires a loopback relay unless SYNCKY_PASS_REMOTE=1');
   const { dir, cleanup } = tempDir();
   const home = join(dir, 'home');
-  const env = { ...process.env, SYNCKY_INVITE: process.env.SYNCKY_E2E_INVITE ?? 'dev-invite', SYNCKY_FAST_PATH: fastPath,
+  const env = { ...process.env, HOME: dir, SYNCKY_INVITE: process.env.SYNCKY_E2E_INVITE ?? 'dev-invite', SYNCKY_FAST_PATH: fastPath,
     SYNCKY_ALWAYS_ON: 'off', SYNCKY_LOG_LEVEL: 'info', SYNCKY_HEARTBEAT: 'off', SYNCKY_SELF_UPDATE: 'off' };
   for (const key of ['SYNCKY_AGENT_HOME', 'SYNCKY_RELAY_URL', 'SYNCKY_URL_SCHEME', 'SYNCKY_SKILL_UPDATES', 'SYNCKY_POLL_INTERVAL_S']) delete env[key];
   let receiver, rateLimited = 0;
@@ -41,7 +41,7 @@ async function pairedAgent(t, { fastPath = 'on', receiveFixture = false } = {}) 
     receiver = undefined;
     child.kill('SIGTERM');
     const timer = setTimeout(() => child.kill('SIGKILL'), 15_000);
-    try { assert.equal(await done, 0, 'receiver exited cleanly'); }
+    try { assert.equal(await done, receiveFixture ? 0 : 143, 'receiver handled SIGTERM'); }
     finally { clearTimeout(timer); }
   }
   t.after(async () => {

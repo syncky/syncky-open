@@ -30,11 +30,11 @@ const npxPathEntry = /[/\\]_npx[/\\]|[/\\]node-gyp-bin$/;
 
 export function serviceScript(kind) {
   if (!Object.hasOwn(KINDS, kind)) throw new TypeError("unknown service kind");
-  return scripts?.[kind] ?? readFileSync(new URL(`./${kind}.sh`, import.meta.url), "utf8");
+  return scripts?.[kind] ?? (readFileSync(new URL("./find-node.sh", import.meta.url), "utf8") + readFileSync(new URL(`./${kind}.sh`, import.meta.url), "utf8"));
 }
 
 export function runServiceScript(kind, mode, { env, script = serviceScript(kind), timeoutMs = RUN_TIMEOUT_MS, killGraceMs = KILL_GRACE_MS }) {
-  const spec = KINDS[kind], allowed = spec.results[mode];
+  const spec = KINDS[kind], allowed = mode === "refresh" ? [] : spec.results[mode];
   if (!allowed) throw new TypeError("unknown service mode");
   const fallback = { result: allowed.at(-1), [spec.field]: "none" };
   const runEnv = env.PATH === undefined ? env : { ...env, PATH: env.PATH.split(":").filter(entry => !npxPathEntry.test(entry)).join(":") || "/usr/bin:/bin" };

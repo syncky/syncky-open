@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { spawn as nodeSpawn } from 'node:child_process';
-import { isAbsolute, join, resolve } from 'node:path';
+import os from 'node:os';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { errorHint, homeActionHint, safeErrorCode, savedFaultLine, waitFault } from './error-guidance.js';
 import { LocalStateError, POLL_INTERVAL_MIN_S, agentHome, errorDetail, loadConfigFile, resolveConfig, saveSelfUpdate, skillUpdatesEnabled } from './config.js';
@@ -395,7 +396,8 @@ export async function main(argv, { env = process.env, stdout = process.stdout, s
     if (command === 'service' || command === 'scheduler') {
       if (!SERVICE_MODES.includes(positionals[0])) throw new UsageError(`${command} requires install, verify or remove`);
       if (!isAbsolute(home)) throw new UsageError(`${command} requires an absolute agent home`);
-      const outcome = await runServiceScript(command, positionals[0], { env: { ...env, SYNCKY_AGENT_HOME: home } });
+      const path = command === 'service' && env.PATH ? { PATH: `${env.PATH}:${dirname(process.execPath)}` } : {};
+      const outcome = await runServiceScript(command, positionals[0], { env: { ...env, ...path, SYNCKY_AGENT_HOME: home } });
       if (flags.json) json(outcome); else print(`${outcome.result} ${outcome.gateways?.join(' ') ?? outcome.supervisor ?? outcome.gateway}\n`);
       return 0;
     }
@@ -580,14 +582,28 @@ export async function main(argv, { env = process.env, stdout = process.stdout, s
         logger.info('receive_cycle', { ...result, limits: { poll_floor_s: POLL_INTERVAL_MIN_S } });
         return 0;
       }
-      const receiver = await retryReceiverLock(() => runtime.poller.start(), { signal, sleep });
-      const stop = () => { receiver.stop(); };
-      updated.stop = stop;
-      await retryHomeLock(() => updateHomeState(home, state => { state.transport.receiver_version = AGENT_VERSION; }), { receiver: true, sleep });
-      process.once('SIGINT', stop); process.once('SIGTERM', stop); signal?.addEventListener('abort', stop, { once: true });
-      logger.info('receive_ready', { hub_id: (await retryHomeLock(() => readHomeState(home))).identity.hub_id, member_id: runtime.self.memberId });
-      try { const result = await receiver.done; return result.reason === 'invalid_token' ? 3 : updated.version ? UPDATE_RESTART_EXIT_CODE : 0; }
-      finally { process.off('SIGINT', stop); process.off('SIGTERM', stop); signal?.removeEventListener('abort', stop); }
+      const controller = new AbortController();
+      let receiver, terminated = false;
+      const stop = () => { controller.abort(); receiver?.stop(); };
+      const terminate = () => { terminated = true; stop(); };
+      process.on('SIGINT', stop); process.on('SIGTERM', terminate); signal?.addEventListener('abort', stop, { once: true });
+      try {
+        if (signal?.aborted) stop();
+        receiver = await retryReceiverLock(() => runtime.poller.start(), { signal: controller.signal, sleep });
+        updated.stop = stop;
+        const wait = ms => abortableSleep(ms, sleep, controller.signal);
+        await retryHomeLock(() => updateHomeState(home, state => { state.transport.receiver_version = AGENT_VERSION; }), { receiver: true, sleep: wait });
+        logger.info('receive_ready', { hub_id: (await retryHomeLock(() => readHomeState(home), { sleep: wait })).identity.hub_id, member_id: runtime.self.memberId });
+        const refresh = async kind => runServiceScript(kind, 'refresh', { env: { ...env, HOME: env.HOME || os.homedir() || os.userInfo().homedir, SYNCKY_AGENT_HOME: home, RECEIVER_NODE_DIR: dirname(process.execPath) }, timeoutMs: 5000 });
+        const [result] = await Promise.all([receiver.done, Promise.allSettled(['service', 'scheduler'].map(refresh))]);
+        return result.reason === 'invalid_token' ? 3 : updated.version ? UPDATE_RESTART_EXIT_CODE : terminated ? 143 : 0;
+      } catch (error) {
+        if (!controller.signal.aborted) throw error;
+        await receiver?.done;
+        return updated.version ? UPDATE_RESTART_EXIT_CODE : terminated ? 143 : 0;
+      } finally {
+        process.off('SIGINT', stop); process.off('SIGTERM', terminate); signal?.removeEventListener('abort', stop);
+      }
     }
     const pairing = createPairingService({ home, relay: runtime.relay, publicKey: loadSecrets(home).public_key, agentName: runtime.config.name, urlScheme: runtime.config.url_scheme, now });
     if (command === 'pair-waiter') {
